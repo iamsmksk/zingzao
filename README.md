@@ -24,7 +24,7 @@ Built on a portable VSCodium, so your normal VS Code is never touched.
 
 ### Steps
 
-1. **Get the code:** `git clone <this repository>`, or **Code > Download ZIP** and unzip it. Put it somewhere permanent, such as `Documents\zingzao`, not inside another project.
+1. **Get the code:** `git clone https://github.com/iamsmksk/zingzao.git`, or **Code > Download ZIP** and unzip it. Put it somewhere permanent, such as `Documents\zingzao`, not inside another project.
 2. **Double-click `setup.cmd`** and wait until it says *ZingZao is ready*. It downloads the editor, applies the look, installs the extensions and creates Desktop and Start menu shortcuts.
 3. **Open ZingZao** from the Desktop. The first time, choose **Yes, I trust the authors**. Without trust the tutor panels stay off.
 4. **Connect your AI:** press `Ctrl+Shift+P`, type **ZingZao: Choose your AI**.
