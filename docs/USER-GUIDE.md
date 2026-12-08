@@ -2,7 +2,7 @@
 
 A coding tutor in its own editor. You write the code; it explains, guides, checks and remembers what you find hard.
 
-ZingZao is a restyled copy of VSCodium with a tutor extension and lessons added; see [What this is](../README.md#what-this-is).
+**ZingZao is not a new editor. It is a wrapper around [VSCodium](https://vscodium.com)** (the free community build of VS Code): setup downloads VSCodium and adds a tutor, lessons and the ZingZao look to it. You bring your own AI. See [What this is](../README.md#what-this-is).
 
 ## Open it
 

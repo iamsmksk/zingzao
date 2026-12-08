@@ -1,5 +1,7 @@
 # ZingZao: AI coding tutor
 
+> **ZingZao is not a new editor. It is a wrapper around [VSCodium](https://vscodium.com)** (the free community build of VS Code): setup downloads VSCodium and adds a tutor, lessons and the ZingZao look to it. You bring your own AI.
+
 Your own coding tutor in its own editor, powered by the **AI you connect**: Claude, ChatGPT (Codex), or another service with an API key. Paste a question or pick an exercise, and the tutor coaches you with hints, shows you how to solve it line by line when you ask, makes you write it yourself, and remembers what you found hard.
 
 **This folder holds your lessons and all your work. Keep it.**

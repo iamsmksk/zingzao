@@ -2,8 +2,8 @@
   "name": "zing-studio",
   "publisher": "zing",
   "displayName": "ZingZao",
-  "description": "ZingZao coding tutor panels",
-  "version": "0.16.0",
+  "description": "ZingZao: a coding tutor wrapper around VSCodium",
+  "version": "0.16.1",
   "engines": {
     "vscode": "^1.106.0"
   },

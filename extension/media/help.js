@@ -116,6 +116,7 @@
     el("ul", {}, ...lines.map((line) => el("li", { textContent: line }))));
   body.append(
     el("h4", { textContent: "How to use ZingZao" }),
+    el("p", { className: "muted", textContent: "ZingZao is a wrapper around VSCodium (the free community build of VS Code) that adds a tutor and lessons. You bring your own AI." }),
     section("Start here (15 minutes a day)", [
       "Learn: look at the Today card and do the warm-up drills.",
       "Pick a question on the left and read it.",

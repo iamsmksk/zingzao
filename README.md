@@ -1,10 +1,12 @@
 # ZingZao: AI coding tutor
 
+> **ZingZao is not a new editor. It is a wrapper around [VSCodium](https://vscodium.com)** (the free community build of VS Code): setup downloads VSCodium and adds a tutor, lessons and the ZingZao look to it. You bring your own AI.
+
 Your own coding tutor in its own editor, powered by the **AI you connect**: Claude, ChatGPT (Codex), or another service with an API key. Paste a question or pick an exercise, and the tutor coaches you with hints, shows you how to solve it line by line when you ask, makes you write it yourself, and remembers what you found hard.
 
 **Language:** Python. **For:** basics, LeetCode and HackerRank style practice, and interview preparation.
 
-Built on a portable VSCodium, so your normal VS Code is never touched.
+Your normal VS Code is never touched.
 
 ![ZingZao](docs/screenshot.png)
 
@@ -12,7 +14,7 @@ Built on a portable VSCodium, so your normal VS Code is never touched.
 
 ## What this is
 
-ZingZao is **not a new editor**. It turns a copy of [VSCodium](https://vscodium.com) (the community build of VS Code's open-source code) into a coding tutor.
+ZingZao turns a portable copy of VSCodium into a coding tutor. This is what each part is:
 
 | Part | What it is | Where it comes from |
 |---|---|---|
@@ -174,4 +176,4 @@ More detail: [User guide](docs/USER-GUIDE.md), or press **?** inside the app.
 
 ## Licence
 
-ZingZao's own code and lessons are under the [MIT licence](LICENSE): free to use, change and share, with no warranty. The parts made by others keep their own licences.
+The ZingZao code in `extension/`, `scripts/`, `style/` and `tests/` is under the [MIT licence](LICENSE): free to use, change and share, with no warranty. The parts made by others keep their own licences.
