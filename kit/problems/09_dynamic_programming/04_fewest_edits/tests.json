@@ -1,0 +1,62 @@
+{
+ "function": "fewest_edits",
+ "visible": [
+  {
+   "args": [
+    "cat",
+    "cut"
+   ],
+   "expected": 1
+  },
+  {
+   "args": [
+    "plan",
+    "planet"
+   ],
+   "expected": 2
+  },
+  {
+   "args": [
+    "",
+    "abc"
+   ],
+   "expected": 3
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    "same",
+    "same"
+   ],
+   "expected": 0
+  },
+  {
+   "args": [
+    "sunday",
+    "saturday"
+   ],
+   "expected": 3
+  },
+  {
+   "args": [
+    "abc",
+    ""
+   ],
+   "expected": 3
+  },
+  {
+   "args": [
+    "garden",
+    "danger"
+   ],
+   "expected": 4
+  }
+ ],
+ "mode": "function",
+ "title": "Fewest edits between words",
+ "id": "09_dynamic_programming-04_fewest_edits",
+ "kind": "problem",
+ "pattern": "Dynamic programming (2D)",
+ "difficulty": "Hard"
+}

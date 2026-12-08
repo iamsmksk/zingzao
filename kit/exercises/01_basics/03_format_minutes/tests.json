@@ -1,0 +1,48 @@
+{
+ "function": "format_minutes",
+ "visible": [
+  {
+   "args": [
+    125
+   ],
+   "expected": "2h 05m"
+  },
+  {
+   "args": [
+    59
+   ],
+   "expected": "0h 59m"
+  },
+  {
+   "args": [
+    60
+   ],
+   "expected": "1h 00m"
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    0
+   ],
+   "expected": "0h 00m"
+  },
+  {
+   "args": [
+    1439
+   ],
+   "expected": "23h 59m"
+  },
+  {
+   "args": [
+    601
+   ],
+   "expected": "10h 01m"
+  }
+ ],
+ "mode": "function",
+ "title": "Minutes to hours",
+ "id": "01_basics-03_format_minutes",
+ "kind": "exercise",
+ "topic": "// and %, f-strings"
+}

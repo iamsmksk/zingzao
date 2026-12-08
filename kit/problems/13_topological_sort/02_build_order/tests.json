@@ -1,0 +1,122 @@
+{
+ "function": "build_order",
+ "visible": [
+  {
+   "args": [
+    4,
+    [
+     [
+      1,
+      0
+     ],
+     [
+      2,
+      0
+     ],
+     [
+      3,
+      1
+     ],
+     [
+      3,
+      2
+     ]
+    ]
+   ],
+   "expected": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "args": [
+    3,
+    [
+     [
+      0,
+      2
+     ]
+    ]
+   ],
+   "expected": [
+    1,
+    2,
+    0
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    2,
+    [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   ],
+   "expected": []
+  },
+  {
+   "args": [
+    5,
+    []
+   ],
+   "expected": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "args": [
+    6,
+    [
+     [
+      0,
+      5
+     ],
+     [
+      1,
+      5
+     ],
+     [
+      2,
+      0
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      4,
+      3
+     ]
+    ]
+   ],
+   "expected": [
+    3,
+    4,
+    5,
+    0,
+    1,
+    2
+   ]
+  }
+ ],
+ "mode": "function",
+ "title": "Build order (smallest first)",
+ "id": "13_topological_sort-02_build_order",
+ "kind": "problem",
+ "pattern": "Topological sort",
+ "difficulty": "Hard"
+}

@@ -1,0 +1,54 @@
+{
+ "function": "is_sentence_palindrome",
+ "visible": [
+  {
+   "args": [
+    "Was it a car or a cat I saw?"
+   ],
+   "expected": true
+  },
+  {
+   "args": [
+    "Python"
+   ],
+   "expected": false
+  },
+  {
+   "args": [
+    ""
+   ],
+   "expected": true
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    "No 'x' in Nixon"
+   ],
+   "expected": true
+  },
+  {
+   "args": [
+    "ab"
+   ],
+   "expected": false
+  },
+  {
+   "args": [
+    "12321"
+   ],
+   "expected": true
+  },
+  {
+   "args": [
+    "!!"
+   ],
+   "expected": true
+  }
+ ],
+ "mode": "function",
+ "title": "Checkpoint: sentence palindrome",
+ "id": "05_strings_files-03_checkpoint_sentence_palindrome",
+ "kind": "exercise",
+ "topic": "string cleaning (stage 5 checkpoint)"
+}

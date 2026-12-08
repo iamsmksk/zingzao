@@ -1,0 +1,62 @@
+{
+ "function": "rectangle_stats",
+ "visible": [
+  {
+   "args": [
+    3,
+    4
+   ],
+   "expected": [
+    12,
+    14
+   ]
+  },
+  {
+   "args": [
+    5,
+    5
+   ],
+   "expected": [
+    25,
+    20
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    0,
+    7
+   ],
+   "expected": [
+    0,
+    14
+   ]
+  },
+  {
+   "args": [
+    1,
+    100
+   ],
+   "expected": [
+    100,
+    202
+   ]
+  },
+  {
+   "args": [
+    12,
+    3
+   ],
+   "expected": [
+    36,
+    30
+   ]
+  }
+ ],
+ "mode": "function",
+ "title": "Rectangle stats",
+ "id": "01_basics-02_rectangle_stats",
+ "kind": "exercise",
+ "topic": "arithmetic, return values"
+}

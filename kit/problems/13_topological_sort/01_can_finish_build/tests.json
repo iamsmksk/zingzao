@@ -1,0 +1,116 @@
+{
+ "function": "can_finish_build",
+ "visible": [
+  {
+   "args": [
+    3,
+    [
+     [
+      1,
+      0
+     ],
+     [
+      2,
+      1
+     ]
+    ]
+   ],
+   "expected": true
+  },
+  {
+   "args": [
+    2,
+    [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   ],
+   "expected": false
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    1,
+    []
+   ],
+   "expected": true
+  },
+  {
+   "args": [
+    1,
+    [
+     [
+      0,
+      0
+     ]
+    ]
+   ],
+   "expected": false
+  },
+  {
+   "args": [
+    5,
+    [
+     [
+      1,
+      0
+     ],
+     [
+      2,
+      0
+     ],
+     [
+      3,
+      1
+     ],
+     [
+      3,
+      2
+     ],
+     [
+      4,
+      3
+     ]
+    ]
+   ],
+   "expected": true
+  },
+  {
+   "args": [
+    4,
+    [
+     [
+      1,
+      0
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      2
+     ],
+     [
+      1,
+      3
+     ]
+    ]
+   ],
+   "expected": false
+  }
+ ],
+ "mode": "function",
+ "title": "Can the build finish?",
+ "id": "13_topological_sort-01_can_finish_build",
+ "kind": "problem",
+ "pattern": "Topological sort",
+ "difficulty": "Medium"
+}

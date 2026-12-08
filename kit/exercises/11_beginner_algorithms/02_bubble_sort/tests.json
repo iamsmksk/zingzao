@@ -1,0 +1,88 @@
+{
+ "function": "bubble_sort",
+ "visible": [
+  {
+   "args": [
+    [
+     5,
+     1,
+     4,
+     2
+    ]
+   ],
+   "expected": [
+    1,
+    2,
+    4,
+    5
+   ]
+  },
+  {
+   "args": [
+    []
+   ],
+   "expected": []
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    [
+     3,
+     3,
+     1
+    ]
+   ],
+   "expected": [
+    1,
+    3,
+    3
+   ]
+  },
+  {
+   "args": [
+    [
+     9,
+     8,
+     7,
+     6,
+     5,
+     4,
+     3,
+     2,
+     1
+    ]
+   ],
+   "expected": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "args": [
+    [
+     -2,
+     0,
+     -5
+    ]
+   ],
+   "expected": [
+    -5,
+    -2,
+    0
+   ]
+  }
+ ],
+ "mode": "function",
+ "title": "Bubble sort",
+ "id": "11_beginner_algorithms-02_bubble_sort",
+ "kind": "exercise",
+ "topic": "sorting by swapping, O(n^2)"
+}

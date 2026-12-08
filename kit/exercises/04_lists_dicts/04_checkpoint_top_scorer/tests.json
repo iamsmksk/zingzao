@@ -1,0 +1,85 @@
+{
+ "function": "top_scorer",
+ "visible": [
+  {
+   "args": [
+    {
+     "ana": [
+      10,
+      20
+     ],
+     "bo": [
+      15,
+      16
+     ]
+    }
+   ],
+   "expected": "bo"
+  },
+  {
+   "args": [
+    {
+     "zed": [
+      5
+     ],
+     "amy": [
+      5
+     ]
+    }
+   ],
+   "expected": "amy"
+  },
+  {
+   "args": [
+    {}
+   ],
+   "expected": null
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    {
+     "x": []
+    }
+   ],
+   "expected": "x"
+  },
+  {
+   "args": [
+    {
+     "x": [],
+     "y": [
+      0
+     ]
+    }
+   ],
+   "expected": "x"
+  },
+  {
+   "args": [
+    {
+     "p": [
+      1,
+      2,
+      3
+     ],
+     "q": [
+      2,
+      2,
+      2
+     ],
+     "r": [
+      3
+     ]
+    }
+   ],
+   "expected": "r"
+  }
+ ],
+ "mode": "function",
+ "title": "Checkpoint: top scorer",
+ "id": "04_lists_dicts-04_checkpoint_top_scorer",
+ "kind": "exercise",
+ "topic": "dicts + lists (stage 4 checkpoint)"
+}

@@ -1,0 +1,85 @@
+{
+ "function": "days_until_higher",
+ "visible": [
+  {
+   "args": [
+    [
+     5,
+     3,
+     4,
+     6,
+     2
+    ]
+   ],
+   "expected": [
+    3,
+    1,
+    1,
+    0,
+    0
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    []
+   ],
+   "expected": []
+  },
+  {
+   "args": [
+    [
+     1,
+     1,
+     1
+    ]
+   ],
+   "expected": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "args": [
+    [
+     1,
+     2,
+     3
+    ]
+   ],
+   "expected": [
+    1,
+    1,
+    0
+   ]
+  },
+  {
+   "args": [
+    [
+     9,
+     1,
+     2,
+     8,
+     3,
+     10
+    ]
+   ],
+   "expected": [
+    5,
+    1,
+    1,
+    2,
+    1,
+    0
+   ]
+  }
+ ],
+ "mode": "function",
+ "title": "Days until a higher price",
+ "id": "05_stack-02_days_until_higher",
+ "kind": "problem",
+ "pattern": "Stack (monotonic)",
+ "difficulty": "Medium"
+}

@@ -1,0 +1,97 @@
+{
+ "mode": "class",
+ "class": "BankAccount",
+ "visible": [
+  {
+   "ops": [
+    "BankAccount",
+    "deposit",
+    "withdraw",
+    "withdraw",
+    "get_balance"
+   ],
+   "args": [
+    [
+     "Ana",
+     10
+    ],
+    [
+     5
+    ],
+    [
+     100
+    ],
+    [
+     15
+    ],
+    []
+   ],
+   "expected": [
+    null,
+    15,
+    false,
+    true,
+    0
+   ]
+  },
+  {
+   "ops": [
+    "BankAccount",
+    "get_balance"
+   ],
+   "args": [
+    [
+     "Bo"
+    ],
+    []
+   ],
+   "expected": [
+    null,
+    0
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "ops": [
+    "BankAccount",
+    "withdraw",
+    "deposit",
+    "deposit",
+    "withdraw",
+    "get_balance"
+   ],
+   "args": [
+    [
+     "C",
+     0
+    ],
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     5
+    ],
+    []
+   ],
+   "expected": [
+    null,
+    false,
+    2,
+    5,
+    true,
+    0
+   ]
+  }
+ ],
+ "title": "Bank account",
+ "id": "08_classes-01_bank_account",
+ "kind": "exercise",
+ "topic": "classes, __init__, methods"
+}

@@ -1,0 +1,31 @@
+{
+ "function": "log_summary",
+ "visible": [
+  {
+   "args": [
+    "sample.log"
+   ],
+   "expected": {
+    "INFO": 3,
+    "WARN": 1,
+    "ERROR": 2
+   }
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    "_hidden.log"
+   ],
+   "expected": {
+    "DEBUG": 2,
+    "CRITICAL": 1
+   }
+  }
+ ],
+ "mode": "function",
+ "title": "Log file summary",
+ "id": "05_strings_files-02_log_summary",
+ "kind": "exercise",
+ "topic": "reading files"
+}

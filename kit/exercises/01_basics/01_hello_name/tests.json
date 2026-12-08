@@ -1,0 +1,27 @@
+{
+ "mode": "stdio",
+ "visible": [
+  {
+   "stdin": "Ada\n",
+   "expected": "Hello, Ada!"
+  },
+  {
+   "stdin": "Sai\n",
+   "expected": "Hello, Sai!"
+  }
+ ],
+ "hidden": [
+  {
+   "stdin": "Grace Hopper\n",
+   "expected": "Hello, Grace Hopper!"
+  },
+  {
+   "stdin": "x\n",
+   "expected": "Hello, x!"
+  }
+ ],
+ "title": "Hello, name",
+ "id": "01_basics-01_hello_name",
+ "kind": "exercise",
+ "topic": "print, input, variables"
+}

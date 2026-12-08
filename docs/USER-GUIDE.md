@@ -1,0 +1,151 @@
+# ZingZao: user guide
+
+A coding tutor in its own editor. You write the code; it explains, guides, checks and remembers what you find hard.
+
+## Open it
+
+- Press the Windows key, type **ZingZao**, press Enter. Or double-click the **ZingZao** icon on your desktop.
+- To keep it on the taskbar: while it is open, right-click its taskbar icon and choose **Pin to taskbar**.
+- First time only: if asked, choose **Yes, I trust the authors**. Without trust the tutor panels stay off.
+
+## Your first 15 minutes
+
+1. Right side, **Learn**: read the **Today** card and do the warm-up drills.
+2. Left side: choose **Clamp** (a small first function).
+3. **Learn > Guide**: write your plan in plain words, **Check my plan**, then **Start lesson**.
+4. Type each step in the middle editor, then **Check my step**. Stuck? **Show me**.
+5. When all tests pass, read the recap, then try **Train > Practice > Explain it back**.
+
+## The screen
+
+| Where | What is there |
+|---|---|
+| Left | The question, four hints, your notes, **+ New question** |
+| Middle | Your code |
+| Right | **Learn** (Guide, Tutor), **Check** (Tests, Visualizer, Board), **Train** (Practice, Drill), **?** help |
+
+Rest the pointer on a button or tab to see what it does. Turn this off under **?**.
+
+## Buttons above your code
+
+| Button | Does |
+|---|---|
+| Run (Ctrl+Enter) | Tries your code on the examples |
+| Submit (double tick) | Also tries hidden cases |
+| Visualize (eye) | Steps through your program line by line |
+| Hint (bulb) | Opens the next hint |
+| Autocomplete (sparkle / crossed circle) | Suggestions on / off. Never writes solutions |
+| Review (speech bubble) | Up to three short comments beside your lines |
+| Right-click a line > Explain this line | Plain explanation of that line |
+
+Errors appear beside the broken line in plain words. They disappear when you type.
+
+## Learning tools
+
+- **Explain it simply:** under the question and under each hint you have opened. Everyday words and a comparison, no new clues. Uses your AI; off in solo rounds.
+- **Watch me solve it** (Learn > Guide): the tutor first restates the problem, works an example by hand, names the pattern and gives a plan; then types one line each time you press **Next line**, explaining why it is there. **Now I try** puts your file back, and the question is due tomorrow to write from memory. Its code is checked against the tests before it types, and does not count as your solve.
+- **My Coding Book:** a PDF at `zingzao-lessons\progress\book\My Coding Book.pdf`. Each finished walkthrough (method, picture, plan, code, line notes, recall questions) and each diagram your tutor draws about a question is added to it. Press **Show another way** at the end of a walkthrough to add a second method. Open it with **Open my coding book** (Learn > Guide). Close the PDF while studying new questions, or it cannot be updated.
+- **Type it again** (Learn > Guide): retype a solution from your coding book in the editor, over four rounds: all lines shown, some hidden, most hidden, none. Red notes mark lines that differ (spacing and comments are ignored). **Peek** shows hidden lines briefly. Autocomplete is off while you practise, and **Stop** or **Finish** puts your file back.
+- **Linked lists and trees** you paste keep real nodes, as on LeetCode: you get `head` or `root` and work with `.next`, `.left` and `.right`. Write your code above the line "Provided by ZingZao"; the code below it turns the test data into nodes. Bug hunt is not available on these.
+- **Guide:** help fades per topic. Level 1 shows a similar solved example, 2 gives lines with blanks, 3 only a plain description, 4 just the question. Finish cleanly to move up; needing **Show me** moves you down.
+- **Drill:** five code patterns a day, typed from memory. Missed ones return sooner. Works offline.
+- **Predict, then run:** guess the output first.
+- **Test cases first:** work out a tricky case before coding.
+- **Explain it back:** describe your approach and its Big-O.
+- **Bug hunt:** find an input that breaks nearly-correct code (function questions only).
+- **Twist round:** the same question with one rule changed.
+- **Solo round:** no hints, tutor or autocomplete until Submit passes.
+- **Review queue:** hint 4, or four failed runs, brings a question back after 1, 3, 7, 14, then 30 days.
+
+## Projects
+
+Press **Projects** on the left. Give a name, and optionally say what it should do: your tutor then plans folders, files and steps. Files contain notes only; you write the code.
+
+- Click a file to open it. **Add file** accepts folders, such as `utils/helpers.py`.
+- **Run project** runs `main.py` in the terminal below; type any input there.
+- **Folder map** shows the project as a text tree, with the first comment of each Python file beside it. **What next? (hint)** asks the tutor for one small next step.
+- **Back to questions** returns to the exercises. Projects are saved in `zingzao-lessons\projects`.
+
+## Ask about anything
+
+**Learn > Tutor** answers questions about your exercise, your project, or any programming idea, with diagrams and flowcharts (drawn with Mermaid, included in the app). The starter buttons cover stacks, queues, a flowchart of your code and planning. For your own task it hints first.
+
+To learn a new topic such as REST APIs, press **What is a REST API?** or ask "teach me ...". To try a server example, paste or better type it into a project's `main.py` and press **Run project**; press Ctrl+C in the terminal to stop it.
+
+**AI and machine learning:** ask about CNNs, MobileNet, transformers and so on. You get an architecture diagram with data shapes. Follow up with "go deeper into attention" or "draw only one MobileNet block". Check important numbers against the original paper or official docs: the AI can be wrong. ML code needs libraries such as numpy and torch.
+
+**Diagrams:** click one, or **View large**, to open it in the middle of the screen; tick **Zoom in** for detail. If something overlaps, ask "redraw with more space".
+
+## Your own questions
+
+**+ New question**, paste a LeetCode or any programming question, **Set up exercise**. You get a description, starter code, hints and tests. The tests are checked against a hidden solution, but the AI can still misread a question, so compare it with your original. Linked lists and trees use real nodes, as on LeetCode.
+
+## Choose your AI
+
+Press **?**, then **Choose your AI** (or Ctrl+Shift+P, "ZingZao: Choose your AI").
+
+| Choice | What you need | Tested here |
+|---|---|---|
+| Claude | Claude Code installed and signed in | Yes |
+| ChatGPT (Codex) | The ChatGPT/Codex extension in VS Code, or the `codex` command, signed in | Yes |
+| OpenAI API | An API key from platform.openai.com | No (no key) |
+| Google Gemini | An API key from aistudio.google.com | No (no key) |
+| xAI Grok | An API key from console.x.ai | No (no key) |
+| Other | Any OpenAI-compatible address, such as a local model | No |
+
+API keys are stored in Windows' secure credential store, not in your files. API use may be billed by the provider.
+The tutor can only send and receive text: it cannot open files or run commands on your PC.
+
+You can also install any AI chat extension inside ZingZao. Agents that read `AGENTS.md` or `CLAUDE.md` follow the same teaching rules from the `zingzao-lessons` folder.
+
+**What works without any AI:** questions, tests, visualizer, hints, drills, error explanations, recap, reviews due.
+
+## Look
+
+Under **?**: **Focus** (default, clean for studying) or **ZingZao** (full gold glow).
+
+## Where your work is
+
+Your lessons folder is `zingzao-lessons`, beside the app folder (installs made before the rename call it `zing`).
+
+| What | Where |
+|---|---|
+| Your solutions | `zingzao-lessons\exercises` and `zingzao-lessons\problems` |
+| Your own questions | `zingzao-lessons\problems\my_questions` |
+| Notes, review queue, learner memory | `zingzao-lessons\progress` |
+
+Back up the `zingzao-lessons` folder to keep your progress.
+
+## If something goes wrong
+
+| Problem | Try |
+|---|---|
+| Panels missing, or a trust message | **Manage folder trust** and trust the `zingzao-lessons` folder |
+| Nothing responds | Close ZingZao and open it again |
+| Tutor error | Check you are signed in, or choose another AI |
+| "Python" error | Install Python 3.10+ and tick "Add to PATH" |
+| Styling or logo lost after an update | Close the app, then run `python scripts/restyle.py` and `python scripts/brand.py` in the app folder |
+
+## Updates
+
+A Windows scheduled task, **ZingZao monthly update**, checks about once a month for a new VSCodium (the editor underneath). It downloads from the official GitHub releases, verifies the checksum, builds the new version to one side with the ZingZao look and panels, and swaps it in only if every step works. ZingZao must be closed for the swap; otherwise it tries again next week. Your settings and work are kept, and the previous version stays in `app.previous`.
+
+- What happened: `the app folder\logs\update.log` (a note also appears when you next open ZingZao).
+- Check now: `python scripts/update.py --now`
+- Go back: close ZingZao, then `python scripts/update.py --rollback`
+- Stop checking: `.\scripts\schedule_updates.ps1 -Remove`
+
+If an update is refused because the editor changed, nothing breaks: ask your coding assistant to adapt the look, quoting the log line.
+
+## For maintenance
+
+```
+scripts/get_vscodium.ps1     download the base editor
+scripts/restyle.py           ZingZao look        (--remove to undo)
+scripts/brand.py             logo and name    (--remove to undo)
+scripts/install_extension.py install the tutor panels after changing extension/
+scripts/make_shortcuts.ps1   desktop and Start menu icons
+python -m unittest discover tests      and      node --test tests/*.test.js
+```
+
+Setting up on another PC: see [README.md](../README.md).

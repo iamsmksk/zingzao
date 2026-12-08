@@ -1,0 +1,12 @@
+{
+  "for range": { "prefix": "for", "body": ["for ${1:i} in range(${2:n}):", "    ${0:pass}"] },
+  "for each": { "prefix": "foreach", "body": ["for ${1:item} in ${2:items}:", "    ${0:pass}"] },
+  "for enumerate": { "prefix": "forenum", "body": ["for ${1:i}, ${2:item} in enumerate(${3:items}):", "    ${0:pass}"] },
+  "while": { "prefix": "while", "body": ["while ${1:condition}:", "    ${0:pass}"] },
+  "if else": { "prefix": "ifelse", "body": ["if ${1:condition}:", "    ${2:pass}", "else:", "    ${0:pass}"] },
+  "if": { "prefix": "if", "body": ["if ${1:condition}:", "    ${0:pass}"] },
+  "def": { "prefix": "def", "body": ["def ${1:name}(${2:args}):", "    ${0:pass}"] },
+  "class": { "prefix": "class", "body": ["class ${1:Name}:", "    def __init__(self${2}):", "        ${0:pass}"] },
+  "list comprehension": { "prefix": "listcomp", "body": ["[${1:x} for ${1:x} in ${2:items}]"] },
+  "dict count": { "prefix": "countdict", "body": ["${1:counts} = {}", "for ${2:x} in ${3:items}:", "    ${1:counts}[${2:x}] = ${1:counts}.get(${2:x}, 0) + 1"] }
+}

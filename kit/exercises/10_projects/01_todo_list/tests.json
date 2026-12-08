@@ -1,0 +1,105 @@
+{
+ "mode": "class",
+ "class": "TodoList",
+ "visible": [
+  {
+   "ops": [
+    "TodoList",
+    "add",
+    "add",
+    "complete",
+    "pending",
+    "done_count"
+   ],
+   "args": [
+    [],
+    [
+     "buy milk"
+    ],
+    [
+     "call mum"
+    ],
+    [
+     1
+    ],
+    [],
+    []
+   ],
+   "expected": [
+    null,
+    1,
+    2,
+    true,
+    [
+     "call mum"
+    ],
+    1
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "ops": [
+    "TodoList",
+    "add",
+    "add",
+    "add",
+    "remove",
+    "complete",
+    "complete",
+    "remove",
+    "pending",
+    "done_count",
+    "add"
+   ],
+   "args": [
+    [],
+    [
+     "a"
+    ],
+    [
+     "b"
+    ],
+    [
+     "c"
+    ],
+    [
+     2
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     9
+    ],
+    [],
+    [],
+    [
+     "d"
+    ]
+   ],
+   "expected": [
+    null,
+    1,
+    2,
+    3,
+    true,
+    false,
+    true,
+    false,
+    [
+     "a"
+    ],
+    1,
+    4
+   ]
+  }
+ ],
+ "title": "Project: to-do list",
+ "id": "10_projects-01_todo_list",
+ "kind": "exercise",
+ "topic": "putting it together: classes, lists, dicts"
+}

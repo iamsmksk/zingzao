@@ -1,0 +1,75 @@
+{
+ "function": "best_shifts",
+ "visible": [
+  {
+   "args": [
+    [
+     3,
+     10,
+     4,
+     6
+    ]
+   ],
+   "expected": 16
+  },
+  {
+   "args": [
+    [
+     5
+    ]
+   ],
+   "expected": 5
+  },
+  {
+   "args": [
+    []
+   ],
+   "expected": 0
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    [
+     2,
+     1,
+     1,
+     2
+    ]
+   ],
+   "expected": 4
+  },
+  {
+   "args": [
+    [
+     9,
+     9,
+     9,
+     9,
+     9
+    ]
+   ],
+   "expected": 27
+  },
+  {
+   "args": [
+    [
+     1,
+     20,
+     3,
+     4,
+     50,
+     6,
+     7
+    ]
+   ],
+   "expected": 77
+  }
+ ],
+ "mode": "function",
+ "title": "Best shifts (no back-to-back days)",
+ "id": "09_dynamic_programming-02_best_shifts",
+ "kind": "problem",
+ "pattern": "Dynamic programming (1D)",
+ "difficulty": "Medium"
+}

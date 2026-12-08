@@ -1,0 +1,105 @@
+{
+ "mode": "class",
+ "class": "ExpenseTracker",
+ "visible": [
+  {
+   "ops": [
+    "ExpenseTracker",
+    "add",
+    "add",
+    "add",
+    "total",
+    "by_category",
+    "biggest"
+   ],
+   "args": [
+    [],
+    [
+     12,
+     "food"
+    ],
+    [
+     30,
+     "travel"
+    ],
+    [
+     8,
+     "food"
+    ],
+    [],
+    [],
+    []
+   ],
+   "expected": [
+    null,
+    null,
+    null,
+    null,
+    50,
+    {
+     "food": 20,
+     "travel": 30
+    },
+    [
+     "travel",
+     30
+    ]
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "ops": [
+    "ExpenseTracker",
+    "biggest",
+    "total",
+    "by_category"
+   ],
+   "args": [
+    [],
+    [],
+    [],
+    []
+   ],
+   "expected": [
+    null,
+    null,
+    0,
+    {}
+   ]
+  },
+  {
+   "ops": [
+    "ExpenseTracker",
+    "add",
+    "add",
+    "biggest"
+   ],
+   "args": [
+    [],
+    [
+     5,
+     "a"
+    ],
+    [
+     5,
+     "b"
+    ],
+    []
+   ],
+   "expected": [
+    null,
+    null,
+    null,
+    [
+     "a",
+     5
+    ]
+   ]
+  }
+ ],
+ "title": "Project: expense tracker",
+ "id": "10_projects-02_expense_tracker",
+ "kind": "exercise",
+ "topic": "putting it together (stage 10 checkpoint)"
+}

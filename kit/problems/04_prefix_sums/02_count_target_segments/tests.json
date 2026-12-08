@@ -1,0 +1,79 @@
+{
+ "function": "count_target_segments",
+ "visible": [
+  {
+   "args": [
+    [
+     1,
+     2,
+     1,
+     2
+    ],
+    3
+   ],
+   "expected": 3
+  },
+  {
+   "args": [
+    [
+     1,
+     -1,
+     0
+    ],
+    0
+   ],
+   "expected": 3
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    [],
+    0
+   ],
+   "expected": 0
+  },
+  {
+   "args": [
+    [
+     5
+    ],
+    5
+   ],
+   "expected": 1
+  },
+  {
+   "args": [
+    [
+     0,
+     0,
+     0
+    ],
+    0
+   ],
+   "expected": 6
+  },
+  {
+   "args": [
+    [
+     3,
+     4,
+     -7,
+     1,
+     3,
+     3,
+     1,
+     -4
+    ],
+    7
+   ],
+   "expected": 4
+  }
+ ],
+ "mode": "function",
+ "title": "Count segments with a target total",
+ "id": "04_prefix_sums-02_count_target_segments",
+ "kind": "problem",
+ "pattern": "Prefix sums",
+ "difficulty": "Medium"
+}

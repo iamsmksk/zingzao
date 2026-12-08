@@ -1,0 +1,82 @@
+{
+ "function": "longest_playlist",
+ "visible": [
+  {
+   "args": [
+    [
+     "pop",
+     "rock",
+     "pop",
+     "jazz",
+     "jazz"
+    ],
+    2
+   ],
+   "expected": 3
+  },
+  {
+   "args": [
+    [
+     "a",
+     "b",
+     "c"
+    ],
+    0
+   ],
+   "expected": 0
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    [],
+    2
+   ],
+   "expected": 0
+  },
+  {
+   "args": [
+    [
+     "a",
+     "a",
+     "a"
+    ],
+    1
+   ],
+   "expected": 3
+  },
+  {
+   "args": [
+    [
+     "a",
+     "b",
+     "a",
+     "c",
+     "b",
+     "b",
+     "c",
+     "a"
+    ],
+    2
+   ],
+   "expected": 4
+  },
+  {
+   "args": [
+    [
+     "x",
+     "y",
+     "z"
+    ],
+    5
+   ],
+   "expected": 3
+  }
+ ],
+ "mode": "function",
+ "title": "Longest playlist with few genres",
+ "id": "03_sliding_window-02_longest_playlist",
+ "kind": "problem",
+ "pattern": "Sliding window",
+ "difficulty": "Medium"
+}

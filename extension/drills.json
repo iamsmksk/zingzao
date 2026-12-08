@@ -1,0 +1,92 @@
+[
+ {
+  "id": "print-f",
+  "task": "Print: Hello, <name>! using an f-string and the variable name.",
+  "answer": "print(f\"Hello, {name}!\")",
+  "meaning": "f\"...\" lets you put a variable inside { }."
+ },
+ {
+  "id": "input-int",
+  "task": "Read a whole number from the user into n.",
+  "answer": "n = int(input())",
+  "meaning": "input() gives text; int() turns it into a number."
+ },
+ {
+  "id": "if-else",
+  "task": "If x is greater than 0 print \"yes\", otherwise print \"no\".",
+  "answer": "if x > 0:\n    print(\"yes\")\nelse:\n    print(\"no\")",
+  "meaning": "A colon ends the condition; the indented lines belong to it."
+ },
+ {
+  "id": "elif",
+  "task": "If score >= 90 set grade to \"A\", else if score >= 80 set it to \"B\", else \"C\".",
+  "answer": "if score >= 90:\n    grade = \"A\"\nelif score >= 80:\n    grade = \"B\"\nelse:\n    grade = \"C\"",
+  "meaning": "elif means: otherwise, check this."
+ },
+ {
+  "id": "for-range",
+  "task": "Print the numbers 0 to n-1 using i.",
+  "answer": "for i in range(n):\n    print(i)",
+  "meaning": "range(n) counts from 0 and stops before n."
+ },
+ {
+  "id": "for-each",
+  "task": "Add up the list nums into total (do not use sum).",
+  "answer": "total = 0\nfor x in nums:\n    total += x",
+  "meaning": "Start at zero, then add each item."
+ },
+ {
+  "id": "while",
+  "task": "While n is greater than 0, print n and subtract 1.",
+  "answer": "while n > 0:\n    print(n)\n    n -= 1",
+  "meaning": "Change something inside the loop or it never ends."
+ },
+ {
+  "id": "def",
+  "task": "Write a function add(a, b) that returns their sum.",
+  "answer": "def add(a, b):\n    return a + b",
+  "meaning": "return hands the result back to the caller."
+ },
+ {
+  "id": "list-append",
+  "task": "Make an empty list result and append every even number in nums.",
+  "answer": "result = []\nfor x in nums:\n    if x % 2 == 0:\n        result.append(x)",
+  "meaning": "x % 2 is the remainder after dividing by 2."
+ },
+ {
+  "id": "count-dict",
+  "task": "Count each letter of word into a dictionary counts.",
+  "answer": "counts = {}\nfor c in word:\n    counts[c] = counts.get(c, 0) + 1",
+  "meaning": "get(c, 0) gives 0 the first time you see c."
+ },
+ {
+  "id": "max-loop",
+  "task": "Find the largest item of nums into best (do not use max).",
+  "answer": "best = nums[0]\nfor x in nums:\n    if x > best:\n        best = x",
+  "meaning": "Start with a real item, then replace it when you see bigger."
+ },
+ {
+  "id": "enumerate",
+  "task": "Print the index i and item x for every item of nums.",
+  "answer": "for i, x in enumerate(nums):\n    print(i, x)",
+  "meaning": "enumerate gives position and value together."
+ },
+ {
+  "id": "comprehension",
+  "task": "Make squares: the square of every x in nums, in one line.",
+  "answer": "squares = [x * x for x in nums]",
+  "meaning": "[what for item in list]"
+ },
+ {
+  "id": "two-pointers",
+  "task": "Reverse the list a in place using left and right.",
+  "answer": "left = 0\nright = len(a) - 1\nwhile left < right:\n    a[left], a[right] = a[right], a[left]\n    left += 1\n    right -= 1",
+  "meaning": "Swap the ends and walk inward."
+ },
+ {
+  "id": "try",
+  "task": "Try to turn text into an int called n; on ValueError set n to 0.",
+  "answer": "try:\n    n = int(text)\nexcept ValueError:\n    n = 0",
+  "meaning": "except runs only when that error happens."
+ }
+]

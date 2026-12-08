@@ -1,0 +1,70 @@
+{
+ "function": "best_k_days",
+ "visible": [
+  {
+   "args": [
+    [
+     2,
+     1,
+     5,
+     1,
+     3,
+     2
+    ],
+    3
+   ],
+   "expected": 9
+  },
+  {
+   "args": [
+    [
+     4,
+     4
+    ],
+    3
+   ],
+   "expected": 0
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    [
+     5
+    ],
+    1
+   ],
+   "expected": 5
+  },
+  {
+   "args": [
+    [
+     -1,
+     -2,
+     -3
+    ],
+    2
+   ],
+   "expected": -3
+  },
+  {
+   "args": [
+    [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    5
+   ],
+   "expected": 15
+  }
+ ],
+ "mode": "function",
+ "title": "Best k-day sales",
+ "id": "03_sliding_window-01_best_k_days",
+ "kind": "problem",
+ "pattern": "Sliding window",
+ "difficulty": "Easy"
+}

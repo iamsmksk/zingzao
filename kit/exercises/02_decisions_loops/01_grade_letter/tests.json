@@ -1,0 +1,72 @@
+{
+ "function": "grade_letter",
+ "visible": [
+  {
+   "args": [
+    95
+   ],
+   "expected": "A"
+  },
+  {
+   "args": [
+    80
+   ],
+   "expected": "B"
+  },
+  {
+   "args": [
+    12
+   ],
+   "expected": "F"
+  },
+  {
+   "args": [
+    101
+   ],
+   "expected": "invalid"
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    100
+   ],
+   "expected": "A"
+  },
+  {
+   "args": [
+    0
+   ],
+   "expected": "F"
+  },
+  {
+   "args": [
+    -1
+   ],
+   "expected": "invalid"
+  },
+  {
+   "args": [
+    79
+   ],
+   "expected": "C"
+  },
+  {
+   "args": [
+    60
+   ],
+   "expected": "D"
+  },
+  {
+   "args": [
+    59
+   ],
+   "expected": "F"
+  }
+ ],
+ "mode": "function",
+ "title": "Grade letter",
+ "id": "02_decisions_loops-01_grade_letter",
+ "kind": "exercise",
+ "topic": "if / elif / else"
+}

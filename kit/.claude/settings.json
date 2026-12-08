@@ -1,0 +1,38 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/progress_context.py\" session 2>/dev/null || python \"$CLAUDE_PROJECT_DIR/.claude/hooks/progress_context.py\" session",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/progress_context.py\" prompt 2>/dev/null || python \"$CLAUDE_PROJECT_DIR/.claude/hooks/progress_context.py\" prompt",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(python3 tools/run_tests.py:*)",
+      "Bash(python tools/run_tests.py:*)",
+      "Bash(python3 tools/progress.py:*)",
+      "Bash(python tools/progress.py:*)",
+      "Read(./**)",
+      "Edit(./progress/**)",
+      "Write(./progress/**)"
+    ]
+  }
+}

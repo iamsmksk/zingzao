@@ -1,0 +1,81 @@
+{
+ "function": "can_fill_order",
+ "visible": [
+  {
+   "args": [
+    [
+     "pen",
+     "pen"
+    ],
+    [
+     "pen",
+     "ink",
+     "pen"
+    ]
+   ],
+   "expected": true
+  },
+  {
+   "args": [
+    [
+     "pen",
+     "pen"
+    ],
+    [
+     "pen",
+     "ink"
+    ]
+   ],
+   "expected": false
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    [],
+    []
+   ],
+   "expected": true
+  },
+  {
+   "args": [
+    [
+     "a"
+    ],
+    []
+   ],
+   "expected": false
+  },
+  {
+   "args": [
+    [],
+    [
+     "a"
+    ]
+   ],
+   "expected": true
+  },
+  {
+   "args": [
+    [
+     "b",
+     "a",
+     "b"
+    ],
+    [
+     "b",
+     "b",
+     "a",
+     "c"
+    ]
+   ],
+   "expected": true
+  }
+ ],
+ "mode": "function",
+ "title": "Can we fill the order?",
+ "id": "01_arrays_hashing-02_can_fill_order",
+ "kind": "problem",
+ "pattern": "Arrays & hashing",
+ "difficulty": "Easy"
+}

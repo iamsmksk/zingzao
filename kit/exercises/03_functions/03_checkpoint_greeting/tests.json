@@ -1,0 +1,49 @@
+{
+ "function": "greeting",
+ "visible": [
+  {
+   "args": [
+    "Ada"
+   ],
+   "expected": "Good morning, Ada."
+  },
+  {
+   "args": [
+    "Ada",
+    "evening"
+   ],
+   "expected": "Good evening, Ada."
+  },
+  {
+   "args": [
+    "Ada",
+    "morning",
+    true
+   ],
+   "expected": "Good morning, Ada!"
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    "Sai",
+    "afternoon",
+    true
+   ],
+   "expected": "Good afternoon, Sai!"
+  },
+  {
+   "args": [
+    "Lin",
+    "night",
+    false
+   ],
+   "expected": "Good night, Lin."
+  }
+ ],
+ "mode": "function",
+ "title": "Checkpoint: greeting with defaults",
+ "id": "03_functions-03_checkpoint_greeting",
+ "kind": "exercise",
+ "topic": "default and keyword arguments (stage 3 checkpoint)"
+}

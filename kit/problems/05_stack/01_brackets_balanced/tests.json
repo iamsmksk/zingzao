@@ -1,0 +1,61 @@
+{
+ "function": "brackets_balanced",
+ "visible": [
+  {
+   "args": [
+    "f(a[1]) { }"
+   ],
+   "expected": true
+  },
+  {
+   "args": [
+    "(]"
+   ],
+   "expected": false
+  },
+  {
+   "args": [
+    "(("
+   ],
+   "expected": false
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    ""
+   ],
+   "expected": true
+  },
+  {
+   "args": [
+    ")("
+   ],
+   "expected": false
+  },
+  {
+   "args": [
+    "{[()()]}"
+   ],
+   "expected": true
+  },
+  {
+   "args": [
+    "{[(])}"
+   ],
+   "expected": false
+  },
+  {
+   "args": [
+    "no brackets"
+   ],
+   "expected": true
+  }
+ ],
+ "mode": "function",
+ "title": "Balanced brackets",
+ "id": "05_stack-01_brackets_balanced",
+ "kind": "problem",
+ "pattern": "Stack",
+ "difficulty": "Easy"
+}

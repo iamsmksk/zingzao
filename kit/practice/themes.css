@@ -1,0 +1,15 @@
+/* Generated theme palettes for the practice page (see scratch themes.py). */
+:root, :root[data-theme="calm"] {
+  --bg: #0a0a0a; --panel: #121212; --panel2: #1a1a1a; --line: #2a2a2a;
+  --text: #f2f2f2; --muted: #9a9a9a; --accent: #e6c15a; --accent2: #e6c15a;
+  --green: #e6c15a; --red: #d6d6d6; --yellow: #ffd76a; --orange: #e6c15a;
+  --kw: #e6c15a; --str: #c8c8c8; --num: #ffd76a; --fn: #ffffff; --type: #e6c15a; --comment: #6e6e6e; --op: #b0b0b0;
+  --glow: 0;
+}
+:root[data-theme="neon"] {
+  --bg: #000000; --panel: #0d0d0d; --panel2: #161616; --line: #262626;
+  --text: #f5f5f5; --muted: #9a9a9a; --accent: #e6c15a; --accent2: #e6c15a;
+  --green: #e6c15a; --red: #d6d6d6; --yellow: #ffd76a; --orange: #e6c15a;
+  --kw: #e6c15a; --str: #c8c8c8; --num: #ffd76a; --fn: #ffffff; --type: #e6c15a; --comment: #6e6e6e; --op: #b0b0b0;
+  --glow: 1;
+}

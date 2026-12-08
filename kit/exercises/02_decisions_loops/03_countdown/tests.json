@@ -1,0 +1,31 @@
+{
+ "mode": "stdio",
+ "visible": [
+  {
+   "stdin": "3\n",
+   "expected": "3\n2\n1\nLiftoff!"
+  },
+  {
+   "stdin": "0\n",
+   "expected": "Liftoff!"
+  }
+ ],
+ "hidden": [
+  {
+   "stdin": "1\n",
+   "expected": "1\nLiftoff!"
+  },
+  {
+   "stdin": "10\n",
+   "expected": "10\n9\n8\n7\n6\n5\n4\n3\n2\n1\nLiftoff!"
+  },
+  {
+   "stdin": "-4\n",
+   "expected": "Liftoff!"
+  }
+ ],
+ "title": "Countdown",
+ "id": "02_decisions_loops-03_countdown",
+ "kind": "exercise",
+ "topic": "for loops, range"
+}

@@ -1,0 +1,52 @@
+{
+ "function": "group_by_owner",
+ "visible": [
+  {
+   "args": [
+    {
+     "a.txt": "Ana",
+     "b.py": "Raj",
+     "c.md": "Ana"
+    }
+   ],
+   "expected": {
+    "Ana": [
+     "a.txt",
+     "c.md"
+    ],
+    "Raj": [
+     "b.py"
+    ]
+   }
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    {}
+   ],
+   "expected": {}
+  },
+  {
+   "args": [
+    {
+     "z": "X",
+     "y": "X",
+     "x": "X"
+    }
+   ],
+   "expected": {
+    "X": [
+     "x",
+     "y",
+     "z"
+    ]
+   }
+  }
+ ],
+ "mode": "function",
+ "title": "Group files by owner",
+ "id": "04_lists_dicts-03_group_by_owner",
+ "kind": "exercise",
+ "topic": "dict of lists"
+}

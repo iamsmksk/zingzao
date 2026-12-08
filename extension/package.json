@@ -1,0 +1,189 @@
+{
+  "name": "zing-studio",
+  "publisher": "zing",
+  "displayName": "ZingZao",
+  "description": "ZingZao coding tutor panels",
+  "version": "0.16.0",
+  "engines": {
+    "vscode": "^1.106.0"
+  },
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Running your code needs a trusted folder."
+    }
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "zingResults",
+          "title": "ZingZao Coach",
+          "icon": "media/icon.svg"
+        }
+      ],
+      "secondarySidebar": [
+        {
+          "id": "zingProblem",
+          "title": "ZingZao Problem",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "zingResults": [
+        {
+          "type": "webview",
+          "id": "zing.results",
+          "name": "Learn \u00b7 Check \u00b7 Train"
+        }
+      ],
+      "zingProblem": [
+        {
+          "type": "webview",
+          "id": "zing.problem",
+          "name": "Problem"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "zing.run",
+        "title": "ZingZao: Run \u2014 try your code on the examples (Ctrl+Enter)",
+        "icon": "$(play)"
+      },
+      {
+        "command": "zing.submit",
+        "title": "ZingZao: Submit \u2014 also check hidden cases",
+        "icon": "$(check-all)"
+      },
+      {
+        "command": "zing.visualize",
+        "title": "ZingZao: Visualize \u2014 watch your code run line by line",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "zing.hint",
+        "title": "ZingZao: Hint \u2014 open the next hint",
+        "icon": "$(lightbulb)"
+      },
+      {
+        "command": "zing.newQuestion",
+        "title": "ZingZao: New question \u2014 paste your own",
+        "icon": "$(add)"
+      },
+      {
+        "command": "zing.autocompleteOff",
+        "title": "ZingZao: Autocomplete is ON (click to turn off)",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "zing.autocompleteOn",
+        "title": "ZingZao: Autocomplete is OFF (click to turn on)",
+        "icon": "$(circle-slash)"
+      },
+      {
+        "command": "zing.explain",
+        "title": "ZingZao: Explain this line"
+      },
+      {
+        "command": "zing.review",
+        "title": "ZingZao: Review my code \u2014 short comments beside your lines",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "zing.chooseProvider",
+        "title": "ZingZao: Choose your AI"
+      },
+      {
+        "command": "zing.book",
+        "title": "ZingZao: My Coding Book"
+      },
+      {
+        "command": "zing.help",
+        "title": "ZingZao: Help \u2014 how to use everything",
+        "icon": "$(question)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "zing.run",
+          "group": "navigation@1",
+          "when": "resourceFilename == solution.py"
+        },
+        {
+          "command": "zing.submit",
+          "group": "navigation@2",
+          "when": "resourceFilename == solution.py"
+        },
+        {
+          "command": "zing.visualize",
+          "group": "navigation@3",
+          "when": "resourceFilename == solution.py"
+        },
+        {
+          "command": "zing.hint",
+          "group": "navigation@4",
+          "when": "resourceFilename == solution.py"
+        },
+        {
+          "command": "zing.autocompleteOff",
+          "group": "navigation@5",
+          "when": "resourceLangId == python && !zing.autocompleteDisabled"
+        },
+        {
+          "command": "zing.autocompleteOn",
+          "group": "navigation@5",
+          "when": "resourceLangId == python && zing.autocompleteDisabled"
+        },
+        {
+          "command": "zing.review",
+          "group": "navigation@6",
+          "when": "resourceFilename == solution.py"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "zing.newQuestion",
+          "group": "navigation",
+          "when": "view == zing.problem"
+        },
+        {
+          "command": "zing.help",
+          "group": "navigation",
+          "when": "view == zing.results"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "zing.explain",
+          "group": "0_zing@1",
+          "when": "resourceLangId == python"
+        },
+        {
+          "command": "zing.review",
+          "group": "0_zing@2",
+          "when": "resourceFilename == solution.py"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "zing.run",
+        "key": "ctrl+enter",
+        "when": "editorTextFocus && resourceFilename == solution.py"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "python",
+        "path": "./snippets.json"
+      }
+    ]
+  }
+}

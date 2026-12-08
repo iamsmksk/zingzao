@@ -1,0 +1,42 @@
+{
+ "function": "smart_title",
+ "visible": [
+  {
+   "args": [
+    "the lord of the rings"
+   ],
+   "expected": "The Lord of the Rings"
+  },
+  {
+   "args": [
+    "a TALE in time"
+   ],
+   "expected": "A Tale in Time"
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    ""
+   ],
+   "expected": ""
+  },
+  {
+   "args": [
+    "of mice and men"
+   ],
+   "expected": "Of Mice and Men"
+  },
+  {
+   "args": [
+    "python"
+   ],
+   "expected": "Python"
+  }
+ ],
+ "mode": "function",
+ "title": "Smart title case",
+ "id": "05_strings_files-01_smart_title",
+ "kind": "exercise",
+ "topic": "split, join, string methods"
+}

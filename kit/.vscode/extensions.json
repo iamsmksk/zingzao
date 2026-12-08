@@ -1,0 +1,10 @@
+{
+  "recommendations": [
+    "ms-python.python",
+    "ms-python.debugpy",
+    "ms-vsliveshare.vsliveshare",
+    "DivyanshuAgrawal.competitive-programming-helper",
+    "LeetCode.vscode-leetcode"
+  ],
+  "unwantedRecommendations": []
+}

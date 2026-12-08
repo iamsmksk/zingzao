@@ -1,0 +1,61 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Tutor: run tests for this folder",
+      "detail": "Visible tests for the exercise/problem whose file is open (Ctrl+Shift+B)",
+      "type": "shell",
+      "command": "python3",
+      "windows": { "command": "python" },
+      "args": ["tools/run_tests.py", "${fileDirname}"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "build", "isDefault": true },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Tutor: submit (visible + hidden tests)",
+      "type": "shell",
+      "command": "python3",
+      "windows": { "command": "python" },
+      "args": ["tools/run_tests.py", "${fileDirname}", "--hidden"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "test",
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Tutor: open practice page",
+      "detail": "Dark practice screen with tests, visualizer, hints and board (http://127.0.0.1:8765)",
+      "type": "shell",
+      "command": "python3",
+      "windows": { "command": "python" },
+      "args": ["practice/server.py"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "isBackground": true,
+      "presentation": { "reveal": "always", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Tutor: progress summary",
+      "type": "shell",
+      "command": "python3",
+      "windows": { "command": "python" },
+      "args": ["tools/progress.py"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Tutor: run my own unittest tests (this folder)",
+      "type": "shell",
+      "command": "python3",
+      "windows": { "command": "python" },
+      "args": ["-m", "unittest", "discover", "-s", "${fileDirname}", "-p", "test_*.py", "-v"],
+      "options": { "cwd": "${fileDirname}" },
+      "group": "test",
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true },
+      "problemMatcher": []
+    }
+  ]
+}

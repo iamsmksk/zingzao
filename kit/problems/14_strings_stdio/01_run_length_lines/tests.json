@@ -1,0 +1,24 @@
+{
+ "mode": "stdio",
+ "visible": [
+  {
+   "stdin": "2\naaabcc\nxyz\n",
+   "expected": "a3bc2\nxyz"
+  }
+ ],
+ "hidden": [
+  {
+   "stdin": "1\na\n",
+   "expected": "a"
+  },
+  {
+   "stdin": "3\nzzzzzzzzzzzz\nabba\nmmmnnnooo\n",
+   "expected": "z12\nab2a\nm3n3o3"
+  }
+ ],
+ "title": "Run-length lines (stdin/stdout)",
+ "id": "14_strings_stdio-01_run_length_lines",
+ "kind": "problem",
+ "pattern": "Strings",
+ "difficulty": "Easy"
+}

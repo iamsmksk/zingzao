@@ -1,0 +1,55 @@
+{
+ "function": "word_count",
+ "visible": [
+  {
+   "args": [
+    [
+     "Cat",
+     "dog",
+     "cat"
+    ]
+   ],
+   "expected": {
+    "cat": 2,
+    "dog": 1
+   }
+  },
+  {
+   "args": [
+    []
+   ],
+   "expected": {}
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    [
+     "a",
+     "A",
+     "a",
+     "b"
+    ]
+   ],
+   "expected": {
+    "a": 3,
+    "b": 1
+   }
+  },
+  {
+   "args": [
+    [
+     "one"
+    ]
+   ],
+   "expected": {
+    "one": 1
+   }
+  }
+ ],
+ "mode": "function",
+ "title": "Word count",
+ "id": "04_lists_dicts-02_word_count",
+ "kind": "exercise",
+ "topic": "dictionaries"
+}

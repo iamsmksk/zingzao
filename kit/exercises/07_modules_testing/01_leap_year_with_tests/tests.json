@@ -1,0 +1,60 @@
+{
+ "function": "is_leap",
+ "visible": [
+  {
+   "args": [
+    2024
+   ],
+   "expected": true
+  },
+  {
+   "args": [
+    1900
+   ],
+   "expected": false
+  },
+  {
+   "args": [
+    2000
+   ],
+   "expected": true
+  },
+  {
+   "args": [
+    2023
+   ],
+   "expected": false
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    2100
+   ],
+   "expected": false
+  },
+  {
+   "args": [
+    2400
+   ],
+   "expected": true
+  },
+  {
+   "args": [
+    4
+   ],
+   "expected": true
+  },
+  {
+   "args": [
+    1
+   ],
+   "expected": false
+  }
+ ],
+ "mode": "function",
+ "title": "Leap year + your own tests",
+ "id": "07_modules_testing-01_leap_year_with_tests",
+ "kind": "exercise",
+ "topic": "unittest, writing tests"
+}

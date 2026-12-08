@@ -1,0 +1,7 @@
+INFO server started
+INFO user login
+WARN slow response 900ms
+
+ERROR disk full
+INFO user logout
+ERROR retry failed

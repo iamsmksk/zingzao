@@ -1,0 +1,6 @@
+app/
+download/
+.superpowers/
+__pycache__/
+app.*/
+logs/

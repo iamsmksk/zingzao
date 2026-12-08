@@ -1,0 +1,49 @@
+{
+ "function": "number_triangle",
+ "visible": [
+  {
+   "args": [
+    3
+   ],
+   "expected": [
+    "1",
+    "1 2",
+    "1 2 3"
+   ]
+  },
+  {
+   "args": [
+    0
+   ],
+   "expected": []
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    1
+   ],
+   "expected": [
+    "1"
+   ]
+  },
+  {
+   "args": [
+    6
+   ],
+   "expected": [
+    "1",
+    "1 2",
+    "1 2 3",
+    "1 2 3 4",
+    "1 2 3 4 5",
+    "1 2 3 4 5 6"
+   ]
+  }
+ ],
+ "mode": "function",
+ "title": "Checkpoint: number triangle",
+ "id": "02_decisions_loops-04_checkpoint_number_triangle",
+ "kind": "exercise",
+ "topic": "nested loops (stage 2 checkpoint)"
+}

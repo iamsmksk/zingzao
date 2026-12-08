@@ -1,0 +1,61 @@
+{
+ "function": "linear_search",
+ "visible": [
+  {
+   "args": [
+    [
+     4,
+     2,
+     7,
+     2
+    ],
+    2
+   ],
+   "expected": 1
+  },
+  {
+   "args": [
+    [
+     4,
+     2,
+     7
+    ],
+    9
+   ],
+   "expected": -1
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    [],
+    1
+   ],
+   "expected": -1
+  },
+  {
+   "args": [
+    [
+     5
+    ],
+    5
+   ],
+   "expected": 0
+  },
+  {
+   "args": [
+    [
+     "a",
+     "b"
+    ],
+    "b"
+   ],
+   "expected": 1
+  }
+ ],
+ "mode": "function",
+ "title": "Linear search",
+ "id": "11_beginner_algorithms-01_linear_search",
+ "kind": "exercise",
+ "topic": "searching, Big-O O(n)"
+}

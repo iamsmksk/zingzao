@@ -1,0 +1,61 @@
+{
+ "function": "split_bill",
+ "compare": "float",
+ "visible": [
+  {
+   "args": [
+    100,
+    10,
+    4
+   ],
+   "expected": 27.5
+  },
+  {
+   "args": [
+    59.99,
+    15,
+    3
+   ],
+   "expected": 23.0
+  },
+  {
+   "args": [
+    30,
+    0,
+    0
+   ],
+   "expected": 0.0
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    10,
+    20,
+    1
+   ],
+   "expected": 12.0
+  },
+  {
+   "args": [
+    250,
+    12.5,
+    7
+   ],
+   "expected": 40.18
+  },
+  {
+   "args": [
+    80,
+    10,
+    -2
+   ],
+   "expected": 0.0
+  }
+ ],
+ "mode": "function",
+ "title": "Split the bill",
+ "id": "03_functions-02_split_bill",
+ "kind": "exercise",
+ "topic": "float maths, round()"
+}

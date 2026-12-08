@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="tutor-token" content="__TUTOR_TOKEN__">
+<title>ZingZao · AI coding tutor</title>
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/themes.css">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/hud.css">
+<script>(function () { var on = localStorage.getItem("tutor.hud") === "on"; document.documentElement.dataset.hud = on ? "on" : "off"; document.documentElement.dataset.theme = on ? "neon" : "calm"; })();</script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><img class="logo" src="/logo.svg" alt=""><span class="wordmark">ZingZao</span></div>
+  <button id="prevItem" class="ghost" title="Previous item">‹</button>
+  <select id="itemSelect" aria-label="Choose an exercise or problem"></select>
+  <button id="nextItem" class="ghost" title="Next item">›</button>
+  <span id="itemBadge" class="badge"></span>
+  <div class="spacer"></div>
+  <label class="switch" title="Interview mode: timer, hints locked, explain before submitting">
+    <input type="checkbox" id="interviewToggle"> Interview mode
+  </label>
+  <select id="interviewMinutes" aria-label="Timer minutes">
+    <option value="20">20 min</option><option value="30" selected>30 min</option><option value="45">45 min</option><option value="60">60 min</option>
+  </select>
+  <span id="timer" class="timer hidden">30:00</span>
+  <button id="hudToggle" class="ghost" title="Glow mode: neon gold glow and motion">✦ Glow</button>
+  <button id="readAloud" class="ghost" title="Read the description or current hint aloud">🔊 Read aloud</button>
+</header>
+<div id="hudbar" class="hudbar" aria-live="polite">
+  <div class="sync" title="Items solved">
+    <svg viewBox="0 0 60 60" width="46" height="46">
+      <polygon class="sync-track" points="30,4 52.5,17 52.5,43 30,56 7.5,43 7.5,17"/>
+      <polygon id="ringValue" class="sync-value" points="30,4 52.5,17 52.5,43 30,56 7.5,43 7.5,17" stroke-dasharray="0 156"/>
+      <polygon class="sync-spin" points="30,10 47.3,20 47.3,40 30,50 12.7,40 12.7,20"/>
+    </svg>
+    <span id="ringPct" class="sync-pct">0%</span>
+  </div>
+  <div class="stat"><span class="k">LEVEL</span><span id="sStage" class="v">—</span></div>
+  <div class="stat"><span class="k">SOLVED</span><span id="sSolved" class="v">0/0</span></div>
+  <div class="stat"><span class="k">STREAK</span><span id="sStreak" class="v">0 d</span></div>
+  <div class="stat"><span class="k">REVIEW QUEUE</span><span id="sDue" class="v">0</span></div>
+  <div class="stat"><span class="k">LAST RUN</span><span id="sRun" class="v">—</span></div>
+  <div class="spacer"></div>
+  <div class="stat"><span class="k">LOCAL TIME</span><span id="sClock" class="v">--:--:--</span></div>
+</div>
+<canvas id="fx" class="fx" aria-hidden="true"></canvas>
+<canvas id="fxTop" class="fx top" aria-hidden="true"></canvas>
+<div id="boot" class="boot hidden"><div class="boot-box"><img class="boot-logo" src="/logo.svg" alt=""><div class="boot-name">ZingZao</div></div></div>
+<main class="layout">
+  <!-- LEFT: problem -->
+  <section class="panel left">
+    <nav class="tabs" data-group="left">
+      <button class="tab active" data-tab="desc">Description</button>
+      <button class="tab" data-tab="hints">Hints</button>
+      <button class="tab" data-tab="notes">Notes</button>
+    </nav>
+    <div class="tabbody" data-group="left" data-tab="desc"><article id="description" class="md"></article></div>
+    <div class="tabbody hidden" data-group="left" data-tab="hints">
+      <p class="muted">Open one hint at a time. Hint 4 adds this item to your review queue. Your AI tutor can give hints based on your actual code: ask it for a hint.</p>
+      <div id="hintList"></div>
+    </div>
+    <div class="tabbody hidden" data-group="left" data-tab="notes">
+      <p class="muted">Your notes for this item (from <code>progress/notes/</code>). Add a note below: approach, where you got stuck, the Big-O.</p>
+      <pre id="notesView" class="notes"></pre>
+      <textarea id="noteInput" rows="4" placeholder="My approach: ...  Complexity: O(...)"></textarea>
+      <button id="saveNote">Save note</button>
+    </div>
+  </section>
+
+  <!-- CENTER: editor -->
+  <section class="panel center">
+    <div class="editorbar">
+      <select id="language" aria-label="Language">
+        <option selected>Python 3</option>
+        <option disabled>C / C++ / Java (use CPH in VS Code)</option>
+      </select>
+      <span id="saveState" class="muted">saved</span>
+      <div class="spacer"></div>
+      <button id="reloadCode" class="ghost" title="Reload solution.py from disk (if you edited it in VS Code)">⟳ Reload</button>
+    </div>
+    <div class="editor">
+      <pre id="gutter" class="gutter" aria-hidden="true">1</pre>
+      <div class="editwrap">
+        <pre id="hl" class="hl" aria-hidden="true"></pre>
+        <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea>
+      </div>
+    </div>
+    <div class="custom">
+      <label for="customInput" id="customLabel">Custom input</label>
+      <textarea id="customInput" rows="2" spellcheck="false"></textarea>
+    </div>
+    <div class="actions">
+      <button id="runCode" class="ghost" title="Run once with the custom input">▶ Run Code</button>
+      <button id="visualize" class="ghost" title="Step through the run with the custom input">👁 Visualize</button>
+      <div class="spacer"></div>
+      <button id="runTests" title="Ctrl+Enter">Run Tests</button>
+      <button id="submit" class="primary" title="Visible + hidden tests">Submit</button>
+    </div>
+    <pre id="console" class="console">Ready. Ctrl+Enter runs the tests, Ctrl+S saves.</pre>
+  </section>
+
+  <!-- RIGHT: tests / visualizer / tutor / board -->
+  <section class="panel right">
+    <nav class="tabs" data-group="right">
+      <button class="tab active" data-tab="tests">Tests</button>
+      <button class="tab" data-tab="viz">Visualizer</button>
+      <button class="tab" data-tab="tutor">Tutor</button>
+      <button class="tab" data-tab="board">Board</button>
+    </nav>
+    <div class="tabbody" data-group="right" data-tab="tests">
+      <div id="explainBox" class="explain hidden">
+        <strong>Before you submit, explain like in an interview:</strong>
+        <textarea id="explainApproach" rows="3" placeholder="Approach in a few sentences"></textarea>
+        <input id="explainComplexity" placeholder="Time and space complexity, e.g. O(n) time, O(1) space">
+        <button id="explainSubmit" class="primary">Save and submit</button>
+      </div>
+      <div id="testSummary" class="summary muted">No run yet.</div>
+      <div id="testList"></div>
+    </div>
+    <div class="tabbody hidden" data-group="right" data-tab="viz">
+      <div class="vizbar">
+        <button id="vFirst" class="ghost" title="First step">⏮</button>
+        <button id="vPrev" class="ghost" title="Previous step (←)">◀</button>
+        <button id="vPlay" class="ghost" title="Play / pause">⏯</button>
+        <button id="vNext" class="ghost" title="Next step (→)">▶</button>
+        <button id="vLast" class="ghost" title="Last step">⏭</button>
+        <input id="vSlider" type="range" min="0" max="0" value="0">
+        <span id="vCount" class="muted">0/0</span>
+      </div>
+      <div id="vizEmpty" class="muted">Press <b>👁 Visualize</b> to step through your code with the custom input. You'll see the current line, every variable, lists as boxes, and the call stack.</div>
+      <div id="viz" class="hidden">
+        <pre id="vizCode" class="vizcode"></pre>
+        <div id="vizEvent" class="vizevent"></div>
+        <div id="vizFrames"></div>
+        <div class="vizout"><span class="muted">Printed output</span><pre id="vizStdout"></pre></div>
+      </div>
+    </div>
+    <div class="tabbody hidden" data-group="right" data-tab="tutor">
+      <div class="feedhead"><span class="dot"></span> Notes from your test runs</div>
+      <div id="feed" class="feed"></div>
+      <p class="muted">These notes come from your test runs on this page. Your real tutor is the AI agent in your editor: write what you're stuck on, copy it, and paste it into the AI chat panel.</p>
+      <textarea id="askText" rows="4" placeholder="e.g. My loop gives 3.33 instead of 4.0 and I don't see why."></textarea>
+      <div class="row">
+        <button id="copyAsk" class="primary">Copy question for the AI</button>
+        <button id="copyHint" class="ghost">Copy hint request</button>
+        <button id="copyCheck" class="ghost">Copy check request</button>
+      </div>
+      <h4>Progress</h4>
+      <pre id="progressView" class="notes"></pre>
+    </div>
+    <div class="tabbody hidden" data-group="right" data-tab="board">
+      <div class="row">
+        <button class="ghost pen active" data-color="#e6edf3">✎ White</button>
+        <button class="ghost pen" data-color="#58a6ff">✎ Blue</button>
+        <button class="ghost pen" data-color="#3fb950">✎ Green</button>
+        <button class="ghost pen" data-color="#f0883e">✎ Orange</button>
+        <button class="ghost pen" data-color="eraser">⌫ Eraser</button>
+        <button id="boardClear" class="ghost">Clear</button>
+      </div>
+      <canvas id="board" width="600" height="700"></canvas>
+      <p class="muted">Sketch trees, arrays and pointer moves. Saved in this browser per item.</p>
+    </div>
+  </section>
+</main>
+<script src="/app.js"></script>
+<script src="/hud.js"></script>
+<script src="/fx.js"></script>
+</body>
+</html>

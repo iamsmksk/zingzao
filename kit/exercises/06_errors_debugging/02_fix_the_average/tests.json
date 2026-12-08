@@ -1,0 +1,56 @@
+{
+ "function": "average",
+ "compare": "float",
+ "visible": [
+  {
+   "args": [
+    [
+     2,
+     4,
+     6
+    ]
+   ],
+   "expected": 4.0
+  },
+  {
+   "args": [
+    [
+     5
+    ]
+   ],
+   "expected": 5.0
+  },
+  {
+   "args": [
+    []
+   ],
+   "expected": 0.0
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    [
+     1,
+     2
+    ]
+   ],
+   "expected": 1.5
+  },
+  {
+   "args": [
+    [
+     -3,
+     3,
+     9
+    ]
+   ],
+   "expected": 3.0
+  }
+ ],
+ "mode": "function",
+ "title": "Debug: fix the average",
+ "id": "06_errors_debugging-02_fix_the_average",
+ "kind": "exercise",
+ "topic": "reading tracebacks, debugging (stage 6 checkpoint)"
+}

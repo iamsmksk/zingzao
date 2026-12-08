@@ -1,0 +1,66 @@
+{
+ "function": "parse_age",
+ "visible": [
+  {
+   "args": [
+    "42"
+   ],
+   "expected": 42
+  },
+  {
+   "args": [
+    " 7 "
+   ],
+   "expected": 7
+  },
+  {
+   "args": [
+    "abc"
+   ],
+   "raises": "ValueError"
+  },
+  {
+   "args": [
+    "-1"
+   ],
+   "raises": "ValueError"
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    "150"
+   ],
+   "expected": 150
+  },
+  {
+   "args": [
+    "151"
+   ],
+   "raises": "ValueError"
+  },
+  {
+   "args": [
+    "0"
+   ],
+   "expected": 0
+  },
+  {
+   "args": [
+    "4.5"
+   ],
+   "raises": "ValueError"
+  },
+  {
+   "args": [
+    ""
+   ],
+   "raises": "ValueError"
+  }
+ ],
+ "mode": "function",
+ "title": "Parse an age",
+ "id": "06_errors_debugging-01_parse_age",
+ "kind": "exercise",
+ "topic": "exceptions: raise and try/except"
+}

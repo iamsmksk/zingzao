@@ -1,0 +1,74 @@
+{
+ "function": "fewest_stamps",
+ "visible": [
+  {
+   "args": [
+    [
+     1,
+     4,
+     5
+    ],
+    8
+   ],
+   "expected": 2
+  },
+  {
+   "args": [
+    [
+     3
+    ],
+    7
+   ],
+   "expected": -1
+  },
+  {
+   "args": [
+    [
+     2
+    ],
+    0
+   ],
+   "expected": 0
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    [
+     2,
+     7
+    ],
+    11
+   ],
+   "expected": 3
+  },
+  {
+   "args": [
+    [
+     5,
+     10,
+     25
+    ],
+    30
+   ],
+   "expected": 2
+  },
+  {
+   "args": [
+    [
+     3,
+     7,
+     11
+    ],
+    400
+   ],
+   "expected": 40
+  }
+ ],
+ "mode": "function",
+ "title": "Fewest stamps",
+ "id": "09_dynamic_programming-03_fewest_stamps",
+ "kind": "problem",
+ "pattern": "Dynamic programming (unbounded)",
+ "difficulty": "Medium"
+}

@@ -1,0 +1,42 @@
+/* ZingZao Glow pack for VS Code (OPTIONAL). Black, grey, white and gold only.
+   VS Code themes can only set colours. Glow, animation and custom fonts need CSS injection
+   through an extension such as "Custom UI Style" (subframe7536.custom-ui-style).
+   Use with the colour theme "ZingZao". Steps and undo: vscode-theme/README.md.
+   Fonts: install practice/fonts/*.ttf (Cinzel Decorative, Chakra Petch; SIL OFL). */
+
+:root { --zing-gold: #e6c15a; --zing-gold-soft: rgba(230,193,90,.35); }
+
+/* soft gold horizon behind everything */
+.monaco-workbench { background: radial-gradient(ellipse 70% 40% at 50% 115%, rgba(230,193,90,.10), transparent 70%), #000 !important; }
+
+/* faint scanlines + slow gold sweep */
+.monaco-workbench::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 10000;
+  background: repeating-linear-gradient(to bottom, rgba(255,255,255,.012) 0 1px, transparent 1px 3px),
+              linear-gradient(to bottom, transparent, rgba(230,193,90,.04), transparent) 0 -40vh / 100% 30vh no-repeat;
+  animation: zing-sweep 10s cubic-bezier(.6,0,.4,1) infinite;
+}
+@keyframes zing-sweep { 0%, 55% { background-position: 0 0, 0 -40vh; } 100% { background-position: 0 0, 0 140vh; } }
+
+/* gold glow on keywords and numbers only (white and grey text stays crisp) */
+.monaco-editor .view-line span[class^="mtk"] { text-shadow: 0 0 6px color-mix(in srgb, currentColor 25%, transparent); }
+.monaco-editor .cursor { background-color: var(--zing-gold) !important; box-shadow: 0 0 10px 1px var(--zing-gold); }
+.monaco-editor .current-line { box-shadow: inset 3px 0 0 var(--zing-gold); background: linear-gradient(90deg, rgba(230,193,90,.08), transparent 60%); }
+
+/* travelling gold light on the editor's top edge + corner accent */
+.monaco-workbench .part.editor > .content .editor-group-container { position: relative; }
+.monaco-workbench .part.editor > .content .editor-group-container::before {
+  content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px; z-index: 30; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--zing-gold), transparent) 0 0 / 40% 100% no-repeat;
+  animation: zing-edge 7s linear infinite;
+}
+@keyframes zing-edge { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+
+/* tab and panel lettering */
+.monaco-workbench .tab .label-name, .monaco-workbench .pane-header .title, .monaco-workbench .panel .composite.title .action-label {
+  font-family: "Chakra Petch", "Segoe UI", sans-serif; text-transform: uppercase; letter-spacing: .1em;
+}
+.monaco-workbench .tab.active { box-shadow: inset 0 -2px 0 var(--zing-gold); }
+.monaco-workbench .tab.active .label-name { color: var(--zing-gold); text-shadow: 0 0 8px var(--zing-gold-soft); }
+
+@media (prefers-reduced-motion: reduce) { .monaco-workbench *, .monaco-workbench::after { animation: none !important; } }

@@ -1,0 +1,60 @@
+{
+ "function": "clamp",
+ "visible": [
+  {
+   "args": [
+    5,
+    0,
+    10
+   ],
+   "expected": 5
+  },
+  {
+   "args": [
+    -3,
+    0,
+    10
+   ],
+   "expected": 0
+  },
+  {
+   "args": [
+    42,
+    0,
+    10
+   ],
+   "expected": 10
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    0,
+    0,
+    10
+   ],
+   "expected": 0
+  },
+  {
+   "args": [
+    10,
+    0,
+    10
+   ],
+   "expected": 10
+  },
+  {
+   "args": [
+    -50,
+    -20,
+    -10
+   ],
+   "expected": -20
+  }
+ ],
+ "mode": "function",
+ "title": "Clamp",
+ "id": "03_functions-01_clamp",
+ "kind": "exercise",
+ "topic": "parameters and return"
+}

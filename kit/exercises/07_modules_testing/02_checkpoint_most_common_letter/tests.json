@@ -1,0 +1,48 @@
+{
+ "function": "most_common_letter",
+ "visible": [
+  {
+   "args": [
+    "Hello World"
+   ],
+   "expected": "l"
+  },
+  {
+   "args": [
+    "ab ba"
+   ],
+   "expected": "a"
+  },
+  {
+   "args": [
+    "123!"
+   ],
+   "expected": null
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    "Zz yY"
+   ],
+   "expected": "y"
+  },
+  {
+   "args": [
+    "Mississippi"
+   ],
+   "expected": "i"
+  },
+  {
+   "args": [
+    ""
+   ],
+   "expected": null
+  }
+ ],
+ "mode": "function",
+ "title": "Checkpoint: most common letter",
+ "id": "07_modules_testing-02_checkpoint_most_common_letter",
+ "kind": "exercise",
+ "topic": "importing from the standard library (stage 7 checkpoint)"
+}

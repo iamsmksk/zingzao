@@ -1,0 +1,73 @@
+{
+ "function": "step_patterns",
+ "visible": [
+  {
+   "args": [
+    4,
+    [
+     1,
+     3
+    ]
+   ],
+   "expected": 3
+  },
+  {
+   "args": [
+    0,
+    [
+     2
+    ]
+   ],
+   "expected": 1
+  }
+ ],
+ "hidden": [
+  {
+   "args": [
+    5,
+    [
+     2
+    ]
+   ],
+   "expected": 0
+  },
+  {
+   "args": [
+    10,
+    [
+     1,
+     2
+    ]
+   ],
+   "expected": 89
+  },
+  {
+   "args": [
+    7,
+    [
+     2,
+     3,
+     5
+    ]
+   ],
+   "expected": 5
+  },
+  {
+   "args": [
+    60,
+    [
+     1,
+     2,
+     3
+    ]
+   ],
+   "expected": 4680045560037375
+  }
+ ],
+ "mode": "function",
+ "title": "Step patterns",
+ "id": "09_dynamic_programming-01_step_patterns",
+ "kind": "problem",
+ "pattern": "Dynamic programming (1D)",
+ "difficulty": "Easy"
+}

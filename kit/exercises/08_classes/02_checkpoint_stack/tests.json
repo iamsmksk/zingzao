@@ -1,0 +1,79 @@
+{
+ "mode": "class",
+ "class": "Stack",
+ "visible": [
+  {
+   "ops": [
+    "Stack",
+    "push",
+    "push",
+    "peek",
+    "pop",
+    "size",
+    "is_empty"
+   ],
+   "args": [
+    [],
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [],
+    [],
+    [],
+    []
+   ],
+   "expected": [
+    null,
+    null,
+    null,
+    2,
+    2,
+    1,
+    false
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "ops": [
+    "Stack",
+    "pop",
+    "peek",
+    "is_empty",
+    "push",
+    "pop",
+    "pop",
+    "size"
+   ],
+   "args": [
+    [],
+    [],
+    [],
+    [],
+    [
+     "x"
+    ],
+    [],
+    [],
+    []
+   ],
+   "expected": [
+    null,
+    null,
+    null,
+    true,
+    null,
+    "x",
+    null,
+    0
+   ]
+  }
+ ],
+ "title": "Checkpoint: a Stack class",
+ "id": "08_classes-02_checkpoint_stack",
+ "kind": "exercise",
+ "topic": "classes wrapping a list (stage 8 checkpoint)"
+}
