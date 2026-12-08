@@ -2,6 +2,8 @@
 
 A coding tutor in its own editor. You write the code; it explains, guides, checks and remembers what you find hard.
 
+ZingZao is a restyled copy of VSCodium with a tutor extension and lessons added; see [What this is](../README.md#what-this-is).
+
 ## Open it
 
 - Press the Windows key, type **ZingZao**, press Enter. Or double-click the **ZingZao** icon on your desktop.

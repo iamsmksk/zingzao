@@ -10,6 +10,26 @@ Built on a portable VSCodium, so your normal VS Code is never touched.
 
 ---
 
+## What this is
+
+ZingZao is **not a new editor**. It turns a copy of [VSCodium](https://vscodium.com) (the community build of VS Code's open-source code) into a coding tutor.
+
+| Part | What it is | Where it comes from |
+|---|---|---|
+| Editor | VSCodium, portable | **Not in this repository.** `setup.cmd` downloads it from its official releases and checks the download |
+| Tutor | A VSCodium extension: panels, lessons, walkthroughs, coding book | This repository (`extension/`) |
+| Lessons | Exercises, problems and the test runner | This repository (`kit/`) |
+| Look and name | Scripts that restyle that copy | This repository (`scripts/`, `style/`) |
+| AI | Claude, Codex or an API service | Your own account |
+
+**What setup changes:** only the copy inside this folder: its start page file (to load the style), its product name, icons and logos. Your own VS Code or VSCodium is not touched. Outside this folder it creates the `zingzao-lessons` folder and two shortcuts, installs the Python package Pillow if missing, and, only if you say yes, a monthly update task.
+
+**What leaves your computer:** when you use the tutor, your question, code and related notes are sent to the AI you chose.
+
+ZingZao is an independent project, not affiliated with or endorsed by VSCodium, Microsoft, Anthropic or OpenAI.
+
+---
+
 ## Setup (once)
 
 ### What you need
@@ -151,3 +171,7 @@ More detail: [User guide](docs/USER-GUIDE.md), or press **?** inside the app.
 ## Parts made by others
 
 [VSCodium](https://github.com/VSCodium/vscodium) (MIT, downloaded during setup), [Mermaid](https://github.com/mermaid-js/mermaid) (MIT), the [Sora](https://github.com/sora-xor/sora-font) font (SIL Open Font License). The Python extension is installed from [Open VSX](https://open-vsx.org).
+
+## Licence
+
+ZingZao's own code and lessons are under the [MIT licence](LICENSE): free to use, change and share, with no warranty. The parts made by others keep their own licences.
