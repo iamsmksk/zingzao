@@ -348,6 +348,60 @@ function installGeminiExtension(input, run = cp.execFile) {
   return exec(run, "gemini", ["extensions", "install", `https://github.com/${repo}`, "--consent"]);
 }
 
+// The starter list (extension/starter-skills.json) is what a new computer needs to match this one. Every name is checked
+// before it reaches a command line, and one failing step never stops the others.
+function starterList() {
+  const list = json(path.join(__dirname, "starter-skills.json")) || {};
+  return {
+    marketplaces: (list.marketplaces || []).filter((r) => SAFE_REPO.test(r)),
+    plugins: (list.plugins || []).filter((p) => p && SAFE.test(p.name) && SAFE.test(p.market)),
+    specKit: list.specKit === true,
+  };
+}
+
+function haveCommand(name, run = cp.execFile) {
+  return new Promise((resolve) => run(name, ["--version"], { timeout: 15000, windowsHide: true, shell: process.platform === "win32" }, (err) => resolve(!err)));
+}
+
+// Spec Kit installs per project, but its skills can be listed everywhere: make them once from a scratch project.
+async function installSpecKit(home, run = cp.execFile) {
+  if (!(await haveCommand("uv", run))) throw new Error("Spec Kit needs uv (https://docs.astral.sh/uv/). Install uv, then try again.");
+  if (!(await haveCommand("specify", run))) {
+    await exec(run, "uv", ["tool", "install", "specify-cli", "--from", "git+https://github.com/github/spec-kit.git"]);
+  }
+  const scratch = fs.mkdtempSync(path.join(require("os").tmpdir(), "zing-speckit-"));
+  try {
+    await exec(run, "specify", ["init", "spk", "--integration", "claude", "--non-interactive", "--ignore-agent-tools"], { cwd: scratch });
+    const from = path.join(scratch, "spk", ".claude", "skills");
+    const to = path.join(home, ".claude", "skills");
+    fs.mkdirSync(to, { recursive: true });
+    let added = 0;
+    for (const name of dirs(from).filter((n) => /^speckit-[a-z-]+$/.test(n))) {
+      if (!fs.existsSync(path.join(to, name))) { fs.cpSync(path.join(from, name), path.join(to, name), { recursive: true }); added++; }
+    }
+    return `${added} Spec Kit skills added`;
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+async function installStarter(home, onStep = () => {}, run = cp.execFile) {
+  const list = starterList();
+  const have = new Set(Object.keys((json(path.join(home, ".claude", "plugins", "installed_plugins.json")) || {}).plugins || {}));
+  const results = [];
+  const step = async (label, fn) => {
+    onStep(label);
+    try { results.push({ label, ok: true, note: await fn() }); } catch (err) { results.push({ label, ok: false, note: String(err.message || err).slice(0, 200) }); }
+  };
+  for (const repo of list.marketplaces) await step(`Marketplace ${repo}`, () => addMarketplace(repo, run));
+  for (const p of list.plugins) {
+    if (have.has(`${p.name}@${p.market}`)) { results.push({ label: `Plugin ${p.name}`, ok: true, note: "already installed" }); continue; }
+    await step(`Plugin ${p.name}`, () => installClaude(p.name, p.market, run));
+  }
+  if (list.specKit) await step("Spec Kit", () => installSpecKit(home, run));
+  return results;
+}
+
 function installCodex(name, home, run = cp.execFile) {
   if (!SAFE.test(name)) return Promise.reject(new Error("That skill name is not allowed."));
   return exec(run, "python", [path.join(installerDir(home), "install-skill-from-github.py"), "--repo", "openai/skills", "--path", `skills/.curated/${name}`], { shell: false });
@@ -357,4 +411,4 @@ async function snapshot(home, cwd) {
   return { skills: listSkills(home, cwd), codexSkills: listCodexSkills(home, cwd), geminiSkills: listGeminiSkills(home, cwd), mcp: listMcp(home, cwd), chats: listChats(home, cwd), beads: await listBeads(cwd), memory: memoryInstalled(home) };
 }
 
-module.exports = { normalizeRepo, claudeCatalog, codexCatalog, installClaude, installCodex, addMarketplace, listCodexSkills, listGeminiSkills, installGeminiExtension, workerPort, memory, projectKey, listSkills, listMcp, listChats, listBeads, memoryInstalled, promptFor, openUrl, snapshot, describeServer };
+module.exports = { normalizeRepo, claudeCatalog, codexCatalog, installClaude, installCodex, addMarketplace, listCodexSkills, listGeminiSkills, installGeminiExtension, starterList, installStarter, workerPort, memory, projectKey, listSkills, listMcp, listChats, listBeads, memoryInstalled, promptFor, openUrl, snapshot, describeServer };

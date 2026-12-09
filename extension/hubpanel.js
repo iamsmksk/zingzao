@@ -80,7 +80,7 @@ function draw() {
       ? "Codex's curated skills (from github.com/openai/skills). Install adds the skill to ~/.codex/skills; start a new Codex chat to use it."
       : "Plugins from the marketplaces your Claude Code already has. Install runs claude plugin install; start a new Claude Code chat afterwards. Plugins can include commands and hooks that run on your computer, so install only ones you trust." }));
     if (gemini) rows.push(el("div", { className: "bar" }, el("button", { textContent: "Install a Gemini extension (GitHub owner/repo)", onclick: () => send({ type: "geminiext" }) })));
-    if (!codex && !gemini && !cline) rows.push(el("div", { className: "bar" }, el("button", { textContent: "Add a marketplace (GitHub owner/repo)", onclick: () => send({ type: "market" }) })));
+    if (!codex && !gemini && !cline) rows.push(el("div", { className: "bar" }, el("button", { textContent: "Add a marketplace (GitHub owner/repo)", onclick: () => send({ type: "market" }) }), el("button", { textContent: "Install my usual skills", title: "Sets up the whole starter list on this computer", onclick: () => send({ type: "starter" }) })));
     if (gemini || cline) { /* no list to browse */ } else if (catalog === null) rows.push(el("div", { className: "empty", textContent: "Loading the list…" }));
     else if (catalog.error) rows.push(el("div", { className: "empty", textContent: catalog.error }));
     else catalog.items.filter((c) => keep(c.name, c.description, c.market)).slice(0, 150).forEach((c) => rows.push(row(c.name, c.description, c.market, c.installed ? "Installed" : "Install", c.installed ? null : () => send({ type: "install", name: c.name, market: c.market }))));
@@ -144,6 +144,18 @@ function open(context, deps) {
         if (!repo || !(await confirm(`Add the marketplace ${repo}?`, "This lets Claude Code list plugins from that GitHub repository. Nothing is installed yet. Add only repositories you trust.", "Add"))) return;
         const out = await work("Adding marketplace…", () => hub.addMarketplace(repo));
         vscode.window.showInformationMessage("ZingZao: " + out);
+        return await catalog();
+      }
+      if (m.type === "starter" && agentId() === "claude") {
+        const list = hub.starterList();
+        const NL = String.fromCharCode(10);
+        const lines = [...list.plugins.map((p) => "• " + p.name + " (" + p.about + ")"), ...(list.specKit ? ["• Spec Kit skills (needs uv)"] : [])].join(NL);
+        const detail = "These plugins will be installed for Claude Code, from the sources in ZingZao's starter list. Skills can include commands and hooks that run on your computer, so continue only if you trust them." + NL + NL + lines + NL + NL + "Anything already installed is skipped.";
+        if (!(await confirm("Install the usual skills on this computer?", detail, "Install all"))) return;
+        const results = await work("Installing the starter skills…", () => hub.installStarter(home, () => {}));
+        const bad = results.filter((r) => !r.ok);
+        const after = results.some((r) => r.label === "Plugin gstack" && r.ok) ? " gstack still needs its setup: start a Claude Code chat and run /gstack:gstack-setup (needs Git and Bun)." : "";
+        vscode.window.showInformationMessage("ZingZao: " + (results.length - bad.length) + " of " + results.length + " steps done." + (bad.length ? " Problems: " + bad.map((r) => r.label + " (" + r.note + ")").join("; ") + "." : "") + after + " Start a new Claude Code chat to use the skills.");
         return await catalog();
       }
       if (m.type === "install" && typeof m.name === "string" && typeof m.market === "string") {

@@ -100,6 +100,9 @@ def main(args):
 
     print("\nZingZao is ready. Open it from the Desktop, or run ZingZao.cmd.")
     print("The first time, choose 'Yes, I trust the authors'.")
+    if shutil.which("claude") and shutil.which("node") and sys.stdin.isatty() and "--no-skills" not in args \
+            and input("Install the usual Claude Code skills (Superpowers, Matt Pocock, gstack, agent-skills, Spec Kit...)? [y/N] ").strip().lower() == "y":
+        subprocess.run(["node", str(SCRIPTS / "install_skills.js")], check=False)
     found = [name for name in ("claude", "codex", "gemini") if shutil.which(name)]
     if found:
         print("AI found: " + ", ".join(found) + ". Sign in to it once in a terminal if you have not.")

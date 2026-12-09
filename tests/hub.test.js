@@ -201,3 +201,25 @@ test("Gemini extension install only takes a checked GitHub repo", async () => {
   await hub.installGeminiExtension("https://github.com/owner/repo.git", run);
   assert.deepEqual(calls[0], ["gemini", ["extensions", "install", "https://github.com/owner/repo", "--consent"]]);
 });
+
+test("starter list: names are checked, installed plugins skipped, one failure does not stop the rest", async () => {
+  const list = hub.starterList();
+  assert.ok(list.marketplaces.includes("garrytan/gstack"));
+  assert.ok(list.plugins.some((p) => p.name === "agent-skills" && p.market === "addy-agent-skills"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "starter-"));
+  fs.mkdirSync(path.join(home, ".claude", "plugins"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins: { "superpowers@claude-plugins-official": [{}] } }));
+  const calls = [];
+  const run = (cmd, args, opts, cb) => {
+    calls.push([cmd, ...args].join(" "));
+    if (cmd === "claude" && args.includes("thedotmack/claude-mem")) return cb(new Error("offline"), "", "offline");
+    if (args[0] === "--version") return cb(new Error("none"), "", "");
+    cb(null, "ok", "");
+  };
+  const results = await hub.installStarter(home, () => {}, run);
+  assert.ok(results.find((r) => r.label === "Plugin superpowers" && r.note === "already installed"));
+  assert.ok(results.find((r) => r.label === "Marketplace thedotmack/claude-mem" && !r.ok));
+  assert.ok(calls.includes("claude plugin install agent-skills@addy-agent-skills"));
+  assert.ok(!calls.some((c) => c.includes("install superpowers")));
+  assert.ok(results.find((r) => r.label === "Spec Kit" && !r.ok && /uv/.test(r.note)));
+});

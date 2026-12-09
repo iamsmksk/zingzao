@@ -1,0 +1,17 @@
+{
+  "note": "The skills ZingZao sets up for Claude Code on a new computer. Only names and GitHub sources are listed here; the skills themselves stay with their authors.",
+  "marketplaces": [
+    "mattpocock/skills",
+    "thedotmack/claude-mem",
+    "garrytan/gstack",
+    "addyosmani/agent-skills"
+  ],
+  "plugins": [
+    { "name": "superpowers", "market": "claude-plugins-official", "about": "Brainstorming, plans, TDD, debugging, reviews" },
+    { "name": "mattpocock-skills", "market": "mattpocock", "about": "Matt Pocock's engineering skills" },
+    { "name": "claude-mem", "market": "thedotmack", "about": "Memory across chats" },
+    { "name": "gstack", "market": "gstack", "about": "Garry Tan's workflow skills (needs its setup step afterwards)" },
+    { "name": "agent-skills", "market": "addy-agent-skills", "about": "Addy Osmani's engineering skills" }
+  ],
+  "specKit": true
+}
