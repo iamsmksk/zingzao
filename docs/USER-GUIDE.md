@@ -110,6 +110,20 @@ You can also install any AI chat extension inside ZingZao. Agents that read `AGE
 
 **What works without any AI:** questions, tests, visualizer, hints, drills, error explanations, recap, reviews due.
 
+## Agent hub and project search
+
+The robot icon (Explorer header, editor toolbar, Problem panel) opens the **Agent hub**, one tab for your coding agents:
+
+- **Memory**: your latest claude-mem notes and chats, read from its local service. "Open full claude-mem viewer" opens its own page in your browser.
+- **Skills**: your own, the project's and plugin skills (for example superpowers). **Use** puts `/skill-name` in the chat box.
+- **Chats**: this folder's Claude Code and Codex chats; **Open** brings one back.
+- **MCP**: the servers each agent has, and where they are configured. Only names are shown, never keys.
+- **Beads**: ready items from `bd` when the folder has a `.beads` folder.
+
+"Sending to" shows the agent that receives these. Claude Code takes the text straight into its chat box. Codex cannot, so the text goes to your clipboard and Codex opens; paste it.
+
+**Connect project search** (button in the hub, or the palette command of the same name) gives Claude Code and Codex a search tool for the open folder. It adds one entry to the folder's `.mcp.json` and one to `~/.codex/config.toml`, and copies a small server to `~/.zingzao`. It reads only that folder, skips `.env` and secrets files, and sends nothing anywhere. It ranks by word match, not AI embeddings, so there is no model to download. Start a new chat afterwards; Claude Code asks once to approve the server.
+
 ## Look
 
 ZingZao has one look: the calm, plain **Focus** look.

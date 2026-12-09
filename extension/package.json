@@ -3,7 +3,7 @@
   "publisher": "zing",
   "displayName": "ZingZao",
   "description": "ZingZao: a coding tutor wrapper around VSCodium",
-  "version": "0.19.4",
+  "version": "0.22.0",
   "engines": {
     "vscode": "^1.106.0"
   },
@@ -136,6 +136,19 @@
         "icon": "media/icon.svg"
       },
       {
+        "command": "zing.hub",
+        "title": "ZingZao: Agent hub (skills, chats, MCP, beads)",
+        "icon": "$(hubot)"
+      },
+      {
+        "command": "zing.hubMenu",
+        "title": "ZingZao: Agent hub quick menu"
+      },
+      {
+        "command": "zing.connectSearch",
+        "title": "ZingZao: Connect project search to Claude Code and Codex"
+      },
+      {
         "command": "zing.agent",
         "title": "ZingZao: Switch coding agent (Claude Code or Codex)"
       },
@@ -152,6 +165,10 @@
     ],
     "menus": {
       "editor/title": [
+        {
+          "command": "zing.hub",
+          "group": "navigation@0"
+        },
         {
           "command": "zing.run",
           "group": "navigation@1",
@@ -204,6 +221,11 @@
         }
       ],
       "view/title": [
+        {
+          "command": "zing.hub",
+          "group": "navigation@0",
+          "when": "view == workbench.explorer.fileView"
+        },
         {
           "command": "zing.newQuestion",
           "group": "navigation",

@@ -1,0 +1,103 @@
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const hub = require("../extension/hub");
+
+function fixture() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "zz-hub-"));
+  const cwd = path.join(home, "work", "repo");
+  const put = (rel, text) => { const f = path.join(home, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); return f; };
+  fs.mkdirSync(path.join(cwd, ".claude", "skills", "local-one"), { recursive: true });
+  fs.writeFileSync(path.join(cwd, ".claude", "skills", "local-one", "SKILL.md"), '---\nname: "local-one"\ndescription: "Project skill"\n---\nbody');
+  put(".claude/skills/plan-it/SKILL.md", '---\nname: plan-it\ndescription: Plan work\n---\n');
+  const plug = path.join(home, "plugins", "sp", "1.0");
+  put("plugins/sp/1.0/skills/brainstorming/SKILL.md", "---\nname: brainstorming\ndescription: Think first\n---\n");
+  put("plugins/pk/2.0/skills/engineering/tdd/SKILL.md", ["---", "name: tdd", "description: Test first", "---", ""].join(String.fromCharCode(10)));
+  put(".claude/plugins/installed_plugins.json", JSON.stringify({ plugins: { "pk@market": [{ installPath: path.join(home, "plugins", "pk", "2.0") }], "sp@market": [{ installPath: plug }], "claude-mem@x": [{ installPath: "none" }] } }));
+  put(".claude.json", JSON.stringify({
+    mcpServers: { freecad: { command: "C:\\bin\\uvx.exe", args: ["--token", "SECRET-ARG"], env: { KEY: "SECRET-ENV" } }, web: { url: "https://api.example.com/mcp?key=SECRET-URL", headers: { Authorization: "SECRET-HEADER" } } },
+    projects: { [cwd]: { mcpServers: { mine: { command: "node" } } } },
+  }));
+  fs.writeFileSync(path.join(cwd, ".mcp.json"), JSON.stringify({ mcpServers: { shared: { command: "npx" } } }));
+  put(".codex/config.toml", '[mcp_servers.docs]\ncommand = "codex-docs"\nargs = ["--key", "SECRET-TOML"]\n\n[other]\nx = 1\n');
+  const key = hub.projectKey(cwd);
+  const line = (o) => JSON.stringify(o) + "\n";
+  put(`.claude/projects/${key}/aaaa.jsonl`, line({ type: "user", isMeta: true, message: { content: "meta" } }) + line({ type: "user", message: { content: "<command-name>/clear</command-name>" } }) + line({ type: "user", message: { content: [{ type: "text", text: "Fix the  cart total\nplease" }] } }));
+  put(`.claude/projects/${key}/bbbb.jsonl`, line({ type: "user", message: { content: "Older chat" } }));
+  const old = new Date(Date.now() - 86400000);
+  fs.utimesSync(path.join(home, ".claude/projects", key, "bbbb.jsonl"), old, old);
+  put(".codex/sessions/2026/12/09/rollout-1.jsonl", line({ type: "session_meta", payload: { id: "1", cwd } }) + line({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Codex asked this" }] } }));
+  put(".codex/sessions/2026/12/09/rollout-2.jsonl", line({ type: "session_meta", payload: { id: "2", cwd: "C:\\somewhere\\else" } }));
+  return { home, cwd };
+}
+
+test("skills come from your folder, the project and plugins, with plugin names in front", () => {
+  const { home, cwd } = fixture();
+  const names = hub.listSkills(home, cwd).map((s) => s.name).sort();
+  assert.deepStrictEqual(names, ["local-one", "pk:tdd", "plan-it", "sp:brainstorming"]);
+  assert.strictEqual(hub.listSkills(home, cwd).find((s) => s.name === "plan-it").description, "Plan work");
+});
+
+test("MCP servers are listed from Claude, the project and Codex without any secret", () => {
+  const { home, cwd } = fixture();
+  const servers = hub.listMcp(home, cwd);
+  assert.deepStrictEqual(servers.map((s) => s.name).sort(), ["docs", "freecad", "mine", "shared", "web"]);
+  assert.strictEqual(servers.find((s) => s.name === "freecad").runs, "uvx");
+  assert.strictEqual(servers.find((s) => s.name === "web").runs, "api.example.com");
+  assert.strictEqual(servers.find((s) => s.name === "docs").runs, "codex-docs");
+  assert.ok(!JSON.stringify(servers).includes("SECRET"));
+});
+
+test("chats are this folder's, newest first, titled by what you typed first", () => {
+  const { home, cwd } = fixture();
+  const chats = hub.listChats(home, cwd);
+  assert.deepStrictEqual(chats.filter((c) => c.agent === "claude").map((c) => [c.id, c.title]), [["aaaa", "Fix the cart total please"], ["bbbb", "Older chat"]]);
+  assert.deepStrictEqual(chats.filter((c) => c.agent === "codex").map((c) => c.title), ["Codex asked this"]);
+});
+
+test("no folder, no chats", () => {
+  assert.deepStrictEqual(hub.listChats(fs.mkdtempSync(path.join(os.tmpdir(), "zz-")), null), []);
+});
+
+test("beads need a .beads folder, and read the ready list from bd", async () => {
+  const { cwd } = fixture();
+  assert.strictEqual(await hub.listBeads(cwd), null);
+  fs.mkdirSync(path.join(cwd, ".beads"));
+  let args;
+  const fake = (cmd, a, opts, cb) => { args = [cmd, ...a]; cb(null, JSON.stringify([{ id: "bd-1", title: "Add  totals", status: "open" }, { nope: 1 }])); };
+  assert.deepStrictEqual(await hub.listBeads(cwd, fake), [{ id: "bd-1", title: "Add totals", status: "open" }]);
+  assert.deepStrictEqual(args.slice(0, 3), ["bd", "list", "--ready"]);
+  assert.deepStrictEqual(await hub.listBeads(cwd, (c, a, o, cb) => cb(new Error("no bd"))), []);
+});
+
+test("claude-mem is found from the plugin list", () => {
+  const { home } = fixture();
+  assert.strictEqual(hub.memoryInstalled(home), true);
+  assert.strictEqual(hub.memoryInstalled(fs.mkdtempSync(path.join(os.tmpdir(), "zz-"))), false);
+});
+
+test("the link that opens a Claude chat carries the chat and the typed text", () => {
+  const url = hub.openUrl("vscodium", { session: "abc", prompt: hub.promptFor.skill("sp:brainstorming") });
+  assert.strictEqual(url, "vscodium://anthropic.claude-code/open?session=abc&prompt=%2Fsp%3Abrainstorming+");
+  assert.strictEqual(hub.openUrl("vscodium", { prompt: "x".repeat(5000) }).length < 2200, true);
+  assert.match(hub.promptFor.bead("bd-1", "Add totals"), /Work on bead bd-1: Add totals\./);
+});
+
+test("the claude-mem port comes from worker.pid, else the default", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "zz-mem-"));
+  assert.strictEqual(hub.workerPort(home), 37777);
+  fs.mkdirSync(path.join(home, ".claude-mem"));
+  fs.writeFileSync(path.join(home, ".claude-mem", "worker.pid"), JSON.stringify({ pid: 1, port: 37703 }));
+  assert.strictEqual(hub.workerPort(home), 37703);
+});
+
+test("memory reports the worker as down instead of failing", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "zz-mem-"));
+  fs.mkdirSync(path.join(home, ".claude-mem"));
+  fs.writeFileSync(path.join(home, ".claude-mem", "worker.pid"), JSON.stringify({ port: 1 }));
+  const m = await hub.memory(home);
+  assert.strictEqual(m.up, false);
+  assert.deepStrictEqual(m.notes, []);
+});

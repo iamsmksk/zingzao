@@ -763,6 +763,78 @@ async function chooseAgent() {
   if (pick) await openAgent(pick.id);
 }
 
+// The agent hub: one list of your skills, chats, MCP servers and beads, aimed at whichever agent you use.
+const hubData = require("./hub");
+
+// Claude Code takes the text through its own link, so it lands in the chat box. Codex has no such link:
+// the text goes to the clipboard and its panel opens, ready to paste.
+async function sendToAgent(agentId, { text, session }) {
+  if (agentId === "claude") {
+    const url = hubData.openUrl(vscode.env.uriScheme, { session, prompt: text });
+    if (await vscode.env.openExternal(vscode.Uri.parse(url))) return;
+  }
+  if (text) await vscode.env.clipboard.writeText(text);
+  await openAgent(agentId);
+  if (text) vscode.window.setStatusBarMessage("ZingZao: copied to your clipboard. Paste it into the chat.", 6000);
+}
+
+// Give Claude Code and Codex a search tool for the open project (a small MCP server shipped with ZingZao).
+async function connectProjectSearch() {
+  const folder = (vscode.workspace.workspaceFolders || [])[0];
+  if (!folder) return vscode.window.showInformationMessage("ZingZao: open a project folder first.");
+  const ok = await vscode.window.showWarningMessage(
+    "Connect project search for this folder?",
+    { modal: true, detail: "This adds one entry to .mcp.json in this folder (Claude Code) and one to your Codex config (~/.codex/config.toml), and copies the small search server to ~/.zingzao. It reads only this folder, ignores .env and secrets files, and sends nothing anywhere. Existing entries are kept." },
+    "Connect");
+  if (ok !== "Connect") return;
+  try {
+    const r = require("./connect").connect({ extensionDir: store.extensionPath, project: folder.uri.fsPath });
+    vscode.window.showInformationMessage(`ZingZao: connected as "${r.name}". Start a new chat in Claude Code or Codex to use it. Claude Code will ask once to approve the server.`, ...[]);
+  } catch (err) {
+    vscode.window.showErrorMessage("ZingZao: " + err.message);
+  }
+}
+
+let hubPanel = null;
+function showHubPanel(context) {
+  if (hubPanel) return hubPanel.reveal();
+  hubPanel = require("./hubpanel").open(context, {
+    sendToAgent,
+    agentId: () => store.globalState.get("zing.agent", "claude"),
+    agentLabel: () => AGENTS[store.globalState.get("zing.agent", "claude")].label,
+    openAgentChat: (agent, id) => sendToAgent(agent, { session: agent === "claude" ? id : undefined }),
+  });
+  hubPanel.onDidDispose(() => { hubPanel = null; });
+}
+
+async function openHub() {
+  const cwd = (vscode.workspace.workspaceFolders || [])[0] ? vscode.workspace.workspaceFolders[0].uri.fsPath : null;
+  const home = require("os").homedir();
+  const agentId = store.globalState.get("zing.agent", "claude");
+  const data = await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: "ZingZao: reading your agent setup" }, () => hubData.snapshot(home, cwd));
+  const top = [
+    { label: "$(book) Skills", description: `${data.skills.length} found`, id: "skills" },
+    { label: "$(comment-discussion) Chats in this folder", description: cwd ? `${data.chats.length} found` : "open a folder first", id: "chats" },
+    { label: "$(plug) MCP servers", description: `${data.mcp.length} found`, id: "mcp" },
+    { label: "$(checklist) Beads", description: data.beads === null ? "no .beads folder here" : `${data.beads.length} ready`, id: "beads" },
+    { label: "$(database) claude-mem", description: data.memory ? "installed for Claude Code" : "not installed", id: "mem" },
+    { label: "$(arrow-swap) Switch agent", description: `now: ${AGENTS[agentId].label}`, id: "agent" },
+  ];
+  const first = await vscode.window.showQuickPick(top, { title: "ZingZao agent hub" });
+  if (!first) return;
+  if (first.id === "agent") return chooseAgent();
+  if (first.id === "mem") return vscode.window.showInformationMessage(data.memory ? "claude-mem is installed, so Claude Code remembers across chats on its own. Ask it to search memory when you need an old decision." : "claude-mem is not installed for Claude Code.");
+  const lists = {
+    skills: data.skills.map((s) => ({ label: s.name, description: s.source, detail: s.description, run: () => sendToAgent(agentId, { text: hubData.promptFor.skill(s.name) }) })),
+    chats: data.chats.map((c) => ({ label: c.title, description: `${AGENTS[c.agent].label} · ${new Date(c.when).toLocaleString()}`, run: () => sendToAgent(c.agent, { session: c.agent === "claude" ? c.id : undefined }) })),
+    mcp: data.mcp.map((m) => ({ label: m.name, description: m.where, detail: m.runs ? `runs: ${m.runs}` : "", run: () => vscode.commands.executeCommand("vscode.open", vscode.Uri.file(m.file)) })),
+    beads: (data.beads || []).map((b) => ({ label: `${b.id}  ${b.title}`, description: b.status, run: () => sendToAgent(agentId, { text: hubData.promptFor.bead(b.id, b.title) }) })),
+  }[first.id];
+  if (!lists.length) return vscode.window.showInformationMessage("ZingZao: nothing found here yet.");
+  const pick = await vscode.window.showQuickPick(lists, { title: first.label.replace(/\$\([^)]*\)\s*/, ""), matchOnDescription: true, matchOnDetail: true });
+  if (pick) await pick.run();
+}
+
 async function openLessons() {
   const root = zingRoot();
   if (!root) throw new Error("ZingZao could not find your lessons folder. Use File > Open Folder and pick zingzao-lessons once.");
@@ -776,6 +848,7 @@ async function workspaceAction(action) {
   if (action === "newFile") return run("workbench.action.files.newUntitledFile", { languageId: "python" });
   if (action === "explorer") return views.results && views.results.visible ? run("workbench.view.explorer") : run("zing.results.focus");
   if (action === "coach") return run("zing.results.focus");
+  if (action === "hub") return run("zing.hub");
   if (action === "icons") return run("workbench.action.toggleActivityBarVisibility");
   if (action === "lessons") {
     // Already in the lessons: go back to the exercise and bring the Coach up. From your own folder: open the lessons folder.
@@ -934,6 +1007,10 @@ function activate(context) {
     vscode.commands.registerCommand("zing.openLessons", () => openLessons().catch((err) => vscode.window.showInformationMessage("ZingZao: " + err.message))),
     vscode.window.registerTreeDataProvider("zing.home", { getChildren: () => [], getTreeItem: (item) => item }),
     vscode.commands.registerCommand("zing.agent", chooseAgent),
+    vscode.commands.registerCommand("zing.hub", () => showHubPanel(context)),
+    vscode.commands.registerCommand("zing.hubMenu", openHub),
+    vscode.commands.registerCommand("zing.connectSearch", connectProjectSearch),
+    (() => { const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 90); item.text = "$(hubot) Agent hub"; item.tooltip = "Skills, chats, MCP servers and beads for Claude Code and Codex"; item.command = "zing.hub"; item.show(); return item; })(),
     vscode.commands.registerCommand("zing.showExplorer", () => workspaceAction("explorer")),
     vscode.commands.registerCommand("zing.showCoach", () => workspaceAction("coach")),
     vscode.commands.registerCommand("zing.suggest", suggestLines),

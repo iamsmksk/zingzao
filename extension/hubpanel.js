@@ -1,0 +1,110 @@
+// The agent hub as one editor tab: your claude-mem memory, skills, chats, MCP servers and beads.
+// Data is read here in the extension and handed to the page; the page can only ask for a few named actions.
+const vscode = require("vscode");
+const os = require("os");
+const hub = require("./hub");
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function page(nonce) {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
+<style nonce="${nonce}">
+body{font-family:var(--vscode-font-family);color:var(--vscode-foreground);margin:0;padding:0 20px 40px}
+header{position:sticky;top:0;background:var(--vscode-editor-background);padding:14px 0 8px;z-index:2}
+h1{font-size:18px;margin:0 0 10px;color:var(--vscode-textLink-foreground)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+button{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);border:0;padding:6px 12px;border-radius:4px;cursor:pointer;font:inherit}
+button:hover{filter:brightness(1.2)}
+button.on{background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
+input{background:var(--vscode-input-background);color:var(--vscode-input-foreground);border:1px solid var(--vscode-input-border,#444);padding:6px 8px;border-radius:4px;font:inherit;min-width:240px}
+.bar{display:flex;gap:8px;margin:10px 0;align-items:center;flex-wrap:wrap}
+.who{margin-left:auto;opacity:.8}
+.row{padding:9px 10px;border-bottom:1px solid var(--vscode-panel-border,#333);display:flex;gap:10px;align-items:flex-start}
+.row .t{flex:1;min-width:0}.row b{display:block}.row small{opacity:.7;display:block;margin-top:2px;overflow-wrap:anywhere}
+.tag{font-size:11px;opacity:.7;white-space:nowrap}
+.empty{opacity:.7;padding:20px 4px}
+pre{white-space:pre-wrap;background:var(--vscode-textBlockQuote-background);padding:10px;border-radius:4px}
+</style></head><body>
+<header><h1>ZingZao agent hub</h1>
+<div class="tabs" id="tabs"></div>
+<div class="bar"><input id="q" placeholder="Filter this list"><button id="search" title="Search claude-mem for this text">Search memory</button><button id="connect" title="Give Claude Code and Codex a search tool for this project">Connect project search</button><button id="viewer">Open full claude-mem viewer</button><button id="refresh">Refresh</button><span class="who" id="who"></span></div></header>
+<div id="list"></div>
+<script nonce="${nonce}">
+const vscode = acquireVsCodeApi();
+let data = null, tab = "memory";
+const TABS = [["memory","Memory"],["skills","Skills"],["chats","Chats"],["mcp","MCP"],["beads","Beads"]];
+const $ = (id) => document.getElementById(id);
+const el = (tag, props, ...kids) => { const e = document.createElement(tag); Object.assign(e, props || {}); kids.forEach((k) => e.append(k)); return e; };
+const when = (ms) => ms ? new Date(Number(ms)).toLocaleString() : "";
+const row = (title, sub, tag, label, act) => el("div", { className: "row" }, el("div", { className: "t" }, el("b", { textContent: title }), el("small", { textContent: sub || "" })), el("span", { className: "tag", textContent: tag || "" }), act ? el("button", { textContent: label, onclick: act }) : "");
+const send = (m) => vscode.postMessage(m);
+function draw() {
+  $("tabs").replaceChildren(...TABS.map(([id, name]) => el("button", { textContent: name + (data && data.counts ? " (" + data.counts[id] + ")" : ""), className: id === tab ? "on" : "", onclick: () => { tab = id; draw(); } })));
+  $("who").textContent = data ? "Sending to: " + data.agentLabel : "";
+  const list = $("list"); list.replaceChildren();
+  if (!data) return list.append(el("div", { className: "empty", textContent: "Reading your agent setup…" }));
+  const q = $("q").value.trim().toLowerCase();
+  const keep = (...f) => !q || f.join(" ").toLowerCase().includes(q);
+  const rows = [];
+  if (tab === "memory") {
+    if (!data.memory.up) rows.push(el("div", { className: "empty", textContent: "claude-mem is not running. It starts with a Claude Code chat; then press Refresh." }));
+    if (data.memory.found) rows.push(el("pre", { textContent: data.memory.found }));
+    data.memory.notes.filter((n) => keep(n.title, n.text)).forEach((n) => rows.push(row(n.title, n.text + " · " + when(n.when), n.type, "Use in chat", () => send({ type: "send", text: "Use this earlier note from claude-mem: " + n.title + " (observation #" + n.id + ")." }))));
+    data.memory.sessions.filter((s) => keep(s.title)).forEach((s) => rows.push(row(s.title, s.count + " notes · " + when(s.when), "session")));
+  }
+  if (tab === "skills") rows.push(el("div", { className: "empty", textContent: "Press Use and the skill name lands in your chat box. Press Enter there to run it, or add what you want after it, for example: /superpowers:brainstorming a login page. Skills from a plugin are written plugin:skill." }));
+  if (tab === "skills") data.skills.filter((s) => keep(s.name, s.description)).forEach((s) => rows.push(row(s.name, s.description, s.source, "Use", () => send({ type: "send", text: "/" + s.name + " " }))));
+  if (tab === "chats") data.chats.filter((c) => keep(c.title)).forEach((c) => rows.push(row(c.title, when(c.when), c.agent, "Open", () => send({ type: "chat", agent: c.agent, id: c.id }))));
+  if (tab === "mcp") data.mcp.filter((m) => keep(m.name, m.where, m.runs)).forEach((m) => rows.push(row(m.name, m.runs ? "runs: " + m.runs : "", m.where, "Open config", () => send({ type: "file", file: m.file }))));
+  if (tab === "beads") {
+    if (data.beads === null) rows.push(el("div", { className: "empty", textContent: "No .beads folder in this project." }));
+    (data.beads || []).filter((b) => keep(b.id, b.title)).forEach((b) => rows.push(row(b.id + "  " + b.title, "", b.status, "Work on it", () => send({ type: "send", text: "Work on bead " + b.id + ": " + b.title + ". Run \`bd show " + b.id + "\` first for the details." }))));
+  }
+  if (!rows.length) rows.push(el("div", { className: "empty", textContent: "Nothing here yet." }));
+  list.append(...rows);
+}
+$("q").oninput = draw;
+$("refresh").onclick = () => { data = null; draw(); send({ type: "load" }); };
+$("search").onclick = () => { data = null; draw(); send({ type: "load", query: $("q").value.trim() }); };
+$("connect").onclick = () => send({ type: "connect" });
+$("viewer").onclick = () => send({ type: "viewer" });
+window.addEventListener("message", (e) => { data = e.data; draw(); });
+draw(); send({ type: "load" });
+</script></body></html>`;
+}
+
+function open(context, deps) {
+  const { sendToAgent, agentId, agentLabel, openAgentChat } = deps;
+  const panel = vscode.window.createWebviewPanel("zingHub", "Agent hub", vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true });
+  const nonce = require("crypto").randomBytes(16).toString("hex");
+  panel.webview.html = page(nonce);
+  const home = os.homedir();
+  const cwd = (vscode.workspace.workspaceFolders || [])[0] ? vscode.workspace.workspaceFolders[0].uri.fsPath : null;
+
+  const load = async (query) => {
+    const [snap, memory] = await Promise.all([hub.snapshot(home, cwd), hub.memory(home, query)]);
+    const counts = { memory: memory.notes.length + memory.sessions.length, skills: snap.skills.length, chats: snap.chats.length, mcp: snap.mcp.length, beads: (snap.beads || []).length };
+    panel.webview.postMessage({ ...snap, memory, counts, agentLabel: agentLabel() });
+  };
+
+  panel.webview.onDidReceiveMessage(async (m) => {
+    try {
+      if (m.type === "load") return await load(typeof m.query === "string" ? m.query.slice(0, 200) : "");
+      if (m.type === "send" && typeof m.text === "string") return await sendToAgent(agentId(), { text: m.text.slice(0, 2000) });
+      if (m.type === "chat" && (m.agent === "claude" || m.agent === "codex") && typeof m.id === "string") return await openAgentChat(m.agent, m.id);
+      if (m.type === "connect") return await vscode.commands.executeCommand("zing.connectSearch");
+      if (m.type === "viewer") return await vscode.env.openExternal(vscode.Uri.parse(`http://127.0.0.1:${hub.workerPort(home)}/`));
+      if (m.type === "file" && typeof m.file === "string") {
+        // Only a config file the hub itself listed may be opened.
+        const known = (await hub.snapshot(home, cwd)).mcp.map((s) => s.file);
+        if (known.includes(m.file)) return await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(m.file));
+      }
+    } catch (err) {
+      vscode.window.showInformationMessage("ZingZao hub: " + err.message);
+    }
+  });
+  return panel;
+}
+
+module.exports = { open, esc };
