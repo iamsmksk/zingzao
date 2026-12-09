@@ -2,7 +2,7 @@
 
 > **ZingZao is not a new editor. It is a wrapper around [VSCodium](https://vscodium.com)** (the free community build of VS Code): setup downloads VSCodium and adds a tutor, lessons and the ZingZao look to it. You bring your own AI.
 
-Your own coding tutor in its own editor, powered by the **AI you connect**: Claude, ChatGPT (Codex), or another service with an API key. Paste a question or pick an exercise, and the tutor coaches you with hints, shows you how to solve it line by line when you ask, makes you write it yourself, and remembers what you found hard.
+Your own coding tutor in its own editor, powered by the **AI you connect**: Claude, ChatGPT (Codex), Google Gemini, or another service with an API key. Paste a question or pick an exercise, and the tutor coaches you with hints, shows you how to solve it line by line when you ask, makes you write it yourself, and remembers what you found hard.
 
 **Language:** Python. **For:** basics, LeetCode and HackerRank style practice, and interview preparation.
 
@@ -55,6 +55,8 @@ ZingZao is an independent project, not affiliated with or endorsed by VSCodium, 
 |---|---|---|
 | Claude | Install [Claude Code](https://docs.claude.com/en/docs/claude-code/setup), run `claude` once in a terminal and sign in | Yes |
 | ChatGPT (Codex) | Install the [Codex CLI](https://github.com/openai/codex), run `codex` once and sign in | Yes |
+| Cline (coding agent, extension installed by setup; pick Gemini or another model inside it) | Open Cline once and choose a provider | Installed, not signed in |
+| Gemini CLI (coding agent only) | `npm install -g @google/gemini-cli`, run `gemini` once and sign in | Installed, sign-in not tried |
 | OpenAI, Gemini or Grok API | Have an API key; it is kept in the editor's secret storage | Not with real keys |
 | Other | Any OpenAI-compatible address, such as a local model | No |
 
@@ -139,7 +141,7 @@ The folders `my_questions`, `projects` and `progress\book` appear when you first
 
 ## Using an AI chat instead of the buttons
 
-An AI agent opened in `zingzao-lessons` (Claude Code, Codex, or any that reads `AGENTS.md`) follows the same teaching rules. Type `start`, `lesson`, `exercise`, `hint`, `check`, `review`, `progress`, `mock` or `buddy`.
+An AI agent opened in `zingzao-lessons` (Claude Code, Codex, Gemini, or any that reads `AGENTS.md`) follows the same teaching rules. Type `start`, `lesson`, `exercise`, `hint`, `check`, `review`, `progress`, `mock` or `buddy`.
 
 ## Other languages
 

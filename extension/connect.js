@@ -1,4 +1,4 @@
-// Registering the project search server with Claude Code (the project's .mcp.json) and Codex (~/.codex/config.toml).
+// Registering the project search server with Claude Code (the project's .mcp.json), Codex (~/.codex/config.toml) and Gemini (.gemini/settings.json).
 // Both edits only add one named entry and leave everything else as it was.
 const fs = require("fs");
 const os = require("os");
@@ -34,7 +34,7 @@ function installServer(extensionDir, home = os.homedir()) {
   return target;
 }
 
-function connect({ extensionDir, project, home = os.homedir(), claude = true, codex = true }) {
+function connect({ extensionDir, project, home = os.homedir(), claude = true, codex = true, gemini = true }) {
   const script = installServer(extensionDir, home);
   const name = slug(project);
   const done = [];
@@ -50,6 +50,14 @@ function connect({ extensionDir, project, home = os.homedir(), claude = true, co
     const after = mergeToml(before, name, "node", [script, project]);
     if (after !== null) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, after); }
     done.push(`Codex: ${file}${after === null ? " (already connected)" : ""}`);
+  }
+  if (gemini) {
+    // Gemini reads the same mcpServers shape from the project's .gemini/settings.json. Other settings in the file are kept.
+    const file = path.join(project, ".gemini", "settings.json");
+    const before = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, mergeMcpJson(before, name, { command: "node", args: [script, project] }));
+    done.push(`Gemini: ${file}`);
   }
   return { name, script, done };
 }

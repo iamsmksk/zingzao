@@ -1,7 +1,7 @@
 # Claude Code entry point
 
 The tutor rules live in `AGENTS.md`, shared by every AI agent (Claude Code,
-Codex and others). Claude Code loads them through the import below.
+Codex, Gemini and others). Claude Code loads them through the import below.
 
 @AGENTS.md
 

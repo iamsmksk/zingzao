@@ -24,3 +24,4 @@ with zipfile.ZipFile(out, "w") as z:
             z.write(f, "extension/" + f.relative_to(ROOT / "extension").as_posix())
 cli = (Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "app") / "bin" / "codium.cmd"
 subprocess.run([str(cli), "--install-extension", str(out), "--force"], check=True)
+subprocess.run([sys.executable, str(ROOT / "scripts" / "patch_cline.py"), str(cli.parent.parent)], check=False)

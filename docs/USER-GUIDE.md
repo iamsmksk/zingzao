@@ -99,7 +99,7 @@ Press **?**, then **Choose your AI** (or Ctrl+Shift+P, "ZingZao: Choose your AI"
 | Claude | Claude Code installed and signed in | Yes |
 | ChatGPT (Codex) | The ChatGPT/Codex extension in VS Code, or the `codex` command, signed in | Yes |
 | OpenAI API | An API key from platform.openai.com | No (no key) |
-| Google Gemini | An API key from aistudio.google.com | No (no key) |
+| Google Gemini | An API key from aistudio.google.com (the tutor cannot use the Gemini CLI sign-in, because that CLI has no safe text-only mode) | No (no key) |
 | xAI Grok | An API key from console.x.ai | No (no key) |
 | Other | Any OpenAI-compatible address, such as a local model | No |
 
@@ -116,15 +116,15 @@ The robot icon (Explorer header, editor toolbar, Problem panel) opens the **Agen
 
 - **Memory**: your latest claude-mem notes and chats, read from its local service. "Open full claude-mem viewer" opens its own page in your browser.
 - **Skills**: your own, the project's and plugin skills (for example superpowers). **Use** puts `/skill-name` in the chat box.
-- **Chats**: this folder's Claude Code and Codex chats; **Open** brings one back.
+- **Chats**: this folder's Claude Code, Codex and Gemini chats; **Open** brings one back (for Gemini it starts `gemini --resume` in a terminal, then pick the chat with `/resume`).
 - **MCP**: the servers each agent has, and where they are configured. Only names are shown, never keys.
 - **Beads**: ready items from `bd` when the folder has a `.beads` folder.
 
-At the top right of the hub, the **Claude Code / Codex** buttons choose which agent receives things (the lit one is active). The Skills tab then shows that agent's own skills: Claude Code's from `~/.claude`, Codex's from `~/.codex` and `~/.agents` and its enabled plugins. A skill made for one agent does not run in the other. To use Superpowers in Codex, install it from Codex's own Plugins sidebar; the hub then lists it. Claude Code takes the text straight into its chat box. Codex cannot, so the text goes to your clipboard and Codex opens; paste it.
+At the top right of the hub, the **Claude Code / Codex / Gemini / Cline** buttons choose which agent receives things (the lit one is active). The Skills tab then shows that agent's own skills: Claude Code's from `~/.claude`, Codex's from `~/.codex` and `~/.agents` and its enabled plugins. A skill made for one agent does not run in the other. To use Superpowers in Codex, install it from Codex's own Plugins sidebar; the hub then lists it. Claude Code takes the text straight into its chat box. Codex and Gemini cannot, so the text goes to your clipboard and the agent opens (Gemini in a terminal tab running `gemini`); paste it. Gemini's list covers `~/.gemini/skills`, `~/.agents/skills`, the folder's `.gemini` and `.agents` skills, its custom commands (`.toml` files) and installed extensions. **Cline** is an editor extension that can run on Gemini (or any model): pick the provider and key inside Cline. The hub sends it text through your clipboard and has no skills or chats list for it, because Cline keeps its own. Install the Gemini CLI with `npm install -g @google/gemini-cli`, then run `gemini` once and sign in.
 
-**Find skills** is a tab in the hub for getting new skills. For Claude Code it lists every plugin in the marketplaces you already have (installed ones first); for Codex it lists OpenAI's curated skills. Filter by name, press **Install**, confirm, and it runs the agent's own install command. Start a new chat afterwards to use the skill. **Add a marketplace** takes a GitHub `owner/repo` to list more plugins. Plugins can add commands and hooks that run on your computer, so every install asks first and you should add only sources you trust. Codex's list needs the internet and Python.
+**Find skills** is a tab in the hub for getting new skills. For Claude Code it lists every plugin in the marketplaces you already have (installed ones first); for Codex it lists OpenAI's curated skills. Filter by name, press **Install**, confirm, and it runs the agent's own install command. Start a new chat afterwards to use the skill. **Add a marketplace** takes a GitHub `owner/repo` to list more plugins. Plugins can add commands and hooks that run on your computer, so every install asks first and you should add only sources you trust. Codex's list needs the internet and Python. Gemini has no list to browse: **Install a Gemini extension** takes a GitHub `owner/repo` and runs `gemini extensions install` after you confirm.
 
-**Connect project search** (button in the hub, or the palette command of the same name) gives Claude Code and Codex a search tool for the open folder. It adds one entry to the folder's `.mcp.json` and one to `~/.codex/config.toml`, and copies a small server to `~/.zingzao`. It reads only that folder, skips `.env` and secrets files, and sends nothing anywhere. It ranks by word match, not AI embeddings, so there is no model to download. Start a new chat afterwards; Claude Code asks once to approve the server.
+**Connect project search** (button in the hub, or the palette command of the same name) gives Claude Code, Codex and Gemini a search tool for the open folder. It adds one entry to the folder's `.mcp.json`, one to `~/.codex/config.toml` and one to the folder's `.gemini/settings.json`, and copies a small server to `~/.zingzao`. It reads only that folder, skips `.env` and secrets files, and sends nothing anywhere. It ranks by word match, not AI embeddings, so there is no model to download. Start a new chat afterwards; Claude Code asks once to approve the server.
 
 ## Look
 

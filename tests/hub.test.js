@@ -142,7 +142,7 @@ test("installs run the real commands with checked names only", async () => {
     await assert.rejects(hub.installClaude(bad, "mk", fake), /not allowed/);
     await assert.rejects(hub.installCodex(bad, "h", fake), /not allowed/);
   }
-  for (const bad of ["owner", "o/r; x", "https://evil/x", "a/b/c"]) await assert.rejects(hub.addMarketplace(bad, fake), /owner\/repo/);
+  for (const bad of ["owner", "o/r; x", "https://evil.example/x/y", "a/b/c", "https://github.com/a"]) await assert.rejects(hub.addMarketplace(bad, fake), /owner\/repo/);
   assert.strictEqual(calls.length, 3);
   await assert.rejects(hub.installClaude("tdd", "mk", (c, a, o, cb) => cb(new Error("x"), "", "Plugin not found")), /Plugin not found/);
 });
@@ -155,4 +155,49 @@ test("the Codex catalog is null without its installer and reads the installer's 
   fs.writeFileSync(path.join(dir, "list-skills.py"), "");
   const fake = (c, a, o, cb) => cb(null, JSON.stringify([{ name: "figma", installed: false }, { name: "bad name", installed: true }]));
   assert.deepStrictEqual(await hub.codexCatalog(home, fake), [{ name: "figma", market: "openai/skills", description: "", installed: false }]);
+});
+
+test("a GitHub link, a clone address or plain owner/repo all give the same repo", () => {
+  for (const ok of ["garrytan/gstack", "  garrytan/gstack  ", "https://github.com/garrytan/gstack", "https://github.com/garrytan/gstack/", "https://github.com/garrytan/gstack.git", "http://www.github.com/garrytan/gstack/tree/main/docs", "git@github.com:garrytan/gstack.git", "github.com/garrytan/gstack?tab=readme#install"]) assert.strictEqual(hub.normalizeRepo(ok), "garrytan/gstack", ok);
+  for (const bad of ["", "gstack", "garrytan/gstack; rm -rf x", "https://evil.example/garrytan/gstack", "$(id)/x"]) assert.strictEqual(hub.normalizeRepo(bad), null, bad);
+});
+
+test("slash commands (Spec Kit style) are listed next to skills", () => {
+  const fs = require("fs"), os = require("os"), path = require("path");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "hubcmd-"));
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), "hubproj-"));
+  fs.mkdirSync(path.join(proj, ".claude", "commands"), { recursive: true });
+  fs.writeFileSync(path.join(proj, ".claude", "commands", "speckit.specify.md"), "---\ndescription: Write a spec\n---\nbody");
+  const found = require("../extension/hub.js").listSkills(home, proj).find((s) => s.name === "speckit.specify");
+  assert.ok(found);
+  assert.equal(found.description, "Write a spec");
+});
+
+test("Gemini skills, commands, extension skills, MCP servers and chats are read", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "gem-home-"));
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), "gem-proj-"));
+  const w = (f, t) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); };
+  w(path.join(home, ".gemini", "skills", "tidy", "SKILL.md"), "---\nname: tidy\ndescription: Tidy code\n---\n");
+  w(path.join(home, ".gemini", "commands", "git", "commit.toml"), 'description = "Commit well"\nprompt = "x"\n');
+  w(path.join(home, ".gemini", "extensions", "sec", "skills", "audit", "SKILL.md"), "---\nname: audit\ndescription: Audit\n---\n");
+  w(path.join(proj, ".gemini", "settings.json"), JSON.stringify({ mcpServers: { demo: { command: "node", args: ["secret-arg"], env: { KEY: "secret" } } } }));
+  const names = hub.listGeminiSkills(home, proj);
+  assert.ok(names.find((s) => s.name === "tidy" && !s.slash));
+  const cmd = names.find((s) => s.name === "git:commit");
+  assert.ok(cmd && cmd.slash && cmd.description === "Commit well");
+  assert.ok(names.find((s) => s.name === "sec:audit"));
+  const mcp = hub.listMcp(home, proj).find((m) => m.name === "demo");
+  assert.ok(mcp && mcp.runs === "node" && !JSON.stringify(mcp).includes("secret"));
+  const hash = require("crypto").createHash("sha256").update(path.resolve(proj)).digest("hex");
+  w(path.join(home, ".gemini", "tmp", hash, "chats", "session-1.json"), JSON.stringify({ messages: [{ type: "user", content: "fix my loop" }] }));
+  const chat = hub.listChats(home, proj).find((c) => c.agent === "gemini");
+  assert.ok(chat && chat.title === "fix my loop");
+});
+
+test("Gemini extension install only takes a checked GitHub repo", async () => {
+  const calls = [];
+  const run = (cmd, args, opts, cb) => { calls.push([cmd, args]); cb(null, "ok", ""); };
+  await assert.rejects(hub.installGeminiExtension("x; rm -rf /", run));
+  await hub.installGeminiExtension("https://github.com/owner/repo.git", run);
+  assert.deepEqual(calls[0], ["gemini", ["extensions", "install", "https://github.com/owner/repo", "--consent"]]);
 });

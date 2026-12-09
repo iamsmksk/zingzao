@@ -35,20 +35,35 @@ function skillsIn(dir, source, prefix = "", depth = 0) {
   });
 }
 
+// Slash commands are single .md files (Spec Kit writes /speckit.* there). They run the same way as skills: "/name ".
+function commandsIn(dir, source, prefix = "") {
+  let files = [];
+  try { files = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+  return files.filter((f) => f.isFile() && /\.md$/i.test(f.name)).map((f) => {
+    const name = f.name.replace(/\.md$/i, "");
+    return { name: prefix + name, description: header(read(path.join(dir, f.name))).description || "", source };
+  });
+}
+
 function listSkills(home, cwd) {
   const found = [
     ...skillsIn(path.join(home, ".claude", "skills"), "your skills"),
     ...(cwd ? skillsIn(path.join(cwd, ".claude", "skills"), "this project") : []),
+    ...(cwd ? commandsIn(path.join(cwd, ".claude", "commands"), "this project (commands)") : []),
+    ...commandsIn(path.join(home, ".claude", "commands"), "your commands"),
   ];
   const plugins = (json(path.join(home, ".claude", "plugins", "installed_plugins.json")) || {}).plugins || {};
   for (const [id, installs] of Object.entries(plugins)) {
     const plugin = id.split("@")[0];
     for (const install of [].concat(installs).slice(0, 1)) {
-      if (install && install.installPath) found.push(...skillsIn(path.join(install.installPath, "skills"), plugin, plugin + ":"));
+      if (install && install.installPath) {
+        found.push(...skillsIn(path.join(install.installPath, "skills"), plugin, plugin + ":"));
+        found.push(...commandsIn(path.join(install.installPath, "commands"), plugin + " (commands)", plugin + ":"));
+      }
     }
   }
   const seen = new Set();
-  return found.filter((s) => !seen.has(s.name) && seen.add(s.name)).slice(0, 400);
+  return found.filter((s) => !seen.has(s.name) && seen.add(s.name)).slice(0, 600);
 }
 
 // Never keep arguments, environment or headers: they hold keys. Only the command name, or the host of a web server.
@@ -86,6 +101,38 @@ function listCodexSkills(home, cwd) {
   return found.filter((s) => !seen.has(s.name) && seen.add(s.name)).slice(0, 400);
 }
 
+// Gemini CLI: skills (folders with SKILL.md) live in ~/.gemini/skills, ~/.agents/skills, the project's .gemini/skills and
+// .agents/skills, and inside each installed extension. Custom commands are .toml files; a folder becomes "folder:name".
+function geminiCommandsIn(dir, source, prefix = "", depth = 0) {
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+  return entries.flatMap((e) => {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) return depth < 3 ? geminiCommandsIn(full, source, prefix + e.name + ":", depth + 1) : [];
+    if (!e.isFile() || !/\.toml$/i.test(e.name)) return [];
+    const desc = (read(full) || "").match(/^\s*description\s*=\s*"([^"\n]*)"/m);
+    return [{ name: prefix + e.name.replace(/\.toml$/i, ""), description: desc ? desc[1].slice(0, 220) : "", source, slash: true }];
+  });
+}
+
+function listGeminiSkills(home, cwd) {
+  const g = path.join(home, ".gemini");
+  const found = [
+    ...skillsIn(path.join(g, "skills"), "your Gemini skills"),
+    ...skillsIn(path.join(home, ".agents", "skills"), "your skills (shared)"),
+    ...(cwd ? skillsIn(path.join(cwd, ".gemini", "skills"), "this project") : []),
+    ...(cwd ? skillsIn(path.join(cwd, ".agents", "skills"), "this project") : []),
+    ...geminiCommandsIn(path.join(g, "commands"), "your Gemini commands"),
+    ...(cwd ? geminiCommandsIn(path.join(cwd, ".gemini", "commands"), "this project (commands)") : []),
+  ];
+  for (const ext of dirs(path.join(g, "extensions"))) {
+    found.push(...skillsIn(path.join(g, "extensions", ext, "skills"), ext, ext + ":"));
+    found.push(...geminiCommandsIn(path.join(g, "extensions", ext, "commands"), ext + " (commands)"));
+  }
+  const seen = new Set();
+  return found.filter((x) => !seen.has(x.name) && seen.add(x.name)).slice(0, 600);
+}
+
 function listMcp(home, cwd) {
   const out = [];
   const add = (servers, where, file) => {
@@ -96,6 +143,8 @@ function listMcp(home, cwd) {
   const mine = cwd && claude.projects ? Object.entries(claude.projects).find(([p]) => path.resolve(p).toLowerCase() === path.resolve(cwd).toLowerCase()) : null;
   if (mine) add(mine[1].mcpServers, "Claude, this project", path.join(home, ".claude.json"));
   if (cwd) add((json(path.join(cwd, ".mcp.json")) || {}).mcpServers, "this project (.mcp.json)", path.join(cwd, ".mcp.json"));
+  add((json(path.join(home, ".gemini", "settings.json")) || {}).mcpServers, "Gemini, all projects", path.join(home, ".gemini", "settings.json"));
+  if (cwd) add((json(path.join(cwd, ".gemini", "settings.json")) || {}).mcpServers, "Gemini, this project", path.join(cwd, ".gemini", "settings.json"));
   const codex = path.join(home, ".codex", "config.toml");
   let current = null;
   for (const line of (read(codex) || "").split(/\r?\n/)) {
@@ -163,7 +212,26 @@ function codexChats(home, cwd) {
   return out;
 }
 
-const listChats = (home, cwd) => (cwd ? [...claudeChats(home, cwd), ...codexChats(home, cwd)] : []);
+// Gemini CLI keeps a project's chats in ~/.gemini/tmp/<sha256 of the project path>/chats. The file format is not documented,
+// so read it defensively: a file we cannot understand is still listed, just without a title.
+function geminiChats(home, cwd) {
+  const hash = require("crypto").createHash("sha256").update(path.resolve(cwd)).digest("hex");
+  const dir = path.join(home, ".gemini", "tmp", hash, "chats");
+  let files = [];
+  try { files = fs.readdirSync(dir).filter((f) => /\.jsonl?$/.test(f)); } catch { return []; }
+  return files.map((f) => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t).slice(0, 8).map(({ f, t }) => {
+    let title = "";
+    try {
+      const text = read(path.join(dir, f)) || "";
+      const rows = f.endsWith(".jsonl") ? text.split("\n").map((l) => { try { return JSON.parse(l); } catch { return null; } }) : ((JSON.parse(text) || {}).messages || []);
+      const first = rows.find((m) => m && (m.type === "user" || m.role === "user"));
+      title = first ? plain(textOf(first.content || first.parts || first.text || "")).slice(0, 90) : "";
+    } catch { /* unreadable: no title */ }
+    return { agent: "gemini", id: f.replace(/\.jsonl?$/, ""), title: title || "(chat)", when: t };
+  });
+}
+
+const listChats = (home, cwd) => (cwd ? [...claudeChats(home, cwd), ...codexChats(home, cwd), ...geminiChats(home, cwd)] : []);
 
 // Open beads that are ready to work on. Needs the `bd` tool and a .beads folder in the project.
 function listBeads(cwd, run = cp.execFile) {
@@ -185,6 +253,8 @@ function memoryInstalled(home) {
 // What we may put into a chat box: one line a person would type, never more than a short paragraph.
 const promptFor = {
   skill: (name) => `/${name} `,
+  geminiSkill: (name) => `Use the "${name}" skill for this task: `,
+  geminiCommand: (name) => `/${name} `,
   codexSkill: (name) => `Use the "${name}" skill for this task: `,
   bead: (id, title) => `Work on bead ${id}: ${title}. Run \`bd show ${id}\` first for the details.`,
 };
@@ -257,9 +327,25 @@ function installClaude(name, market, run = cp.execFile) {
   return exec(run, "claude", ["plugin", "install", `${name}@${market}`]);
 }
 
-function addMarketplace(source, run = cp.execFile) {
-  if (!SAFE_REPO.test(source)) return Promise.reject(new Error("Use the GitHub form owner/repo, for example mattpocock/skills."));
+// Accepts "owner/repo", a github.com link (with or without .git, a trailing slash or /tree/...) or git@github.com:owner/repo.
+function normalizeRepo(input) {
+  let s = String(input || "").trim();
+  s = s.replace(/^git@github\.com:/i, "").replace(/^(?:https?:\/\/)?(?:www\.)?github\.com\//i, "");
+  s = s.split(/[?#]/)[0].replace(/\/(?:tree|blob)\/.*$/, "").replace(/\/+$/, "").replace(/\.git$/i, "");
+  return SAFE_REPO.test(s) ? s : null;
+}
+
+function addMarketplace(input, run = cp.execFile) {
+  const source = normalizeRepo(input);
+  if (!source) return Promise.reject(new Error("Use the GitHub form owner/repo, for example garrytan/gstack, or paste the repository link."));
   return exec(run, "claude", ["plugin", "marketplace", "add", source]);
+}
+
+// Gemini extensions come from a GitHub repository. Only a checked owner/repo reaches the command line.
+function installGeminiExtension(input, run = cp.execFile) {
+  const repo = normalizeRepo(input);
+  if (!repo) return Promise.reject(new Error("Use the GitHub form owner/repo, for example google-gemini/gemini-cli-security, or paste the repository link."));
+  return exec(run, "gemini", ["extensions", "install", `https://github.com/${repo}`, "--consent"]);
 }
 
 function installCodex(name, home, run = cp.execFile) {
@@ -268,7 +354,7 @@ function installCodex(name, home, run = cp.execFile) {
 }
 
 async function snapshot(home, cwd) {
-  return { skills: listSkills(home, cwd), codexSkills: listCodexSkills(home, cwd), mcp: listMcp(home, cwd), chats: listChats(home, cwd), beads: await listBeads(cwd), memory: memoryInstalled(home) };
+  return { skills: listSkills(home, cwd), codexSkills: listCodexSkills(home, cwd), geminiSkills: listGeminiSkills(home, cwd), mcp: listMcp(home, cwd), chats: listChats(home, cwd), beads: await listBeads(cwd), memory: memoryInstalled(home) };
 }
 
-module.exports = { claudeCatalog, codexCatalog, installClaude, installCodex, addMarketplace, listCodexSkills, workerPort, memory, projectKey, listSkills, listMcp, listChats, listBeads, memoryInstalled, promptFor, openUrl, snapshot, describeServer };
+module.exports = { normalizeRepo, claudeCatalog, codexCatalog, installClaude, installCodex, addMarketplace, listCodexSkills, listGeminiSkills, installGeminiExtension, workerPort, memory, projectKey, listSkills, listMcp, listChats, listBeads, memoryInstalled, promptFor, openUrl, snapshot, describeServer };

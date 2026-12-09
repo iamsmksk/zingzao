@@ -17,7 +17,7 @@
     const switcher = el("div", { id: "switcher" },
       go("Lessons", "lessons", "Back to the lesson exercise and the Coach (from your own folder: opens the lessons)"), go("Open folder", "openFolder", "Open any folder on your computer, where it is"),
       go("Open file", "openFile", "Open a Python file"), go("New file", "newFile", "A new empty Python file"),
-      go("Files on/off", "explorer", "Show the file tree, press again to get the Coach back"), go("Icon bar", "icons", "Show or hide the bar of side icons"), go("Agent hub", "hub", "Skills, chats, MCP servers and beads for Claude Code and Codex"));
+      go("Files on/off", "explorer", "Show the file tree, press again to get the Coach back"), go("Icon bar", "icons", "Show or hide the bar of side icons"), go("Agent hub", "hub", "Skills, chats, MCP servers and beads for Claude Code, Codex and Gemini"));
     document.querySelector(".topbar").append(open, switcher, maker);
     create.onclick = () => {
       if (!title.value.trim()) { note.textContent = "Type a name first."; return; }

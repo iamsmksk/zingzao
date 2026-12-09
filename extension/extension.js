@@ -745,12 +745,46 @@ async function openProjectFile(name, rel) {
 const AGENTS = {
   claude: { label: "Claude Code", open: "claude-vscode.sidebar.open" },
   codex: { label: "Codex", open: "chatgpt.openSidebar" },
+  // Gemini CLI has no side panel: it runs in a terminal tab, started with its plain command.
+  gemini: { label: "Gemini", terminal: "gemini" },
+  // Cline is an editor extension that can use Gemini (or any other model) with its own key or sign-in.
+  cline: { label: "Cline", open: "cline.focusChatInput" },
 };
+
+// Cline declares its icon for the left icon bar, which this editor hides. Move it to the right-hand side bar, where Claude Code
+// and Codex are. Cline's own updates put it back, so this runs on every start; it asks for one reload when it changes something.
+function keepClineOnRight() {
+  try {
+    const cline = vscode.extensions.getExtension("saoudrizwan.claude-dev");
+    if (!cline) return;
+    const file = require("path").join(cline.extensionPath, "package.json");
+    const pkg = JSON.parse(require("fs").readFileSync(file, "utf8"));
+    const boxes = (pkg.contributes || {}).viewsContainers || {};
+    const mine = (boxes.activitybar || []).filter((c) => c.id === "claude-dev-ActivityBar");
+    if (!mine.length) return;
+    boxes.secondarySidebar = [...(boxes.secondarySidebar || []), ...mine];
+    boxes.activitybar = boxes.activitybar.filter((c) => c.id !== "claude-dev-ActivityBar");
+    if (!boxes.activitybar.length) delete boxes.activitybar;
+    require("fs").writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n");
+    vscode.window.showInformationMessage("ZingZao: Cline was updated. Reload once to keep its icon on the right.", "Reload")
+      .then((pick) => pick === "Reload" && vscode.commands.executeCommand("workbench.action.reloadWindow"));
+  } catch { /* Cline missing or read-only: leave it as it is */ }
+}
+
+function geminiTerminal(args) {
+  let term = vscode.window.terminals.find((t) => t.name === "Gemini" && t.exitStatus === undefined);
+  const fresh = !term;
+  if (!term) term = vscode.window.createTerminal({ name: "Gemini", cwd: (vscode.workspace.workspaceFolders || [])[0]?.uri.fsPath });
+  term.show();
+  if (fresh) term.sendText(args ? "gemini " + args : "gemini"); // fixed text only, never anything typed by a person or a page
+  return term;
+}
 
 async function openAgent(id) {
   const agent = AGENTS[id];
   if (!agent) throw new Error("Unknown agent.");
   await store.globalState.update("zing.agent", id);
+  if (agent.terminal) return geminiTerminal();
   try {
     await vscode.commands.executeCommand(agent.open);
   } catch {
@@ -774,22 +808,23 @@ async function sendToAgent(agentId, { text, session }) {
     if (await vscode.env.openExternal(vscode.Uri.parse(url))) return;
   }
   if (text) await vscode.env.clipboard.writeText(text);
+  if (agentId === "gemini" && session === "resume") { await store.globalState.update("zing.agent", "gemini"); geminiTerminal("--resume"); return; }
   await openAgent(agentId);
   if (text) vscode.window.setStatusBarMessage("ZingZao: copied to your clipboard. Paste it into the chat.", 6000);
 }
 
-// Give Claude Code and Codex a search tool for the open project (a small MCP server shipped with ZingZao).
+// Give Claude Code, Codex and Gemini a search tool for the open project (a small MCP server shipped with ZingZao).
 async function connectProjectSearch() {
   const folder = (vscode.workspace.workspaceFolders || [])[0];
   if (!folder) return vscode.window.showInformationMessage("ZingZao: open a project folder first.");
   const ok = await vscode.window.showWarningMessage(
     "Connect project search for this folder?",
-    { modal: true, detail: "This adds one entry to .mcp.json in this folder (Claude Code) and one to your Codex config (~/.codex/config.toml), and copies the small search server to ~/.zingzao. It reads only this folder, ignores .env and secrets files, and sends nothing anywhere. Existing entries are kept." },
+    { modal: true, detail: "This adds one entry to .mcp.json in this folder (Claude Code) one to your Codex config (~/.codex/config.toml) and one to .gemini/settings.json in this folder (Gemini), and copies the small search server to ~/.zingzao. It reads only this folder, ignores .env and secrets files, and sends nothing anywhere. Existing entries are kept." },
     "Connect");
   if (ok !== "Connect") return;
   try {
     const r = require("./connect").connect({ extensionDir: store.extensionPath, project: folder.uri.fsPath });
-    vscode.window.showInformationMessage(`ZingZao: connected as "${r.name}". Start a new chat in Claude Code or Codex to use it. Claude Code will ask once to approve the server.`, ...[]);
+    vscode.window.showInformationMessage(`ZingZao: connected as "${r.name}". Start a new chat in Claude Code, Codex or Gemini to use it. Claude Code will ask once to approve the server.`, ...[]);
   } catch (err) {
     vscode.window.showErrorMessage("ZingZao: " + err.message);
   }
@@ -803,7 +838,7 @@ function showHubPanel(context) {
     agentId: () => store.globalState.get("zing.agent", "claude"),
     agentLabel: () => AGENTS[store.globalState.get("zing.agent", "claude")].label,
     setAgent: (id) => store.globalState.update("zing.agent", id),
-    openAgentChat: (agent, id) => sendToAgent(agent, { session: agent === "claude" ? id : undefined }),
+    openAgentChat: (agent, id) => sendToAgent(agent, { session: agent === "claude" ? id : agent === "gemini" ? "resume" : undefined }),
   });
   hubPanel.onDidDispose(() => { hubPanel = null; });
 }
@@ -974,6 +1009,7 @@ function follow(editor) {
 
 function activate(context) {
   store = context;
+  keepClineOnRight();
   loadProvider();
   context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(retyped));
   context.subscriptions.push(vscode.commands.registerCommand("zing.book", () => openBook().catch((e) => vscode.window.showInformationMessage("ZingZao: " + e.message))));
@@ -1010,8 +1046,16 @@ function activate(context) {
     vscode.commands.registerCommand("zing.agent", chooseAgent),
     vscode.commands.registerCommand("zing.hub", () => showHubPanel(context)),
     vscode.commands.registerCommand("zing.hubMenu", openHub),
+    // Claude Code and Codex put their own icons on the right. Gemini (a terminal) and Cline (left icon bar, hidden here) get a button each.
+    vscode.commands.registerCommand("zing.openGemini", () => openAgent("gemini")),
+    vscode.commands.registerCommand("zing.openCline", () => openAgent("cline")),
+    ...[["gemini", "$(sparkle) Gemini", 89], ["cline", "$(robot) Cline", 88]].map(([id, text, rank]) => {
+      const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, rank);
+      item.text = text; item.tooltip = id === "gemini" ? "Open Gemini CLI in a terminal" : "Open Cline (pick Gemini or any model inside it)";
+      item.command = id === "gemini" ? "zing.openGemini" : "zing.openCline"; item.show(); return item;
+    }),
     vscode.commands.registerCommand("zing.connectSearch", connectProjectSearch),
-    (() => { const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 90); item.text = "$(hubot) Agent hub"; item.tooltip = "Skills, chats, MCP servers and beads for Claude Code and Codex"; item.command = "zing.hub"; item.show(); return item; })(),
+    (() => { const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 90); item.text = "$(hubot) Agent hub"; item.tooltip = "Skills, chats, MCP servers and beads for Claude Code, Codex and Gemini"; item.command = "zing.hub"; item.show(); return item; })(),
     vscode.commands.registerCommand("zing.showExplorer", () => workspaceAction("explorer")),
     vscode.commands.registerCommand("zing.showCoach", () => workspaceAction("coach")),
     vscode.commands.registerCommand("zing.suggest", suggestLines),

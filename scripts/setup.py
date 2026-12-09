@@ -85,11 +85,12 @@ def main(args):
     run(cli, "--install-extension", next((ROOT / "kit" / "vscode-theme").glob("*.vsix")), "--force")
     run(cli, "--install-extension", "ms-python.python")
     # The coding agents for your own folders. Both are optional: skip one if its install fails.
-    for agent in ("anthropic.claude-code", "openai.chatgpt"):
+    for agent in ("anthropic.claude-code", "openai.chatgpt", "saoudrizwan.claude-dev"):
         try:
             run(cli, "--install-extension", agent)
         except subprocess.CalledProcessError:
             print(f"   ({agent} could not be installed now; add it later from the Extensions view)")
+    run(sys.executable, SCRIPTS / "patch_cline.py")  # Cline on the right, next to Claude Code and Codex
     run(sys.executable, SCRIPTS / "install_extension.py")
     print("5/5 Shortcuts")
     if "--no-shortcuts" not in args:
@@ -99,11 +100,11 @@ def main(args):
 
     print("\nZingZao is ready. Open it from the Desktop, or run ZingZao.cmd.")
     print("The first time, choose 'Yes, I trust the authors'.")
-    found = [name for name in ("claude", "codex") if shutil.which(name)]
+    found = [name for name in ("claude", "codex", "gemini") if shutil.which(name)]
     if found:
         print("AI found: " + ", ".join(found) + ". Sign in to it once in a terminal if you have not.")
     else:
-        print("No Claude or Codex command found. Install one and sign in, or use an API key (see README.md).")
+        print("No Claude, Codex or Gemini command found. Install one and sign in, or use an API key (see README.md).")
 
 
 if __name__ == "__main__":

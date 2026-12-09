@@ -28,7 +28,7 @@ pre{white-space:pre-wrap;background:var(--vscode-textBlockQuote-background);padd
 </style></head><body>
 <header><h1>ZingZao agent hub</h1>
 <div class="tabs" id="tabs"></div>
-<div class="bar"><input id="q" placeholder="Filter this list"><button id="search" title="Search claude-mem for this text">Search memory</button><button id="connect" title="Give Claude Code and Codex a search tool for this project">Connect project search</button><button id="viewer">Open full claude-mem viewer</button><button id="refresh">Refresh</button><span class="who" id="agents"></span></div></header>
+<div class="bar"><input id="q" placeholder="Filter this list"><button id="search" title="Search claude-mem for this text">Search memory</button><button id="connect" title="Give Claude Code, Codex and Gemini a search tool for this project">Connect project search</button><button id="viewer">Open full claude-mem viewer</button><button id="refresh">Refresh</button><span class="who" id="agents"></span></div></header>
 <div id="list"></div>
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
@@ -41,9 +41,11 @@ const row = (title, sub, tag, label, act) => el("div", { className: "row" }, el(
 const send = (m) => vscode.postMessage(m);
 function draw() {
   $("tabs").replaceChildren(...TABS.map(([id, name]) => el("button", { textContent: name + (data && data.counts ? " (" + data.counts[id] + ")" : ""), className: id === tab ? "on" : "", onclick: () => { tab = id; if (id === "find" && !catalog) send({ type: "catalog" }); draw(); } })));
-  $("agents").replaceChildren(...(data ? [el("span", { textContent: "Sending to: " }), ...[["claude", "Claude Code"], ["codex", "Codex"]].map(([id, name]) => el("button", { textContent: name, className: id === data.agent ? "on" : "", title: "Send skills, notes and tasks to " + name, onclick: () => { data = null; catalog = null; draw(); send({ type: "agent", id }); if (tab === "find") send({ type: "catalog" }); } }))] : []));
+  $("agents").replaceChildren(...(data ? [el("span", { textContent: "Sending to: " }), ...[["claude", "Claude Code"], ["codex", "Codex"], ["gemini", "Gemini"], ["cline", "Cline"]].map(([id, name]) => el("button", { textContent: name, className: id === data.agent ? "on" : "", title: "Send skills, notes and tasks to " + name, onclick: () => { data = null; catalog = null; draw(); send({ type: "agent", id }); if (tab === "find") send({ type: "catalog" }); } }))] : []));
   const codex = data && data.agent === "codex";
-  const skills = data ? (codex ? data.codexSkills : data.skills) : [];
+  const gemini = data && data.agent === "gemini";
+  const cline = data && data.agent === "cline";
+  const skills = data ? (codex ? data.codexSkills : gemini ? data.geminiSkills : cline ? [] : data.skills) : [];
   const list = $("list"); list.replaceChildren();
   if (!data) return list.append(el("div", { className: "empty", textContent: "Reading your agent setup…" }));
   const q = $("q").value.trim().toLowerCase();
@@ -55,10 +57,14 @@ function draw() {
     data.memory.notes.filter((n) => keep(n.title, n.text)).forEach((n) => rows.push(row(n.title, n.text + " · " + when(n.when), n.type, "Use in chat", () => send({ type: "send", text: "Use this earlier note from claude-mem: " + n.title + " (observation #" + n.id + ")." }))));
     data.memory.sessions.filter((s) => keep(s.title)).forEach((s) => rows.push(row(s.title, s.count + " notes · " + when(s.when), "session")));
   }
-  if (tab === "skills") rows.push(el("div", { className: "empty", textContent: codex
+  if (tab === "skills") rows.push(el("div", { className: "empty", textContent: cline
+    ? "Cline has no skills of its own. Its instructions live in .clinerules files in your folder, which Cline reads by itself. Use the Memory, Chats and Beads tabs to send notes and tasks: the text goes to your clipboard and Cline opens; paste it into its chat. Pick the model (for example Gemini) in Cline's own settings."
+    : gemini
+    ? "These are Gemini CLI's own skills, extensions and custom commands. Use copies a line to your clipboard and opens Gemini in a terminal; paste it there. Skills you installed for Claude Code are not shown, because Gemini cannot run them."
+    : codex
     ? "These are Codex's own skills. Use copies a sentence that names the skill to your clipboard and opens Codex; paste it into the chat and add what you want. Skills you installed for Claude Code are not shown here, because Codex cannot run them."
     : "Press Use and the skill name lands in your Claude Code chat box. Press Enter there to run it, or add what you want after it, for example: /superpowers:brainstorming a login page. Skills from a plugin are written plugin:skill." }));
-  if (tab === "skills") skills.filter((s) => keep(s.name, s.description)).forEach((s) => rows.push(row(s.name, s.description, s.source, "Use", () => send({ type: "send", text: codex ? 'Use the "' + s.name + '" skill for this task: ' : "/" + s.name + " " }))));
+  if (tab === "skills") skills.filter((s) => keep(s.name, s.description)).forEach((s) => rows.push(row(s.name, s.description, s.source, "Use", () => send({ type: "send", text: s.slash ? "/" + s.name + " " : (codex || gemini) ? 'Use the "' + s.name + '" skill for this task: ' : "/" + s.name + " " }))));
   if (tab === "chats") data.chats.filter((c) => keep(c.title)).forEach((c) => rows.push(row(c.title, when(c.when), c.agent, "Open", () => send({ type: "chat", agent: c.agent, id: c.id }))));
   if (tab === "mcp") data.mcp.filter((m) => keep(m.name, m.where, m.runs)).forEach((m) => rows.push(row(m.name, m.runs ? "runs: " + m.runs : "", m.where, "Open config", () => send({ type: "file", file: m.file }))));
   if (tab === "beads") {
@@ -66,11 +72,16 @@ function draw() {
     (data.beads || []).filter((b) => keep(b.id, b.title)).forEach((b) => rows.push(row(b.id + "  " + b.title, "", b.status, "Work on it", () => send({ type: "send", text: "Work on bead " + b.id + ": " + b.title + ". Run \`bd show " + b.id + "\` first for the details." }))));
   }
   if (tab === "find") {
-    rows.push(el("div", { className: "empty", textContent: codex
+    rows.push(el("div", { className: "empty", textContent: cline
+      ? "Cline does not install skills from here. Its model and MCP servers are set inside Cline (the plug icon in its panel)."
+      : gemini
+      ? "Gemini CLI gets new skills and commands from extensions, which are GitHub repositories. Extensions can run commands on your computer, so add only ones you trust. Start a new Gemini chat afterwards."
+      : codex
       ? "Codex's curated skills (from github.com/openai/skills). Install adds the skill to ~/.codex/skills; start a new Codex chat to use it."
       : "Plugins from the marketplaces your Claude Code already has. Install runs claude plugin install; start a new Claude Code chat afterwards. Plugins can include commands and hooks that run on your computer, so install only ones you trust." }));
-    if (!codex) rows.push(el("div", { className: "bar" }, el("button", { textContent: "Add a marketplace (GitHub owner/repo)", onclick: () => send({ type: "market" }) })));
-    if (catalog === null) rows.push(el("div", { className: "empty", textContent: "Loading the list…" }));
+    if (gemini) rows.push(el("div", { className: "bar" }, el("button", { textContent: "Install a Gemini extension (GitHub owner/repo)", onclick: () => send({ type: "geminiext" }) })));
+    if (!codex && !gemini && !cline) rows.push(el("div", { className: "bar" }, el("button", { textContent: "Add a marketplace (GitHub owner/repo)", onclick: () => send({ type: "market" }) })));
+    if (gemini || cline) { /* no list to browse */ } else if (catalog === null) rows.push(el("div", { className: "empty", textContent: "Loading the list…" }));
     else if (catalog.error) rows.push(el("div", { className: "empty", textContent: catalog.error }));
     else catalog.items.filter((c) => keep(c.name, c.description, c.market)).slice(0, 150).forEach((c) => rows.push(row(c.name, c.description, c.market, c.installed ? "Installed" : "Install", c.installed ? null : () => send({ type: "install", name: c.name, market: c.market }))));
   }
@@ -97,7 +108,7 @@ function open(context, deps) {
 
   const load = async (query) => {
     const [snap, memory] = await Promise.all([hub.snapshot(home, cwd), hub.memory(home, query)]);
-    const counts = { memory: memory.notes.length + memory.sessions.length, skills: (agentId() === "codex" ? snap.codexSkills : snap.skills).length, chats: snap.chats.length, mcp: snap.mcp.length, beads: (snap.beads || []).length };
+    const counts = { memory: memory.notes.length + memory.sessions.length, skills: (agentId() === "codex" ? snap.codexSkills : agentId() === "gemini" ? snap.geminiSkills : agentId() === "cline" ? [] : snap.skills).length, chats: snap.chats.length, mcp: snap.mcp.length, beads: (snap.beads || []).length };
     panel.webview.postMessage({ ...snap, memory, counts, agent: agentId(), agentLabel: agentLabel() });
   };
 
@@ -117,12 +128,21 @@ function open(context, deps) {
   panel.webview.onDidReceiveMessage(async (m) => {
     try {
       if (m.type === "load") return await load(typeof m.query === "string" ? m.query.slice(0, 200) : "");
-      if (m.type === "agent" && (m.id === "claude" || m.id === "codex")) { await setAgent(m.id); return await load(""); }
-      if (m.type === "catalog") return await catalog();
+      if (m.type === "agent" && (m.id === "claude" || m.id === "codex" || m.id === "gemini" || m.id === "cline")) { await setAgent(m.id); return await load(""); }
+      if (m.type === "catalog") return ["gemini", "cline"].includes(agentId()) ? undefined : await catalog();
+      if (m.type === "geminiext" && agentId() === "gemini") {
+        const source = await vscode.window.showInputBox({ title: "Install a Gemini extension", prompt: "GitHub owner/repo or the repository link", placeHolder: "owner/repo", validateInput: (v) => (hub.normalizeRepo(v) ? null : "Use owner/repo or paste the GitHub link") });
+        const repo = source && hub.normalizeRepo(source);
+        if (!repo || !(await confirm(`Install the Gemini extension ${repo}?`, "An extension can add skills, commands and MCP servers that run on your computer. Install only repositories you trust.", "Install"))) return;
+        const out = await work("Installing extension…", () => hub.installGeminiExtension(repo));
+        vscode.window.showInformationMessage("ZingZao: " + out + " Start a new Gemini chat to use it.");
+        return await load("");
+      }
       if (m.type === "market" && agentId() === "claude") {
-        const source = await vscode.window.showInputBox({ title: "Add a plugin marketplace", prompt: "GitHub owner/repo, for example mattpocock/skills", validateInput: (v) => (/^[\w.-]+\/[\w.-]+$/.test(v.trim()) ? null : "Use the form owner/repo") });
-        if (!source || !(await confirm(`Add the marketplace ${source.trim()}?`, "This lets Claude Code list plugins from that GitHub repository. Nothing is installed yet. Add only repositories you trust.", "Add"))) return;
-        const out = await work("Adding marketplace…", () => hub.addMarketplace(source.trim()));
+        const source = await vscode.window.showInputBox({ title: "Add a plugin marketplace", prompt: "GitHub owner/repo or the repository link, for example garrytan/gstack", placeHolder: "garrytan/gstack", validateInput: (v) => (hub.normalizeRepo(v) ? null : "Use owner/repo (like garrytan/gstack) or paste the GitHub link") });
+        const repo = source && hub.normalizeRepo(source);
+        if (!repo || !(await confirm(`Add the marketplace ${repo}?`, "This lets Claude Code list plugins from that GitHub repository. Nothing is installed yet. Add only repositories you trust.", "Add"))) return;
+        const out = await work("Adding marketplace…", () => hub.addMarketplace(repo));
         vscode.window.showInformationMessage("ZingZao: " + out);
         return await catalog();
       }
@@ -137,7 +157,7 @@ function open(context, deps) {
         return await load("");
       }
       if (m.type === "send" && typeof m.text === "string") return await sendToAgent(agentId(), { text: m.text.slice(0, 2000) });
-      if (m.type === "chat" && (m.agent === "claude" || m.agent === "codex") && typeof m.id === "string") return await openAgentChat(m.agent, m.id);
+      if (m.type === "chat" && (m.agent === "claude" || m.agent === "codex" || m.agent === "gemini") && typeof m.id === "string") return await openAgentChat(m.agent, m.id);
       if (m.type === "connect") return await vscode.commands.executeCommand("zing.connectSearch");
       if (m.type === "viewer") return await vscode.env.openExternal(vscode.Uri.parse(`http://127.0.0.1:${hub.workerPort(home)}/`));
       if (m.type === "file" && typeof m.file === "string") {

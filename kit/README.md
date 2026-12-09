@@ -84,7 +84,7 @@ The folders `my_questions`, `projects` and `progress\book` appear when you first
 
 ## Using an AI chat instead of the buttons
 
-An AI agent opened in `zingzao-lessons` (Claude Code, Codex, or any that reads `AGENTS.md`) follows the same teaching rules. Type `start`, `lesson`, `exercise`, `hint`, `check`, `review`, `progress`, `mock` or `buddy`.
+An AI agent opened in `zingzao-lessons` (Claude Code, Codex, Gemini, or any that reads `AGENTS.md`) follows the same teaching rules. Type `start`, `lesson`, `exercise`, `hint`, `check`, `review`, `progress`, `mock` or `buddy`.
 
 ## Other languages
 

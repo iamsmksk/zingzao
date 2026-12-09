@@ -3,7 +3,7 @@
   "publisher": "zing",
   "displayName": "ZingZao",
   "description": "ZingZao: a coding tutor wrapper around VSCodium",
-  "version": "0.24.1",
+  "version": "0.26.2",
   "engines": {
     "vscode": "^1.106.0"
   },
@@ -145,12 +145,20 @@
         "title": "ZingZao: Agent hub quick menu"
       },
       {
+        "command": "zing.openGemini",
+        "title": "ZingZao: Open Gemini"
+      },
+      {
+        "command": "zing.openCline",
+        "title": "ZingZao: Open Cline"
+      },
+      {
         "command": "zing.connectSearch",
-        "title": "ZingZao: Connect project search to Claude Code and Codex"
+        "title": "ZingZao: Connect project search to Claude Code, Codex and Gemini"
       },
       {
         "command": "zing.agent",
-        "title": "ZingZao: Switch coding agent (Claude Code or Codex)"
+        "title": "ZingZao: Switch coding agent (Claude Code, Codex or Gemini)"
       },
       {
         "command": "zing.showExplorer",

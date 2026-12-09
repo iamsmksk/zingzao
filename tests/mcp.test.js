@@ -90,3 +90,15 @@ test("a broken .mcp.json is left alone", () => {
   assert.throws(() => connect.mergeMcpJson("{nope", "a", {}), /left it alone/);
   assert.throws(() => connect.mergeToml("", "a", "node", ["it's"]), /cannot hold/);
 });
+
+test("connect also registers the project search server for Gemini and keeps other settings", () => {
+  const fs = require("fs"), os = require("os"), path = require("path");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "cg-home-"));
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), "cg-proj-"));
+  fs.mkdirSync(path.join(proj, ".gemini"));
+  fs.writeFileSync(path.join(proj, ".gemini", "settings.json"), JSON.stringify({ theme: "dark" }));
+  require("../extension/connect").connect({ extensionDir: path.resolve(__dirname, "..", "extension"), project: proj, home });
+  const saved = JSON.parse(fs.readFileSync(path.join(proj, ".gemini", "settings.json"), "utf8"));
+  assert.equal(saved.theme, "dark");
+  assert.ok(Object.keys(saved.mcpServers).some((k) => k.startsWith("zingzao-")));
+});
