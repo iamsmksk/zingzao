@@ -84,6 +84,12 @@ def main(args):
     cli = APP / "bin" / "codium.cmd"
     run(cli, "--install-extension", next((ROOT / "kit" / "vscode-theme").glob("*.vsix")), "--force")
     run(cli, "--install-extension", "ms-python.python")
+    # The coding agents for your own folders. Both are optional: skip one if its install fails.
+    for agent in ("anthropic.claude-code", "openai.chatgpt"):
+        try:
+            run(cli, "--install-extension", agent)
+        except subprocess.CalledProcessError:
+            print(f"   ({agent} could not be installed now; add it later from the Extensions view)")
     run(sys.executable, SCRIPTS / "install_extension.py")
     print("5/5 Shortcuts")
     if "--no-shortcuts" not in args:

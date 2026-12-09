@@ -24,9 +24,28 @@ let preparing = false;
 let watching = null; // { id, data, at, original, pattern, typing }
 let project = null; // { name, open } while a project file is in the editor
 
+const isLessons = (dir) => !!dir && fs.existsSync(path.join(dir, "practice", "server.py"));
+const lessonsOpen = () => {
+  for (const f of vscode.workspace.workspaceFolders || []) if (isLessons(f.uri.fsPath)) return f.uri.fsPath;
+  return null;
+};
+
+// The lessons folder holds your progress and the tutor server. It is found even when you have opened a
+// different folder: first the one open now, then the one used last time, then the usual places beside this app.
 function zingRoot() {
-  for (const f of vscode.workspace.workspaceFolders || []) {
-    if (fs.existsSync(path.join(f.uri.fsPath, "practice", "server.py"))) return f.uri.fsPath;
+  const open = lessonsOpen();
+  if (open) {
+    if (store && store.globalState.get("zing.lessonsRoot") !== open) store.globalState.update("zing.lessonsRoot", open);
+    return open;
+  }
+  const saved = store && store.globalState.get("zing.lessonsRoot");
+  if (isLessons(saved)) return saved;
+  if (store) {
+    const home = path.resolve(store.extensionPath, "..", "..", "..", "..");
+    for (const name of ["zingzao-lessons", "zing"]) {
+      const guess = path.join(path.dirname(home), name);
+      if (isLessons(guess)) return guess;
+    }
   }
   return null;
 }
@@ -34,7 +53,7 @@ function zingRoot() {
 function connect() {
   const root = zingRoot();
   if (!vscode.workspace.isTrusted) return Promise.reject(new Error("Trust this folder first, then press Retry."));
-  if (!root) return Promise.reject(new Error("Open the zing folder to use the tutor panels."));
+  if (!root) return Promise.reject(new Error("ZingZao could not find your lessons folder (zingzao-lessons). Open it once with File > Open Folder; it is remembered after that."));
   starting = starting || bridge.ensureServer(root).then((c) => (conn = c)).catch((e) => { starting = null; throw e; });
   return starting;
 }
@@ -183,6 +202,7 @@ function showSuggestBar() {
     suggestBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
     suggestBar.name = "ZingZao next-line suggestions";
   }
+  if (!lessonsOpen()) return suggestBar.hide();
   const on = suggestEnabled();
   suggestBar.text = on ? "$(wand) Suggest: on" : "$(circle-slash) Suggest: off";
   suggestBar.tooltip = on ? "Next-line suggestions are ON. Click to turn off." : "Next-line suggestions are OFF. Click to turn on.";
@@ -609,7 +629,7 @@ async function askTutor(msg) {
   try {
     if (!vscode.workspace.isTrusted) throw new Error("Trust this folder first.");
     if (solo === msg.id) throw new Error("You are in a solo round. Pass Submit or leave the round to ask.");
-    const memory = learner.summary(zingRoot()).text;
+    const memory = zingRoot() ? learner.summary(zingRoot()).text : "";
     let reply;
     if (msg.project) {
       await vscode.workspace.saveAll(false);
@@ -720,11 +740,52 @@ async function openProjectFile(name, rel) {
   follow(vscode.window.activeTextEditor);
 }
 
+// Moving between your lessons and your own files and folders, like any editor.
+// The coding agents that live on the right-hand side. Each one adds its own icon there, so switching is one click.
+const AGENTS = {
+  claude: { label: "Claude Code", open: "claude-vscode.sidebar.open" },
+  codex: { label: "Codex", open: "chatgpt.openSidebar" },
+};
+
+async function openAgent(id) {
+  const agent = AGENTS[id];
+  if (!agent) throw new Error("Unknown agent.");
+  await store.globalState.update("zing.agent", id);
+  try {
+    await vscode.commands.executeCommand(agent.open);
+  } catch {
+    vscode.window.showInformationMessage(`ZingZao: ${agent.label} is not installed in this editor. Run setup again, or install its extension from the Extensions view.`);
+  }
+}
+
+async function chooseAgent() {
+  const pick = await vscode.window.showQuickPick(Object.entries(AGENTS).map(([id, a]) => ({ id, label: a.label })), { title: "Which coding agent?" });
+  if (pick) await openAgent(pick.id);
+}
+
+async function openLessons() {
+  const root = zingRoot();
+  if (!root) throw new Error("ZingZao could not find your lessons folder. Use File > Open Folder and pick zingzao-lessons once.");
+  return vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(root));
+}
+
+async function workspaceAction(action) {
+  const run = (cmd, ...args) => vscode.commands.executeCommand(cmd, ...args);
+  if (action === "openFolder") return run("workbench.action.files.openFolder");
+  if (action === "openFile") return run("workbench.action.files.openFile");
+  if (action === "newFile") return run("workbench.action.files.newUntitledFile", { languageId: "python" });
+  if (action === "explorer") return views.results && views.results.visible ? run("workbench.view.explorer") : run("zing.results.focus");
+  if (action === "coach") return run("zing.results.focus");
+  if (action === "icons") return run("workbench.action.toggleActivityBarVisibility");
+  if (action === "lessons") return openLessons();
+  throw new Error("Unknown action.");
+}
+
 async function projectMessage(msg) {
   try {
     if (!vscode.workspace.isTrusted) throw new Error("Trust this folder first.");
     const root = zingRoot();
-    if (msg.type === "projects") return post("problem", { type: "projectList", names: projects.all(root) });
+    if (msg.type === "projects") return post("problem", { type: "projectList", names: root ? projects.all(root) : [] });
     if (msg.type === "newProject") {
       const plan = msg.idea.trim() ? await tutor.planProject(msg.name, msg.idea) : {};
       const { name } = projects.create(root, msg.name, plan);
@@ -782,6 +843,8 @@ async function onMessage(name, context, msg) {
     showBig(String(msg.svg));
   } else if (msg.type === "projectHint") {
     post("results", { type: "projectHint" });
+  } else if (msg.type === "workspace") {
+    workspaceAction(msg.action).catch((err) => vscode.window.showInformationMessage("ZingZao: " + err.message));
   } else if (["projects", "newProject", "openProject", "openFile", "addFile", "leaveProject", "runProject"].includes(msg.type)) {
     projectMessage(msg);
   } else if (msg.type === "simple") {
@@ -863,6 +926,11 @@ function activate(context) {
     }),
     vscode.commands.registerCommand("zing.explain", explainSelection),
     vscode.commands.registerCommand("zing.review", reviewCode),
+    vscode.commands.registerCommand("zing.openLessons", () => openLessons().catch((err) => vscode.window.showInformationMessage("ZingZao: " + err.message))),
+    vscode.window.registerTreeDataProvider("zing.home", { getChildren: () => [], getTreeItem: (item) => item }),
+    vscode.commands.registerCommand("zing.agent", chooseAgent),
+    vscode.commands.registerCommand("zing.showExplorer", () => workspaceAction("explorer")),
+    vscode.commands.registerCommand("zing.showCoach", () => workspaceAction("coach")),
     vscode.commands.registerCommand("zing.suggest", suggestLines),
     vscode.commands.registerCommand("zing.suggestOn", () => setSuggest(true)),
     vscode.commands.registerCommand("zing.suggestOff", () => setSuggest(false)),
@@ -881,13 +949,28 @@ function activate(context) {
     vscode.window.onDidChangeActiveTextEditor(follow),
     vscode.workspace.onDidGrantWorkspaceTrust(() => Object.keys(views).forEach((n) => render(n, context))),
   );
+  const lessonsContext = vscode.commands.executeCommand("setContext", "zing.lessons", !!lessonsOpen());
   vscode.commands.executeCommand("setContext", "zing.suggestOff", !suggestEnabled());
   showSuggestBar();
   const quick = vscode.workspace.getConfiguration("editor", { languageId: "python" }).get("quickSuggestions");
   vscode.commands.executeCommand("setContext", "zing.autocompleteDisabled", !!quick && quick.other === false);
-  if (zingRoot()) {
+  if (!lessonsOpen() && (vscode.workspace.workspaceFolders || []).length) {
+    // Your own codebase: a plain editor with Claude Code beside it. ZingZao steps aside.
+    const back = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 0);
+    back.text = "$(book) ZingZao lessons";
+    back.tooltip = "Go back to your ZingZao lessons";
+    back.command = "zing.openLessons";
+    back.show();
+    context.subscriptions.push(back);
+    (async () => {
+      await lessonsContext;
+      await vscode.commands.executeCommand("workbench.view.explorer");
+      await openAgent(store.globalState.get("zing.agent", "claude"));
+    })().catch(() => {});
+  } else if (zingRoot()) {
     follow(vscode.window.activeTextEditor);
     (async () => {
+      await lessonsContext;
       await vscode.commands.executeCommand("zing.problem.focus");
       await vscode.commands.executeCommand("zing.results.focus");
       if (!vscode.window.activeTextEditor) {

@@ -101,6 +101,8 @@ body.solo .simple { display: none; }
 /* projects */
 #projectBox #projectMap { overflow-x: auto; font-size: 10.5px; line-height: 1.5; padding: 6px 4px; }
 #projects { width: 100%; }
+#switcher { width: 100%; display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+#switcher button { flex: 1 1 30%; padding: 6px 4px; font-size: 13px; }
 #projectMaker { width: 100%; display: flex; flex-direction: column; gap: 6px; }
 #projectMaker.hidden { display: none; }
 body.in-project .panel.left, body.in-project #newQuestion, body.in-project #composer,

@@ -12,7 +12,13 @@
     const note = el("p", { className: "muted" });
     const maker = el("div", { id: "projectMaker", className: "hidden" }, picker, title, idea, create, note);
     const open = el("button", { id: "projects", textContent: "Projects", onclick: () => { maker.classList.toggle("hidden"); post({ type: "projects" }); } });
-    document.querySelector(".topbar").append(open, maker);
+    // Switch between the lessons and any file or folder on the computer, like a normal editor.
+    const go = (label, action, title) => el("button", { textContent: label, title, onclick: () => post({ type: "workspace", action }) });
+    const switcher = el("div", { id: "switcher" },
+      go("Lessons", "lessons", "Back to your lessons folder"), go("Open folder", "openFolder", "Open any folder on your computer, where it is"),
+      go("Open file", "openFile", "Open a Python file"), go("New file", "newFile", "A new empty Python file"),
+      go("Files on/off", "explorer", "Show the file tree, press again to get the Coach back"), go("Icon bar", "icons", "Show or hide the bar of side icons"));
+    document.querySelector(".topbar").append(open, switcher, maker);
     create.onclick = () => {
       if (!title.value.trim()) { note.textContent = "Type a name first."; return; }
       create.disabled = true;
@@ -73,6 +79,7 @@
   const tab = document.querySelector('.tabbody[data-group="right"][data-tab="tutor"]');
   const input = $("chatInput"), log = $("chatLog");
   const about = el("p", { className: "muted", id: "chatAbout" });
+  const ask = (question) => { input.value = question; tab.querySelector("button.primary").click(); };
   const starters = el("div", { id: "starters" }, ...[
     ["Explain a stack", "Explain what a stack is, with a diagram, a real-life example and a small implementation idea."],
     ["Explain a queue", "Explain what a queue is, with a diagram, a real-life example and a small implementation idea."],
@@ -81,7 +88,7 @@
     ["Explain a Transformer", "Teach me the Transformer architecture, with a diagram, what attention does, and the data shape at each stage."],
     ["Flowchart my code", "Draw a flowchart of what my current code does."],
     ["Help me plan", "Help me brainstorm a plan for this, with a flowchart. Do not write the code for me."],
-  ].map(([label, question]) => el("button", { textContent: label, onclick: () => { input.value = question; tab.querySelector("button.primary").click(); } })));
+  ].map(([label, question]) => el("button", { textContent: label, onclick: () => ask(question) })));
   tab.insertBefore(starters, input);
   tab.insertBefore(about, starters);
 

@@ -3,7 +3,7 @@
   "publisher": "zing",
   "displayName": "ZingZao",
   "description": "ZingZao: a coding tutor wrapper around VSCodium",
-  "version": "0.17.3",
+  "version": "0.19.3",
   "engines": {
     "vscode": "^1.106.0"
   },
@@ -39,14 +39,21 @@
         {
           "type": "webview",
           "id": "zing.results",
-          "name": "Learn \u00b7 Check \u00b7 Train"
+          "name": "Learn \u00b7 Check \u00b7 Train",
+          "when": "zing.lessons"
+        },
+        {
+          "id": "zing.home",
+          "name": "ZingZao",
+          "when": "!zing.lessons"
         }
       ],
       "zingProblem": [
         {
           "type": "webview",
           "id": "zing.problem",
-          "name": "Problem"
+          "name": "Problem",
+          "when": "zing.lessons"
         }
       ]
     },
@@ -122,6 +129,25 @@
         "command": "zing.help",
         "title": "ZingZao: Help \u2014 how to use everything",
         "icon": "$(question)"
+      },
+      {
+        "command": "zing.openLessons",
+        "title": "ZingZao: Go to my lessons",
+        "icon": "media/icon.svg"
+      },
+      {
+        "command": "zing.agent",
+        "title": "ZingZao: Switch coding agent (Claude Code or Codex)"
+      },
+      {
+        "command": "zing.showExplorer",
+        "title": "ZingZao: Files on / off",
+        "icon": "$(files)"
+      },
+      {
+        "command": "zing.showCoach",
+        "title": "ZingZao: Show the Coach",
+        "icon": "media/icon.svg"
       }
     ],
     "menus": {
@@ -129,76 +155,91 @@
         {
           "command": "zing.run",
           "group": "navigation@1",
-          "when": "resourceFilename == solution.py"
+          "when": "resourceFilename == solution.py && zing.lessons"
         },
         {
           "command": "zing.submit",
           "group": "navigation@2",
-          "when": "resourceFilename == solution.py"
+          "when": "resourceFilename == solution.py && zing.lessons"
         },
         {
           "command": "zing.visualize",
           "group": "navigation@3",
-          "when": "resourceFilename == solution.py"
+          "when": "resourceFilename == solution.py && zing.lessons"
         },
         {
           "command": "zing.hint",
           "group": "navigation@4",
-          "when": "resourceFilename == solution.py"
+          "when": "resourceFilename == solution.py && zing.lessons"
         },
         {
           "command": "zing.autocompleteOff",
           "group": "navigation@5",
-          "when": "resourceLangId == python && !zing.autocompleteDisabled"
+          "when": "resourceLangId == python && !zing.autocompleteDisabled && zing.lessons"
         },
         {
           "command": "zing.autocompleteOn",
           "group": "navigation@5",
-          "when": "resourceLangId == python && zing.autocompleteDisabled"
+          "when": "resourceLangId == python && zing.autocompleteDisabled && zing.lessons"
         },
         {
           "command": "zing.suggest",
           "group": "navigation@3",
-          "when": "resourceFilename == solution.py && !zing.suggestOff"
+          "when": "resourceFilename == solution.py && !zing.suggestOff && zing.lessons"
         },
         {
           "command": "zing.review",
           "group": "navigation@6",
-          "when": "resourceFilename == solution.py"
+          "when": "resourceFilename == solution.py && zing.lessons"
         },
         {
           "command": "zing.suggestOff",
           "group": "navigation@3",
-          "when": "resourceFilename == solution.py && !zing.suggestOff"
+          "when": "resourceFilename == solution.py && !zing.suggestOff && zing.lessons"
         },
         {
           "command": "zing.suggestOn",
           "group": "navigation@3",
-          "when": "resourceFilename == solution.py && zing.suggestOff"
+          "when": "resourceFilename == solution.py && zing.suggestOff && zing.lessons"
         }
       ],
       "view/title": [
         {
           "command": "zing.newQuestion",
           "group": "navigation",
-          "when": "view == zing.problem"
+          "when": "view == zing.problem && zing.lessons"
         },
         {
           "command": "zing.help",
           "group": "navigation",
-          "when": "view == zing.results"
+          "when": "view == zing.results && zing.lessons"
+        },
+        {
+          "command": "zing.showExplorer",
+          "group": "navigation@0",
+          "when": "view == zing.results && zing.lessons"
+        },
+        {
+          "command": "zing.showCoach",
+          "group": "navigation@0",
+          "when": "view == workbench.explorer.fileView && zing.lessons"
+        },
+        {
+          "command": "zing.openLessons",
+          "group": "navigation@0",
+          "when": "view == workbench.explorer.fileView && !zing.lessons"
         }
       ],
       "editor/context": [
         {
           "command": "zing.explain",
           "group": "0_zing@1",
-          "when": "resourceLangId == python"
+          "when": "resourceLangId == python && zing.lessons"
         },
         {
           "command": "zing.review",
           "group": "0_zing@2",
-          "when": "resourceFilename == solution.py"
+          "when": "resourceFilename == solution.py && zing.lessons"
         }
       ]
     },
@@ -213,6 +254,13 @@
       {
         "language": "python",
         "path": "./snippets.json"
+      }
+    ],
+    "viewsWelcome": [
+      {
+        "view": "zing.home",
+        "when": "!zing.lessons",
+        "contents": "Your ZingZao lessons are one click away.\n[Open my lessons](command:zing.openLessons)\nYour progress is kept there."
       }
     ]
   }

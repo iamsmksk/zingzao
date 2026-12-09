@@ -68,6 +68,12 @@ Press **Projects** on the left. Give a name, and optionally say what it should d
 - Click a file to open it. **Add file** accepts folders, such as `utils/helpers.py`.
 - **Run project** runs `main.py` in the terminal below; type any input there.
 - **Folder map** shows the project as a text tree, with the first comment of each Python file beside it. **What next? (hint)** asks the tutor for one small next step.
+## Your own folders and codebases
+
+Under **Projects** (left panel) there is a row of buttons: **Lessons**, **Open folder**, **Open file**, **New file**, **Files on/off** (shows the file tree; press again to get the Coach back) and **Icon bar** (shows or hides the bar of side icons). Each panel header also has a small switch icon: Files in the Coach, the lightning icon in the Explorer.
+
+**Open folder** opens any folder on your computer where it is (nothing is copied). In your own folder ZingZao steps aside: no Problem panel, no Coach, no lesson buttons. You get a plain editor with the **Explorer** on the left and **Claude Code** and **Codex** on the right: two tabs at the top of the right side, one click apart. Either can read and change your files and use its own skills and MCP servers (Claude Code reads `~/.claude`, Codex reads `~/.codex`). Setup installs both extensions; sign in to each once. **ZingZao: Switch coding agent** in the command palette opens the one you pick. To go back, press the lightning icon in the Explorer header or in the icon bar, **ZingZao lessons** in the bottom-left status bar, or run **ZingZao: Go to my lessons** from the command palette (Ctrl+Shift+P).
+
 - **Back to questions** returns to the exercises. Projects are saved in `zingzao-lessons\projects`.
 
 ## Ask about anything
