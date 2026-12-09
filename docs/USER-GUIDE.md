@@ -120,7 +120,7 @@ The robot icon (Explorer header, editor toolbar, Problem panel) opens the **Agen
 - **MCP**: the servers each agent has, and where they are configured. Only names are shown, never keys.
 - **Beads**: ready items from `bd` when the folder has a `.beads` folder.
 
-"Sending to" shows the agent that receives these. Claude Code takes the text straight into its chat box. Codex cannot, so the text goes to your clipboard and Codex opens; paste it.
+At the top right of the hub, the **Claude Code / Codex** buttons choose which agent receives things (the lit one is active). The Skills tab then shows that agent's own skills: Claude Code's from `~/.claude`, Codex's from `~/.codex` and `~/.agents` and its enabled plugins. A skill made for one agent does not run in the other. To use Superpowers in Codex, install it from Codex's own Plugins sidebar; the hub then lists it. Claude Code takes the text straight into its chat box. Codex cannot, so the text goes to your clipboard and Codex opens; paste it.
 
 **Connect project search** (button in the hub, or the palette command of the same name) gives Claude Code and Codex a search tool for the open folder. It adds one entry to the folder's `.mcp.json` and one to `~/.codex/config.toml`, and copies a small server to `~/.zingzao`. It reads only that folder, skips `.env` and secrets files, and sends nothing anywhere. It ranks by word match, not AI embeddings, so there is no model to download. Start a new chat afterwards; Claude Code asks once to approve the server.
 

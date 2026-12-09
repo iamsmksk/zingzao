@@ -101,3 +101,20 @@ test("memory reports the worker as down instead of failing", async () => {
   assert.strictEqual(m.up, false);
   assert.deepStrictEqual(m.notes, []);
 });
+
+test("Codex skills come from its folders and enabled plugins only", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "zz-cx-"));
+  const nl = String.fromCharCode(10);
+  const put = (rel, text) => { const f = path.join(home, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+  const skill = (n) => ["---", "name: " + n, "description: d " + n, "---", ""].join(nl);
+  put(".codex/skills/.system/imagegen/SKILL.md", skill("imagegen"));
+  put(".codex/skills/mine/SKILL.md", skill("mine"));
+  put(".agents/skills/shared/SKILL.md", skill("shared"));
+  put(".codex/plugins/cache/mk/superpowers/1.0/skills/brainstorming/SKILL.md", skill("brainstorming"));
+  put(".codex/plugins/cache/mk/superpowers/2.0/skills/brainstorming/SKILL.md", skill("brainstorming"));
+  put(".codex/plugins/cache/mk/pdf/1.0/skills/pdf/SKILL.md", skill("pdf"));
+  put(".codex/config.toml", ['[plugins."pdf@mk"]', "enabled = false", "", '[plugins."superpowers@mk"]', "enabled = true", ""].join(nl));
+  const names = hub.listCodexSkills(home, null).map((s) => s.name).sort();
+  assert.deepStrictEqual(names, ["imagegen", "mine", "shared", "superpowers:brainstorming"]);
+  assert.strictEqual(hub.promptFor.codexSkill("superpowers:brainstorming"), 'Use the "superpowers:brainstorming" skill for this task: ');
+});

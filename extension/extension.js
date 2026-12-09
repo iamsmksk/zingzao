@@ -802,6 +802,7 @@ function showHubPanel(context) {
     sendToAgent,
     agentId: () => store.globalState.get("zing.agent", "claude"),
     agentLabel: () => AGENTS[store.globalState.get("zing.agent", "claude")].label,
+    setAgent: (id) => store.globalState.update("zing.agent", id),
     openAgentChat: (agent, id) => sendToAgent(agent, { session: agent === "claude" ? id : undefined }),
   });
   hubPanel.onDidDispose(() => { hubPanel = null; });

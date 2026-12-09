@@ -3,7 +3,7 @@
   "publisher": "zing",
   "displayName": "ZingZao",
   "description": "ZingZao: a coding tutor wrapper around VSCodium",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "engines": {
     "vscode": "^1.106.0"
   },

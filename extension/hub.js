@@ -58,6 +58,34 @@ function describeServer(server) {
   return server.command ? path.basename(String(server.command)).replace(/\.(cmd|exe|bat)$/i, "") : "";
 }
 
+// Codex keeps skills in ~/.codex/skills, ~/.agents/skills, the project's .agents/skills and in each enabled plugin's cache folder.
+function listCodexSkills(home, cwd) {
+  const found = [
+    ...skillsIn(path.join(home, ".codex", "skills"), "your Codex skills"),
+    ...skillsIn(path.join(home, ".agents", "skills"), "your skills (shared)"),
+    ...(cwd ? skillsIn(path.join(cwd, ".agents", "skills"), "this project") : []),
+  ];
+  const cache = path.join(home, ".codex", "plugins", "cache");
+  // A plugin is off when its [plugins."name@market"] block says enabled = false.
+  const off = new Set();
+  let current = null;
+  for (const line of (read(path.join(home, ".codex", "config.toml")) || "").split(/\r?\n/)) {
+    const head = line.match(/^\[plugins\."([^"]+)"\]\s*$/);
+    if (head) { current = head[1]; continue; }
+    if (/^\[/.test(line)) { current = null; continue; }
+    if (current && /^\s*enabled\s*=\s*false/.test(line)) off.add(current);
+  }
+  for (const market of dirs(cache)) {
+    for (const plugin of dirs(path.join(cache, market))) {
+      if (off.has(plugin + "@" + market)) continue;
+      const newest = dirs(path.join(cache, market, plugin)).sort().pop();
+      if (newest) found.push(...skillsIn(path.join(cache, market, plugin, newest, "skills"), plugin, plugin + ":"));
+    }
+  }
+  const seen = new Set();
+  return found.filter((s) => !seen.has(s.name) && seen.add(s.name)).slice(0, 400);
+}
+
 function listMcp(home, cwd) {
   const out = [];
   const add = (servers, where, file) => {
@@ -157,6 +185,7 @@ function memoryInstalled(home) {
 // What we may put into a chat box: one line a person would type, never more than a short paragraph.
 const promptFor = {
   skill: (name) => `/${name} `,
+  codexSkill: (name) => `Use the "${name}" skill for this task: `,
   bead: (id, title) => `Work on bead ${id}: ${title}. Run \`bd show ${id}\` first for the details.`,
 };
 
@@ -191,7 +220,7 @@ async function memory(home, query) {
 }
 
 async function snapshot(home, cwd) {
-  return { skills: listSkills(home, cwd), mcp: listMcp(home, cwd), chats: listChats(home, cwd), beads: await listBeads(cwd), memory: memoryInstalled(home) };
+  return { skills: listSkills(home, cwd), codexSkills: listCodexSkills(home, cwd), mcp: listMcp(home, cwd), chats: listChats(home, cwd), beads: await listBeads(cwd), memory: memoryInstalled(home) };
 }
 
-module.exports = { workerPort, memory, projectKey, listSkills, listMcp, listChats, listBeads, memoryInstalled, promptFor, openUrl, snapshot, describeServer };
+module.exports = { listCodexSkills, workerPort, memory, projectKey, listSkills, listMcp, listChats, listBeads, memoryInstalled, promptFor, openUrl, snapshot, describeServer };

@@ -28,7 +28,7 @@ pre{white-space:pre-wrap;background:var(--vscode-textBlockQuote-background);padd
 </style></head><body>
 <header><h1>ZingZao agent hub</h1>
 <div class="tabs" id="tabs"></div>
-<div class="bar"><input id="q" placeholder="Filter this list"><button id="search" title="Search claude-mem for this text">Search memory</button><button id="connect" title="Give Claude Code and Codex a search tool for this project">Connect project search</button><button id="viewer">Open full claude-mem viewer</button><button id="refresh">Refresh</button><span class="who" id="who"></span></div></header>
+<div class="bar"><input id="q" placeholder="Filter this list"><button id="search" title="Search claude-mem for this text">Search memory</button><button id="connect" title="Give Claude Code and Codex a search tool for this project">Connect project search</button><button id="viewer">Open full claude-mem viewer</button><button id="refresh">Refresh</button><span class="who" id="agents"></span></div></header>
 <div id="list"></div>
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
@@ -41,7 +41,9 @@ const row = (title, sub, tag, label, act) => el("div", { className: "row" }, el(
 const send = (m) => vscode.postMessage(m);
 function draw() {
   $("tabs").replaceChildren(...TABS.map(([id, name]) => el("button", { textContent: name + (data && data.counts ? " (" + data.counts[id] + ")" : ""), className: id === tab ? "on" : "", onclick: () => { tab = id; draw(); } })));
-  $("who").textContent = data ? "Sending to: " + data.agentLabel : "";
+  $("agents").replaceChildren(...(data ? [el("span", { textContent: "Sending to: " }), ...[["claude", "Claude Code"], ["codex", "Codex"]].map(([id, name]) => el("button", { textContent: name, className: id === data.agent ? "on" : "", title: "Send skills, notes and tasks to " + name, onclick: () => { data = null; draw(); send({ type: "agent", id }); } }))] : []));
+  const codex = data && data.agent === "codex";
+  const skills = data ? (codex ? data.codexSkills : data.skills) : [];
   const list = $("list"); list.replaceChildren();
   if (!data) return list.append(el("div", { className: "empty", textContent: "Reading your agent setup…" }));
   const q = $("q").value.trim().toLowerCase();
@@ -53,8 +55,10 @@ function draw() {
     data.memory.notes.filter((n) => keep(n.title, n.text)).forEach((n) => rows.push(row(n.title, n.text + " · " + when(n.when), n.type, "Use in chat", () => send({ type: "send", text: "Use this earlier note from claude-mem: " + n.title + " (observation #" + n.id + ")." }))));
     data.memory.sessions.filter((s) => keep(s.title)).forEach((s) => rows.push(row(s.title, s.count + " notes · " + when(s.when), "session")));
   }
-  if (tab === "skills") rows.push(el("div", { className: "empty", textContent: "Press Use and the skill name lands in your chat box. Press Enter there to run it, or add what you want after it, for example: /superpowers:brainstorming a login page. Skills from a plugin are written plugin:skill." }));
-  if (tab === "skills") data.skills.filter((s) => keep(s.name, s.description)).forEach((s) => rows.push(row(s.name, s.description, s.source, "Use", () => send({ type: "send", text: "/" + s.name + " " }))));
+  if (tab === "skills") rows.push(el("div", { className: "empty", textContent: codex
+    ? "These are Codex's own skills. Use copies a sentence that names the skill to your clipboard and opens Codex; paste it into the chat and add what you want. Skills you installed for Claude Code are not shown here, because Codex cannot run them."
+    : "Press Use and the skill name lands in your Claude Code chat box. Press Enter there to run it, or add what you want after it, for example: /superpowers:brainstorming a login page. Skills from a plugin are written plugin:skill." }));
+  if (tab === "skills") skills.filter((s) => keep(s.name, s.description)).forEach((s) => rows.push(row(s.name, s.description, s.source, "Use", () => send({ type: "send", text: codex ? 'Use the "' + s.name + '" skill for this task: ' : "/" + s.name + " " }))));
   if (tab === "chats") data.chats.filter((c) => keep(c.title)).forEach((c) => rows.push(row(c.title, when(c.when), c.agent, "Open", () => send({ type: "chat", agent: c.agent, id: c.id }))));
   if (tab === "mcp") data.mcp.filter((m) => keep(m.name, m.where, m.runs)).forEach((m) => rows.push(row(m.name, m.runs ? "runs: " + m.runs : "", m.where, "Open config", () => send({ type: "file", file: m.file }))));
   if (tab === "beads") {
@@ -75,7 +79,7 @@ draw(); send({ type: "load" });
 }
 
 function open(context, deps) {
-  const { sendToAgent, agentId, agentLabel, openAgentChat } = deps;
+  const { sendToAgent, agentId, agentLabel, setAgent, openAgentChat } = deps;
   const panel = vscode.window.createWebviewPanel("zingHub", "Agent hub", vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true });
   const nonce = require("crypto").randomBytes(16).toString("hex");
   panel.webview.html = page(nonce);
@@ -84,13 +88,14 @@ function open(context, deps) {
 
   const load = async (query) => {
     const [snap, memory] = await Promise.all([hub.snapshot(home, cwd), hub.memory(home, query)]);
-    const counts = { memory: memory.notes.length + memory.sessions.length, skills: snap.skills.length, chats: snap.chats.length, mcp: snap.mcp.length, beads: (snap.beads || []).length };
-    panel.webview.postMessage({ ...snap, memory, counts, agentLabel: agentLabel() });
+    const counts = { memory: memory.notes.length + memory.sessions.length, skills: (agentId() === "codex" ? snap.codexSkills : snap.skills).length, chats: snap.chats.length, mcp: snap.mcp.length, beads: (snap.beads || []).length };
+    panel.webview.postMessage({ ...snap, memory, counts, agent: agentId(), agentLabel: agentLabel() });
   };
 
   panel.webview.onDidReceiveMessage(async (m) => {
     try {
       if (m.type === "load") return await load(typeof m.query === "string" ? m.query.slice(0, 200) : "");
+      if (m.type === "agent" && (m.id === "claude" || m.id === "codex")) { await setAgent(m.id); return await load(""); }
       if (m.type === "send" && typeof m.text === "string") return await sendToAgent(agentId(), { text: m.text.slice(0, 2000) });
       if (m.type === "chat" && (m.agent === "claude" || m.agent === "codex") && typeof m.id === "string") return await openAgentChat(m.agent, m.id);
       if (m.type === "connect") return await vscode.commands.executeCommand("zing.connectSearch");
