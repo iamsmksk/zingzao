@@ -32,16 +32,16 @@ pre{white-space:pre-wrap;background:var(--vscode-textBlockQuote-background);padd
 <div id="list"></div>
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
-let data = null, tab = "memory";
-const TABS = [["memory","Memory"],["skills","Skills"],["chats","Chats"],["mcp","MCP"],["beads","Beads"]];
+let data = null, catalog = null, tab = "memory";
+const TABS = [["memory","Memory"],["skills","Skills"],["chats","Chats"],["mcp","MCP"],["beads","Beads"],["find","Find skills"]];
 const $ = (id) => document.getElementById(id);
 const el = (tag, props, ...kids) => { const e = document.createElement(tag); Object.assign(e, props || {}); kids.forEach((k) => e.append(k)); return e; };
 const when = (ms) => ms ? new Date(Number(ms)).toLocaleString() : "";
 const row = (title, sub, tag, label, act) => el("div", { className: "row" }, el("div", { className: "t" }, el("b", { textContent: title }), el("small", { textContent: sub || "" })), el("span", { className: "tag", textContent: tag || "" }), act ? el("button", { textContent: label, onclick: act }) : "");
 const send = (m) => vscode.postMessage(m);
 function draw() {
-  $("tabs").replaceChildren(...TABS.map(([id, name]) => el("button", { textContent: name + (data && data.counts ? " (" + data.counts[id] + ")" : ""), className: id === tab ? "on" : "", onclick: () => { tab = id; draw(); } })));
-  $("agents").replaceChildren(...(data ? [el("span", { textContent: "Sending to: " }), ...[["claude", "Claude Code"], ["codex", "Codex"]].map(([id, name]) => el("button", { textContent: name, className: id === data.agent ? "on" : "", title: "Send skills, notes and tasks to " + name, onclick: () => { data = null; draw(); send({ type: "agent", id }); } }))] : []));
+  $("tabs").replaceChildren(...TABS.map(([id, name]) => el("button", { textContent: name + (data && data.counts ? " (" + data.counts[id] + ")" : ""), className: id === tab ? "on" : "", onclick: () => { tab = id; if (id === "find" && !catalog) send({ type: "catalog" }); draw(); } })));
+  $("agents").replaceChildren(...(data ? [el("span", { textContent: "Sending to: " }), ...[["claude", "Claude Code"], ["codex", "Codex"]].map(([id, name]) => el("button", { textContent: name, className: id === data.agent ? "on" : "", title: "Send skills, notes and tasks to " + name, onclick: () => { data = null; catalog = null; draw(); send({ type: "agent", id }); if (tab === "find") send({ type: "catalog" }); } }))] : []));
   const codex = data && data.agent === "codex";
   const skills = data ? (codex ? data.codexSkills : data.skills) : [];
   const list = $("list"); list.replaceChildren();
@@ -65,15 +65,24 @@ function draw() {
     if (data.beads === null) rows.push(el("div", { className: "empty", textContent: "No .beads folder in this project." }));
     (data.beads || []).filter((b) => keep(b.id, b.title)).forEach((b) => rows.push(row(b.id + "  " + b.title, "", b.status, "Work on it", () => send({ type: "send", text: "Work on bead " + b.id + ": " + b.title + ". Run \`bd show " + b.id + "\` first for the details." }))));
   }
+  if (tab === "find") {
+    rows.push(el("div", { className: "empty", textContent: codex
+      ? "Codex's curated skills (from github.com/openai/skills). Install adds the skill to ~/.codex/skills; start a new Codex chat to use it."
+      : "Plugins from the marketplaces your Claude Code already has. Install runs claude plugin install; start a new Claude Code chat afterwards. Plugins can include commands and hooks that run on your computer, so install only ones you trust." }));
+    if (!codex) rows.push(el("div", { className: "bar" }, el("button", { textContent: "Add a marketplace (GitHub owner/repo)", onclick: () => send({ type: "market" }) })));
+    if (catalog === null) rows.push(el("div", { className: "empty", textContent: "Loading the list…" }));
+    else if (catalog.error) rows.push(el("div", { className: "empty", textContent: catalog.error }));
+    else catalog.items.filter((c) => keep(c.name, c.description, c.market)).slice(0, 150).forEach((c) => rows.push(row(c.name, c.description, c.market, c.installed ? "Installed" : "Install", c.installed ? null : () => send({ type: "install", name: c.name, market: c.market }))));
+  }
   if (!rows.length) rows.push(el("div", { className: "empty", textContent: "Nothing here yet." }));
   list.append(...rows);
 }
 $("q").oninput = draw;
-$("refresh").onclick = () => { data = null; draw(); send({ type: "load" }); };
+$("refresh").onclick = () => { data = null; catalog = null; draw(); send({ type: "load" }); if (tab === "find") send({ type: "catalog" }); };
 $("search").onclick = () => { data = null; draw(); send({ type: "load", query: $("q").value.trim() }); };
 $("connect").onclick = () => send({ type: "connect" });
 $("viewer").onclick = () => send({ type: "viewer" });
-window.addEventListener("message", (e) => { data = e.data; draw(); });
+window.addEventListener("message", (e) => { if (e.data.kind === "catalog") catalog = e.data; else data = e.data; draw(); });
 draw(); send({ type: "load" });
 </script></body></html>`;
 }
@@ -92,10 +101,41 @@ function open(context, deps) {
     panel.webview.postMessage({ ...snap, memory, counts, agent: agentId(), agentLabel: agentLabel() });
   };
 
+  const catalog = async () => {
+    try {
+      const items = agentId() === "codex" ? await hub.codexCatalog(home) : hub.claudeCatalog(home);
+      panel.webview.postMessage({ kind: "catalog", items: items || [], error: items === null ? "Codex's skill installer was not found in ~/.codex. Open Codex once, then press Refresh." : null });
+    } catch (err) {
+      panel.webview.postMessage({ kind: "catalog", items: [], error: "Could not read the list (" + String(err.message).slice(0, 120) + "). Codex's list needs the internet and Python." });
+    }
+  };
+
+  // Installing changes your agent setup, so it always asks first and says what will happen.
+  const confirm = (what, detail, label = "Install") => vscode.window.showWarningMessage(what, { modal: true, detail }, label).then((a) => a === label);
+  const work = (title, fn) => vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, fn);
+
   panel.webview.onDidReceiveMessage(async (m) => {
     try {
       if (m.type === "load") return await load(typeof m.query === "string" ? m.query.slice(0, 200) : "");
       if (m.type === "agent" && (m.id === "claude" || m.id === "codex")) { await setAgent(m.id); return await load(""); }
+      if (m.type === "catalog") return await catalog();
+      if (m.type === "market" && agentId() === "claude") {
+        const source = await vscode.window.showInputBox({ title: "Add a plugin marketplace", prompt: "GitHub owner/repo, for example mattpocock/skills", validateInput: (v) => (/^[\w.-]+\/[\w.-]+$/.test(v.trim()) ? null : "Use the form owner/repo") });
+        if (!source || !(await confirm(`Add the marketplace ${source.trim()}?`, "This lets Claude Code list plugins from that GitHub repository. Nothing is installed yet. Add only repositories you trust.", "Add"))) return;
+        const out = await work("Adding marketplace…", () => hub.addMarketplace(source.trim()));
+        vscode.window.showInformationMessage("ZingZao: " + out);
+        return await catalog();
+      }
+      if (m.type === "install" && typeof m.name === "string" && typeof m.market === "string") {
+        const codex = agentId() === "codex";
+        const listed = (codex ? await hub.codexCatalog(home) : hub.claudeCatalog(home)) || [];
+        if (!listed.some((c) => c.name === m.name && c.market === m.market)) return; // only things the list itself offered
+        if (!(await confirm(`Install ${m.name} for ${codex ? "Codex" : "Claude Code"}?`, `Source: ${m.market}. A skill is a set of instructions your agent will follow${codex ? "" : ", and a plugin can also add commands and hooks that run on your computer"}. Install only what you trust.`))) return;
+        const out = await work(`Installing ${m.name}…`, () => (codex ? hub.installCodex(m.name, home) : hub.installClaude(m.name, m.market)));
+        vscode.window.showInformationMessage(`ZingZao: ${m.name} installed. Start a new chat to use it. ${out}`.slice(0, 300));
+        await catalog();
+        return await load("");
+      }
       if (m.type === "send" && typeof m.text === "string") return await sendToAgent(agentId(), { text: m.text.slice(0, 2000) });
       if (m.type === "chat" && (m.agent === "claude" || m.agent === "codex") && typeof m.id === "string") return await openAgentChat(m.agent, m.id);
       if (m.type === "connect") return await vscode.commands.executeCommand("zing.connectSearch");

@@ -219,8 +219,56 @@ async function memory(home, query) {
   } catch { return { up: false, url: base + "/", notes: [], sessions: [], found: null }; }
 }
 
+// ---- Finding and installing skills ----
+// Names that go to a command line are checked first, so nothing typed or listed can add extra commands.
+const SAFE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+const SAFE_REPO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,60}\/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+const exec = (run, cmd, args, opts = {}) => new Promise((resolve, reject) =>
+  run(cmd, args, { timeout: 240000, windowsHide: true, shell: process.platform === "win32", maxBuffer: 4000000, ...opts }, (err, stdout, stderr) =>
+    err ? reject(new Error(plain((stderr || stdout || err.message).toString()).slice(-300))) : resolve(plain(String(stdout)).slice(-300))));
+
+// Every plugin the marketplaces you already added offer, with whether it is installed.
+function claudeCatalog(home) {
+  const base = path.join(home, ".claude", "plugins", "marketplaces");
+  const have = new Set(Object.keys((json(path.join(home, ".claude", "plugins", "installed_plugins.json")) || {}).plugins || {}));
+  const out = [];
+  for (const market of dirs(base)) {
+    const list = (json(path.join(base, market, ".claude-plugin", "marketplace.json")) || {}).plugins || [];
+    for (const p of list) {
+      if (!p || !SAFE.test(String(p.name))) continue;
+      out.push({ name: p.name, market, description: plain(p.description || "").slice(0, 200), installed: have.has(p.name + "@" + market) });
+    }
+  }
+  return out.sort((a, b) => Number(b.installed) - Number(a.installed) || a.name.localeCompare(b.name));
+}
+
+const installerDir = (home) => path.join(home, ".codex", "skills", ".system", "skill-installer", "scripts");
+
+// Codex's own installer script lists the curated skills (it reads GitHub, so this needs the internet).
+async function codexCatalog(home, run = cp.execFile) {
+  const script = path.join(installerDir(home), "list-skills.py");
+  if (!fs.existsSync(script)) return null;
+  const raw = await new Promise((resolve, reject) => run("python", [script, "--format", "json"], { timeout: 60000, windowsHide: true, maxBuffer: 4000000 }, (e, o) => (e ? reject(e) : resolve(o))));
+  return (JSON.parse(raw) || []).filter((s) => s && SAFE.test(String(s.name))).map((s) => ({ name: s.name, market: "openai/skills", description: "", installed: !!s.installed }));
+}
+
+function installClaude(name, market, run = cp.execFile) {
+  if (!SAFE.test(name) || !SAFE.test(market)) return Promise.reject(new Error("That plugin name is not allowed."));
+  return exec(run, "claude", ["plugin", "install", `${name}@${market}`]);
+}
+
+function addMarketplace(source, run = cp.execFile) {
+  if (!SAFE_REPO.test(source)) return Promise.reject(new Error("Use the GitHub form owner/repo, for example mattpocock/skills."));
+  return exec(run, "claude", ["plugin", "marketplace", "add", source]);
+}
+
+function installCodex(name, home, run = cp.execFile) {
+  if (!SAFE.test(name)) return Promise.reject(new Error("That skill name is not allowed."));
+  return exec(run, "python", [path.join(installerDir(home), "install-skill-from-github.py"), "--repo", "openai/skills", "--path", `skills/.curated/${name}`], { shell: false });
+}
+
 async function snapshot(home, cwd) {
   return { skills: listSkills(home, cwd), codexSkills: listCodexSkills(home, cwd), mcp: listMcp(home, cwd), chats: listChats(home, cwd), beads: await listBeads(cwd), memory: memoryInstalled(home) };
 }
 
-module.exports = { listCodexSkills, workerPort, memory, projectKey, listSkills, listMcp, listChats, listBeads, memoryInstalled, promptFor, openUrl, snapshot, describeServer };
+module.exports = { claudeCatalog, codexCatalog, installClaude, installCodex, addMarketplace, listCodexSkills, workerPort, memory, projectKey, listSkills, listMcp, listChats, listBeads, memoryInstalled, promptFor, openUrl, snapshot, describeServer };

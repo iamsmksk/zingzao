@@ -118,3 +118,41 @@ test("Codex skills come from its folders and enabled plugins only", () => {
   assert.deepStrictEqual(names, ["imagegen", "mine", "shared", "superpowers:brainstorming"]);
   assert.strictEqual(hub.promptFor.codexSkill("superpowers:brainstorming"), 'Use the "superpowers:brainstorming" skill for this task: ');
 });
+
+test("the catalog lists marketplace plugins and marks the installed ones first", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "zz-cat-"));
+  const put = (rel, text) => { const f = path.join(home, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+  put(".claude/plugins/marketplaces/mk/.claude-plugin/marketplace.json", JSON.stringify({ plugins: [{ name: "zeta", description: "Last  one" }, { name: "alpha", description: "A" }, { name: "bad name; rm -rf" }] }));
+  put(".claude/plugins/installed_plugins.json", JSON.stringify({ plugins: { "zeta@mk": [{}] } }));
+  const cat = hub.claudeCatalog(home);
+  assert.deepStrictEqual(cat.map((c) => [c.name, c.installed]), [["zeta", true], ["alpha", false]]);
+  assert.strictEqual(cat[0].description, "Last one");
+});
+
+test("installs run the real commands with checked names only", async () => {
+  const calls = [];
+  const fake = (cmd, args, opts, cb) => { calls.push([cmd, ...args]); cb(null, "done  ok", ""); };
+  assert.strictEqual(await hub.installClaude("tdd", "mk", fake), "done ok");
+  await hub.addMarketplace("mattpocock/skills", fake);
+  await hub.installCodex("figma", "C:\home", fake);
+  assert.deepStrictEqual(calls[0], ["claude", "plugin", "install", "tdd@mk"]);
+  assert.deepStrictEqual(calls[1], ["claude", "plugin", "marketplace", "add", "mattpocock/skills"]);
+  assert.deepStrictEqual(calls[2].slice(-3), ["--repo", "openai/skills", "--path"].length ? ["openai/skills", "--path", "skills/.curated/figma"] : []);
+  for (const bad of ["a b", "x;y", "$(id)", "..", "a&&b", ""]) {
+    await assert.rejects(hub.installClaude(bad, "mk", fake), /not allowed/);
+    await assert.rejects(hub.installCodex(bad, "h", fake), /not allowed/);
+  }
+  for (const bad of ["owner", "o/r; x", "https://evil/x", "a/b/c"]) await assert.rejects(hub.addMarketplace(bad, fake), /owner\/repo/);
+  assert.strictEqual(calls.length, 3);
+  await assert.rejects(hub.installClaude("tdd", "mk", (c, a, o, cb) => cb(new Error("x"), "", "Plugin not found")), /Plugin not found/);
+});
+
+test("the Codex catalog is null without its installer and reads the installer's JSON otherwise", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "zz-cxc-"));
+  assert.strictEqual(await hub.codexCatalog(home), null);
+  const dir = path.join(home, ".codex", "skills", ".system", "skill-installer", "scripts");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "list-skills.py"), "");
+  const fake = (c, a, o, cb) => cb(null, JSON.stringify([{ name: "figma", installed: false }, { name: "bad name", installed: true }]));
+  assert.deepStrictEqual(await hub.codexCatalog(home, fake), [{ name: "figma", market: "openai/skills", description: "", installed: false }]);
+});
