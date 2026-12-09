@@ -15,7 +15,7 @@
     // Switch between the lessons and any file or folder on the computer, like a normal editor.
     const go = (label, action, title) => el("button", { textContent: label, title, onclick: () => post({ type: "workspace", action }) });
     const switcher = el("div", { id: "switcher" },
-      go("Lessons", "lessons", "Back to your lessons folder"), go("Open folder", "openFolder", "Open any folder on your computer, where it is"),
+      go("Lessons", "lessons", "Back to the lesson exercise and the Coach (from your own folder: opens the lessons)"), go("Open folder", "openFolder", "Open any folder on your computer, where it is"),
       go("Open file", "openFile", "Open a Python file"), go("New file", "newFile", "A new empty Python file"),
       go("Files on/off", "explorer", "Show the file tree, press again to get the Coach back"), go("Icon bar", "icons", "Show or hide the bar of side icons"));
     document.querySelector(".topbar").append(open, switcher, maker);

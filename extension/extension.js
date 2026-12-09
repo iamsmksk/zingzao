@@ -777,7 +777,12 @@ async function workspaceAction(action) {
   if (action === "explorer") return views.results && views.results.visible ? run("workbench.view.explorer") : run("zing.results.focus");
   if (action === "coach") return run("zing.results.focus");
   if (action === "icons") return run("workbench.action.toggleActivityBarVisibility");
-  if (action === "lessons") return openLessons();
+  if (action === "lessons") {
+    // Already in the lessons: go back to the exercise and bring the Coach up. From your own folder: open the lessons folder.
+    if (!lessonsOpen()) return openLessons();
+    await projectMessage({ type: "leaveProject" });
+    return run("zing.results.focus");
+  }
   throw new Error("Unknown action.");
 }
 
