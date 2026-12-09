@@ -38,7 +38,7 @@ test("code sent by a panel is replaced with what the editor holds", async () => 
 
 test("every extension script parses", () => {
   const { execFileSync } = require("child_process");
-  for (const f of ["extension.js", "bridge.js", "tutor.js", "learner.js", "media/practice.js", "media/guide.js", "guide.js", "recap.js", "watch.js", "book.js", "projects.js", "media/projects.js", "providers.js", "media/help.js", "marks.js", "media/layout.js", "media/shim.js", "media/sync.js"]) {
+  for (const f of ["extension.js", "bridge.js", "tutor.js", "learner.js", "media/practice.js", "media/guide.js", "guide.js", "recap.js", "watch.js", "book.js", "suggest.js", "projects.js", "media/projects.js", "providers.js", "media/help.js", "marks.js", "media/layout.js", "media/shim.js", "media/sync.js"]) {
     execFileSync(process.execPath, ["--check", path.join(__dirname, "../extension", f)], { stdio: "pipe" });
   }
 });

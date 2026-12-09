@@ -37,6 +37,8 @@ Rest the pointer on a button or tab to see what it does. Turn this off under **?
 | Visualize (eye) | Steps through your program line by line |
 | Hint (bulb) | Opens the next hint |
 | Autocomplete (sparkle / crossed circle) | Suggestions on / off. Never writes solutions |
+| Suggest switch (status bar, bottom right) | Click to turn the wand on or off; your choice is remembered |
+| Suggest next lines (wand) | Grey text for the next one to three lines. Tab accepts it, Esc drops it. Only when you press it; not in solo rounds, interview mode, lessons or walkthroughs |
 | Review (speech bubble) | Up to three short comments beside your lines |
 | Right-click a line > Explain this line | Plain explanation of that line |
 

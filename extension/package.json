@@ -3,7 +3,7 @@
   "publisher": "zing",
   "displayName": "ZingZao",
   "description": "ZingZao: a coding tutor wrapper around VSCodium",
-  "version": "0.16.1",
+  "version": "0.17.1",
   "engines": {
     "vscode": "^1.106.0"
   },
@@ -65,6 +65,21 @@
         "command": "zing.visualize",
         "title": "ZingZao: Visualize \u2014 watch your code run line by line",
         "icon": "$(eye)"
+      },
+      {
+        "command": "zing.suggest",
+        "title": "ZingZao: Suggest the next lines (grey text; Tab accepts, Esc drops)",
+        "icon": "$(wand)"
+      },
+      {
+        "command": "zing.suggestOff",
+        "title": "ZingZao: Next-line suggestions are ON (click to turn off)",
+        "icon": "$(pass-filled)"
+      },
+      {
+        "command": "zing.suggestOn",
+        "title": "ZingZao: Next-line suggestions are OFF (click to turn on)",
+        "icon": "$(circle-large-outline)"
       },
       {
         "command": "zing.hint",
@@ -142,9 +157,24 @@
           "when": "resourceLangId == python && zing.autocompleteDisabled"
         },
         {
+          "command": "zing.suggest",
+          "group": "navigation@3",
+          "when": "resourceFilename == solution.py && !zing.suggestOff"
+        },
+        {
           "command": "zing.review",
           "group": "navigation@6",
           "when": "resourceFilename == solution.py"
+        },
+        {
+          "command": "zing.suggestOff",
+          "group": "navigation@3",
+          "when": "resourceFilename == solution.py && !zing.suggestOff"
+        },
+        {
+          "command": "zing.suggestOn",
+          "group": "navigation@3",
+          "when": "resourceFilename == solution.py && zing.suggestOff"
         }
       ],
       "view/title": [

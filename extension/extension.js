@@ -8,6 +8,7 @@ const guide = require("./guide");
 const marks = require("./marks");
 const watch = require("./watch");
 const book = require("./book");
+const suggest = require("./suggest");
 const projects = require("./projects");
 const providers = require("./providers");
 const { recap } = require("./recap");
@@ -171,6 +172,54 @@ async function showError(id, pattern, failed) {
   const found = failed ? await tutor.findError(path.join(zingRoot(), id)) : null;
   marks.set(solutionPath(id), "error", found ? [{ line: found.line, text: found.plain }] : []);
   if (found) learner.record(zingRoot(), { item: id, pattern, type: "error", note: found.plain });
+}
+
+// Ghost text for the lines the learner asked for. Tab accepts it, Esc drops it.
+let ghost = null; // { file, position, text }
+const suggestEnabled = () => store.globalState.get("zing.suggestOn", true);
+let suggestBar = null;
+function showSuggestBar() {
+  if (!suggestBar) {
+    suggestBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+    suggestBar.name = "ZingZao next-line suggestions";
+  }
+  const on = suggestEnabled();
+  suggestBar.text = on ? "$(wand) Suggest: on" : "$(circle-slash) Suggest: off";
+  suggestBar.tooltip = on ? "Next-line suggestions are ON. Click to turn off." : "Next-line suggestions are OFF. Click to turn on.";
+  suggestBar.command = on ? "zing.suggestOff" : "zing.suggestOn";
+  suggestBar.show();
+}
+async function setSuggest(on) {
+  await store.globalState.update("zing.suggestOn", on);
+  await vscode.commands.executeCommand("setContext", "zing.suggestOff", !on);
+  showSuggestBar();
+  vscode.window.setStatusBarMessage(`ZingZao next-line suggestions ${on ? "on" : "off"}`, 3000);
+}
+
+async function suggestLines() {
+  if (!suggestEnabled()) return vscode.window.showInformationMessage("ZingZao: next-line suggestions are off. Click the toggle in the toolbar to turn them on.");
+  const editor = vscode.window.activeTextEditor;
+  const sol = await activeSolution();
+  if (!editor || !sol) return vscode.window.showInformationMessage("ZingZao: open an exercise's solution.py first.");
+  if (solo || interview?.on || watching || lessons.has(sol.id)) {
+    return vscode.window.showInformationMessage("ZingZao: no suggestions during a solo round, interview mode, a lesson or a walkthrough.");
+  }
+  const doc = editor.document, at = editor.selection.active;
+  const before = doc.getText(new vscode.Range(0, 0, at.line, at.character));
+  const after = doc.getText(new vscode.Range(at, doc.positionAt(doc.getText().length)));
+  const providedAt = sol.code.indexOf("# ===== Provided by Zing");
+  if (providedAt >= 0 && doc.offsetAt(at) > providedAt) return vscode.window.showInformationMessage("ZingZao: write above the provided code.");
+  await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: "ZingZao is thinking of the next lines..." }, async () => {
+    try {
+      const item = await itemInfo(sol.id);
+      const text = suggest.clean(await tutor.suggestNext(item.readme, before, after.split("# ===== Provided by Zing")[0]), doc.lineAt(at.line).text.slice(0, at.character));
+      if (!text) return vscode.window.showInformationMessage("ZingZao: nothing to suggest here. Try a hint, or ask in the Tutor tab.");
+      ghost = { file: doc.uri.fsPath, position: at, text };
+      await vscode.commands.executeCommand("editor.action.inlineSuggest.trigger");
+    } catch (err) {
+      vscode.window.showErrorMessage("ZingZao suggestion failed: " + err.message);
+    }
+  });
 }
 
 async function reviewCode() {
@@ -826,6 +875,17 @@ function activate(context) {
     }),
     vscode.commands.registerCommand("zing.explain", explainSelection),
     vscode.commands.registerCommand("zing.review", reviewCode),
+    vscode.commands.registerCommand("zing.suggest", suggestLines),
+    vscode.commands.registerCommand("zing.suggestOn", () => setSuggest(true)),
+    vscode.commands.registerCommand("zing.suggestOff", () => setSuggest(false)),
+    vscode.languages.registerInlineCompletionItemProvider({ language: "python" }, {
+      provideInlineCompletionItems(document, position) {
+        if (!ghost || document.uri.fsPath !== ghost.file || !position.isEqual(ghost.position)) return [];
+        const text = ghost.text;
+        ghost = null; // shown once
+        return [new vscode.InlineCompletionItem(text, new vscode.Range(position, position))];
+      },
+    }),
     vscode.commands.registerCommand("zing.run", () => act("run")),
     vscode.commands.registerCommand("zing.submit", () => act("run", { hidden: true })),
     vscode.commands.registerCommand("zing.visualize", () => act("visualize")),
@@ -833,6 +893,8 @@ function activate(context) {
     vscode.window.onDidChangeActiveTextEditor(follow),
     vscode.workspace.onDidGrantWorkspaceTrust(() => Object.keys(views).forEach((n) => render(n, context))),
   );
+  vscode.commands.executeCommand("setContext", "zing.suggestOff", !suggestEnabled());
+  showSuggestBar();
   const quick = vscode.workspace.getConfiguration("editor", { languageId: "python" }).get("quickSuggestions");
   vscode.commands.executeCommand("setContext", "zing.autocompleteDisabled", !!quick && quick.other === false);
   if (zingRoot()) {

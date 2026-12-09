@@ -21,6 +21,8 @@ const fs = require("fs");
     await key("Home", "Home", 36, 8); await sleep(150);
     await send("Input.insertText", { text: arg });
   }
+  if (op === "suggest") { await key(" ", "Space", 32, 2); }
+  if (op === "ctrlend") { await key("End", "End", 35, 2); }
   if (op === "cmd") {
     await key("F1", "F1", 112); await sleep(500);
     await send("Input.insertText", { text: arg }); await sleep(700);
