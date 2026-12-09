@@ -84,21 +84,17 @@
   document.addEventListener("mousedown", hide);
   document.addEventListener("scroll", hide, true);
 
-  // ---- Focus (default) or the full ZingZao glow
-  const applyLook = (look) => document.body.classList.toggle("glow", look === "zing");
   window.addEventListener("message", ({ data }) => {
     if (data.type !== "settings") return;
-    applyLook(data.look);
     helpOn = data.hover !== false;
     localStorage.setItem("zing.hover", helpOn ? "on" : "off");
-    if (lookButton) {
-      lookButton.textContent = data.look === "zing" ? "Look: ZingZao (glow). Switch to Focus" : "Look: Focus. Switch to ZingZao glow";
+    if (hoverButton) {
       hoverButton.textContent = helpOn ? "Hover explanations: on" : "Hover explanations: off";
       providerLine.textContent = "Your tutor is: " + data.provider;
     }
   });
 
-  let lookButton = null, hoverButton = null, providerLine = null;
+  let hoverButton = null, providerLine = null;
   if (view !== "results") return;
 
   // ---- Help page
@@ -109,7 +105,6 @@
   nav.parentElement.append(body);
   document.getElementById("areas").append(el("button", { id: "help", textContent: "?", onclick: () => showTab("right", "help") }));
   const send = (type) => vscodeApi.postMessage({ type });
-  lookButton = el("button", { textContent: "Look: Focus. Switch to ZingZao glow", onclick: () => send("toggleLook") });
   hoverButton = el("button", { textContent: "Hover explanations: on", onclick: () => send("toggleHover") });
   providerLine = el("p", { textContent: "Your tutor is: Claude" });
   const section = (title, lines, open) => el("details", { open: !!open }, el("summary", { textContent: title }),
@@ -146,5 +141,5 @@
       "Tutor errors: check you are signed in, or pick another AI below.",
     ]),
     el("h4", { textContent: "Settings" }), providerLine,
-    el("button", { textContent: "Choose your AI", onclick: () => send("chooseProvider") }), lookButton, hoverButton);
+    el("button", { textContent: "Choose your AI", onclick: () => send("chooseProvider") }), hoverButton);
 })();

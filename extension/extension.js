@@ -631,12 +631,11 @@ async function askTutor(msg) {
   }
 }
 
-const MARKER = "minimapSlider.activeBackground"; // the workbench script reads this to know the look
 
 function settings() {
   const saved = store.globalState.get("zing.ai", { provider: "claude" });
   const ai = providers.PROVIDERS[saved.provider].label + (saved.model ? ` (${saved.model})` : "");
-  return { type: "settings", look: store.globalState.get("zing.look", "focus"), hover: store.globalState.get("zing.hover", true), provider: ai };
+  return { type: "settings", hover: store.globalState.get("zing.hover", true), provider: ai };
 }
 const sendSettings = () => Object.keys(views).forEach((name) => post(name, settings()));
 
@@ -644,15 +643,6 @@ async function loadProvider() {
   const saved = store.globalState.get("zing.ai", { provider: "claude" });
   const info = providers.PROVIDERS[saved.provider];
   tutor.configure({ ...saved, baseUrl: saved.baseUrl || info.baseUrl, key: info.key ? await store.secrets.get("zing.key." + saved.provider) : undefined });
-}
-
-async function applyLook(look) {
-  await store.globalState.update("zing.look", look);
-  const config = vscode.workspace.getConfiguration("workbench");
-  const colors = { ...(config.inspect("colorCustomizations").globalValue || {}) };
-  if (look === "zing") colors[MARKER] = "#e6c15b01"; else delete colors[MARKER];
-  await config.update("colorCustomizations", colors, vscode.ConfigurationTarget.Global);
-  sendSettings();
 }
 
 async function chooseProvider() {
@@ -801,8 +791,6 @@ async function onMessage(name, context, msg) {
     post("results", msg);
   } else if (msg.type === "chooseProvider") {
     chooseProvider();
-  } else if (msg.type === "toggleLook") {
-    applyLook(store.globalState.get("zing.look", "focus") === "zing" ? "focus" : "zing");
   } else if (msg.type === "toggleHover") {
     store.globalState.update("zing.hover", !store.globalState.get("zing.hover", true)).then(sendSettings);
   } else if (msg.type === "practice") {

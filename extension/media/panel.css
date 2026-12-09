@@ -85,12 +85,6 @@ button.primary { box-shadow: none; }
 .result.bad { color: var(--red); border-color: var(--red); }
 .chat b { color: var(--muted); }
 
-/* ---- ZingZao look: the glow comes back ---- */
-body.glow .panel { box-shadow: inset 0 0 24px rgba(230,193,90,.07), 0 0 12px rgba(230,193,90,.18); border-color: rgba(230,193,90,.35); }
-body.glow .card { border-color: var(--accent); box-shadow: 0 0 10px rgba(230,193,90,.2); }
-body.glow .md h1 { font-family: "Segoe UI", system-ui, sans-serif; color: var(--accent); text-shadow: 0 0 8px rgba(230,193,90,.6); }
-body.glow button.primary { box-shadow: 0 0 14px rgba(230,193,90,.6); }
-body.glow .tab.active, body.glow summary { text-shadow: 0 0 8px rgba(230,193,90,.7); }
 
 #tip { position: fixed; z-index: 100; max-width: min(260px, 92vw); background: #1d1d1d; color: #f2f2f2; border: 1px solid #e6c15a;
   padding: 6px 9px; font: 12.5px/1.45 "Segoe UI", system-ui, sans-serif; pointer-events: none; }

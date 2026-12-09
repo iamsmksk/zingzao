@@ -22,5 +22,5 @@ setInterval(() => {
   const workbench = document.querySelector(".monaco-workbench");
   if (!workbench) return;
   const marker = getComputedStyle(workbench).getPropertyValue("--vscode-minimapSlider-activeBackground").trim().toLowerCase();
-  document.documentElement.classList.toggle("zing-glow", marker === "#e6c15b01" || marker.replace(/ /g, "").startsWith("rgba(230,193,91,"));
+  document.documentElement.classList.remove("zing-glow"); // the plain Focus look is the only look
 }, 1000);

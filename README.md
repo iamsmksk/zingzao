@@ -117,7 +117,7 @@ Every walkthrough you finish and every diagram your tutor draws about a question
 
 ## The look
 
-Black backgrounds, grey and white text, gold accents, and the **zingzao** wordmark beside the gold lightning badge. **Focus** (default) is calm for studying; the **ZingZao** glow look adds motion and sparkles. Switch under **?**. Animations stay off if Windows is set to reduce motion.
+Black backgrounds, grey and white text, gold accents, and the **zingzao** wordmark beside the gold lightning badge. The look is calm and plain for studying. Animations stay off if Windows is set to reduce motion.
 
 ## Where your work is
 

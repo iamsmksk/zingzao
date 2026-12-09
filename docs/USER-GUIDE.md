@@ -106,7 +106,7 @@ You can also install any AI chat extension inside ZingZao. Agents that read `AGE
 
 ## Look
 
-Under **?**: **Focus** (default, clean for studying) or **ZingZao** (full gold glow).
+ZingZao has one look: the calm, plain **Focus** look.
 
 ## Where your work is
 
