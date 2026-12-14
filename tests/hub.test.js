@@ -223,3 +223,17 @@ test("starter list: names are checked, installed plugins skipped, one failure do
   assert.ok(!calls.some((c) => c.includes("install superpowers")));
   assert.ok(results.find((r) => r.label === "Spec Kit" && !r.ok && /uv/.test(r.note)));
 });
+
+test("starter list: skill folders are validated, own skills are installed and refreshed only while ours", () => {
+  const list = hub.starterList();
+  assert.ok(list.skillFolders.length >= 4 && list.skillFolders.every((f) => !f.path.includes("..")));
+  assert.ok(list.plugins.some((p) => p.name === "foundry-research"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "own-"));
+  const first = hub.installOwnSkills(home);
+  assert.ok(first.includes(".claude/skills/zing-harness") && first.includes(".agents/skills/zing-research"));
+  assert.deepStrictEqual(hub.installOwnSkills(home), []);
+  const mine = path.join(home, ".claude", "skills", "zing-harness", "SKILL.md");
+  fs.writeFileSync(mine, "my own version");
+  assert.deepStrictEqual(hub.installOwnSkills(home), []);
+  assert.strictEqual(fs.readFileSync(mine, "utf8"), "my own version");
+});

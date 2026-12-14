@@ -170,6 +170,14 @@ Delete the downloaded folder and the two **ZingZao** shortcuts. Delete `zingzao-
 
 ---
 
+### Harness: loop, graph and a verifiable trail (Agent hub)
+
+In your own folders the Agent hub has **Harness** and **How it works** tabs. They give your coding agents a plan, build, verify, log, learn loop with a round cap, checks that run as commands, and a hash-chained trail of bugs, research (with sources), decisions, specs, follow-ups, reviews and memory references. It is kept small on purpose: agents read a capped `.zing/ACTIVE.md` first and look things up instead of searching again.
+
+- **Try it:** press **Create the demo project** in *How it works*. It builds a small todo page with a finished trail, a knowledge map and a real failing-then-passing test run.
+- **Design and reasoning:** [docs/agent-hub-spec.md](docs/agent-hub-spec.md) (token economy, what was taken from Hermes and what was left out, the harness and graph notes, the verification results). It builds on a separate commit-memory spec that is not part of this repository.
+- **How to use it:** the Harness sections of the [User guide](docs/USER-GUIDE.md).
+
 More detail: [User guide](docs/USER-GUIDE.md), or press **?** inside the app.
 
 ## Parts made by others

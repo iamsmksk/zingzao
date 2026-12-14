@@ -1,0 +1,523 @@
+# Agent Hub: Harness, Graph and Loop Engineering with Trail + Memory
+
+**Date:** 2026-12-10 · **Status:** v0 built and tested (stdlib Python, no dependencies)
+**Builds on:** `commit-memory-mcp-spec.md` (v5) and `commit-memory-implementation-plan.md`. This doc adds the activity trail and the visual control layer. It does not replace the memory server.
+
+---
+
+## 0. Purpose and token economy (the central design rule)
+
+Every other section is judged against this one. A feature, entry type, hook or agent is kept only if it earns its tokens.
+
+### 0.1 What we are creating
+
+A **small, cheap, verifiable memory of work** that lets any agent (or you) pick up a task without redoing it, plus a **window and a set of controls** for you over that work. It is not a second agent runtime, a transcript archive, or an always-on assistant.
+
+### 0.2 What matters most (ranked; this ranking decides every trade-off)
+
+| Rank | Value | Test | Consequence |
+|---|---|---|---|
+| 1 | **Do not lose or repeat work** | Did a later agent avoid re-researching, re-debugging or re-deciding something because of the trail? | Lookups, decisions and bugs are logged so they can be found; this is what we pay tokens for |
+| 2 | **Correctness provable later** | Can an agent check what happened without trusting the author? | Hash chain, gates that run commands, evidence in entries; costs almost no tokens |
+| 3 | **You can see and steer it** | Can you tell in under a minute what is done, stuck, overdue? | Hub UI and `ACTIVE.md`; the UI costs **zero model tokens** because it is for you, not the model |
+| 4 | **It improves over time** | Do skills and memories get better with use? | Last; reflection and skill drafting are optional and off by default |
+
+Explicitly lower than all four: autonomy breadth (always-on, many channels), extra polish, and logging everything "just in case".
+
+**Please confirm or reorder this table.** It is my proposal from your goals; if your top priority is different (for example live visibility over resume-ability), the budgets below change.
+
+### 0.3 Where tokens go (who pays, and when)
+
+| Bucket | When it is paid | Example here | Control |
+|---|---|---|---|
+| Always-loaded | Every session start | `ACTIVE.md`, skill descriptions, tool descriptions | Hard cap (0.4) |
+| On demand | When an agent asks | `query`, `show`, skill body, `memory_get` | Pointers first, line cap, `--limit` |
+| Write time | Each log entry | Title and body text the agent generates | Title and body caps |
+| Background | Without being asked | Reflection nudges, consolidation, scheduled runs | Off by default; budgeted if on |
+| Delegated contexts | Each subagent or forked context | Researcher, planner, verifier | Fresh context only where it pays (0.5) |
+| Research | Web search and page reads | `research` entries | Log once, look up before repeating |
+
+### 0.4 Budgets (measured now vs target)
+
+Token counts here are estimates (about 4 characters per token), measured on the current hub files on 2026-12-10, and meant for comparison, not billing.
+
+| Item | Measured | Target / cap | How it is enforced |
+|---|---|---|---|
+| `ACTIVE.md` read at every session start | ~506 before capping, **~344 after** (14 entries) | ≤ 700 hard, aim ≤ 400 | Section limits in `write_active`; `verify` warns over 700; size printed in the file |
+| `query` result | ~46 per line before, **~23 after** | ≤ 25 per line, 20 lines default | Compact lines; refs only with `--refs`; `--limit` |
+| One log entry (md file) | median ~117, max ~229 | body ≤ 150 words by habit | **Hard cap 400 words and 140-character title**; longer detail goes in a file referenced by `file:` (or `--allow-long`) |
+| `agent-trail` skill body | ~660 (loaded only when used) | ≤ 700 | Keep the skill short; description stays one line |
+| `graph.json` | ~1,700 | Never loaded whole by agents | Agents use `query` and `ACTIVE.md`; the hub reads it |
+| `ledger.jsonl` | ~140 per entry | Never read whole | `cost` prints a warning line; use `query` |
+| This spec | ~7,500 | Reference only, never auto-loaded | Not named in any hook |
+| Per loop spend | Not measured yet | Per-loop `token_budget` in `graph.json` (placeholders: 120,000 / 60,000 / 10,000) | Hub bar turns amber at 80% and red at 100%; stop rule includes the budget |
+
+Comparison point from your commit-memory spec: about 25 tokens per search hit, 200 per search, a brief of at most 300 tokens, handoff under 250. The trail targets the same order of magnitude so both layers together stay small.
+
+The loop budgets are **placeholders** with no data behind them. Replace them after a week of logged spend.
+
+### 0.5 Economy rules (design rules, in priority order)
+
+1. **Deterministic before model.** If a command can decide it (tests, lint, hash check, gate), do not ask a model. Gates and `verify` cost no tokens.
+2. **Pointers before bodies.** Return IDs and one-line titles; fetch a body only when needed (same principle as commit-memory).
+3. **Log outcomes, not transcripts.** An entry says what was found, decided or changed, with refs. Never paste logs or whole files; reference them.
+4. **Look up before you search.** Query the trail (`lookup`, `research`, `bug`) before re-reading the code or the web. This is where the saving comes from.
+5. **Fresh contexts only where they pay.** A separate researcher or verifier costs a new context each time. Use one when isolation matters (verification, noisy research), not for small steps.
+6. **Cheap model for routine loops, strong model for hard steps.** Put the model choice per node in `graph.json`.
+7. **Every loop has an iteration cap and a token budget.** At either limit, stop and escalate; do not start another pass.
+8. **Background work is opt-in.** Reflection nudges, consolidation and scheduled runs are off until they show value (0.7).
+9. **Humans get zero-token views.** The hub, `ACTIVE.md` generation and `verify` run without a model.
+
+### 0.6 Feature admission test and current verdicts
+
+A feature must answer: which value in 0.2 does it serve, what does it cost in tokens, and what is the cheaper alternative?
+
+| Feature | Serves | Token cost | Verdict |
+|---|---|---|---|
+| Hash chain and `verify` | Rank 2 | 0 (script) | Keep |
+| Gates that run commands | Rank 2 | 0 (script) | Keep, preferred over model review |
+| Hub UI (graph, loops, work, trail) | Rank 3 | 0 (for the human) | Keep |
+| `ACTIVE.md` | Rank 1, 3 | ~350 per session | Keep, capped |
+| `lookup` / `research` / `bug` entries | Rank 1 | Write cost per entry, saves repeats | Keep; value to be measured (0.7) |
+| `spec` / `followup` | Rank 1, 3 | Small | Keep |
+| Token logging (`--meta tokens=N`) | Rank 3 | Tiny | Keep; numbers are self-reported unless your harness supplies them |
+| commit-memory MCP | Rank 1 | ≤ 300 brief plus on-demand | Keep (already budgeted in its spec) |
+| Verifier subagent every iteration | Rank 2 | A new context each time | Optional: only at the iteration cap or for risky changes |
+| Reflection nudge every N turns | Rank 4 | Extra model calls | Off by default; trial it |
+| Hermes as a second always-on agent | Rank 4 | A second model plus background work | Do not adopt; borrow only the zero-token ideas in 1c.3 |
+| Skill usage report, `brief --node`, cron checks, FTS5 index | Rank 1, 3 | 0 (scripts) | Planned, class 0 (section 1c.3) |
+| Reflection counter, skill-draft follow-ups | Rank 4 | Capped, event-bounded | Planned, class 1, after the above (section 1c.3) |
+
+### 0.7 Measuring practical value (decision rule)
+
+We do not yet know that the trail saves anything. Treat it as a hypothesis and test it, the same way the commit-memory spec does.
+
+- **Baseline arms** on 10-20 real tasks: (A) no trail, (B) `ACTIVE.md` only, (C) full trail with lookups.
+- **Measure per task:** tokens used, tool calls, repeated work found (same search or same bug re-investigated), time to resume after a break, and wrong-record incidents.
+- **Decision:** if (C) does not beat (A) on tokens or repeated work, cut entry types until it does, starting from rank 4. If entries are written but never queried, the kind is not earning its tokens.
+- **Weekly check:** `agenthub.py cost` (logged spend, `ACTIVE.md` size) and the Work tab (follow-ups overdue, specs not implemented).
+
+### 0.8 Known limits of this section
+
+- Token numbers are estimates from character counts, not tokenizer output.
+- Logged spend only covers entries where someone passed `--meta tokens=N`; agents may not know exact counts unless the harness reports them. Unlogged work is not counted, and `cost` says so.
+- No real usage data exists yet; budgets for loops are placeholders.
+- Nothing here has been run against a live Claude Code or Hermes session.
+
+---
+
+## 1. Resource list (from the earlier paste, kept here as the reading list)
+
+**Codebase reading and project-context skills**
+1. maintaining-codebase-knowledge-skill (sparkg): https://github.com/sparkg/maintaining-codebase-knowledge-skill
+2. acquire-codebase-knowledge (github/awesome-copilot): `scan.py` detects stack, CI/CD, containers; writes seven md files to `docs/codebase/`.
+3. explain-codebase (jokot/skills): breadth-first call-graph read (depth 3); writes `.onboard/<slug>.md` plus a running `INDEX.md`.
+4. github-codebase-briefing (google-labs-code/stitch-sdk): deep read of a repo before judging issues and PRs.
+5. improve-codebase-architecture (mattpocock/skills): git hot spots, `GLOSSARY.md`, ADR prompts.
+6. codebase-to-course (zarazhangrui): repo to interactive HTML course.
+7. Codebase Context Specification (Agentic-Insights/codebase-context-spec): `.context/index.md` convention.
+
+**Perplexity-style research agents for Claude Code**
+8. foundry-research (foundry-works): deep-research plugin; Perplexity, Exa, Linkup, Tavily.
+9. claude-code-perplexity-mcp (wynandw87): Sonar models as an MCP server.
+10. perplexity-agent-skill (xpepper): Perplexity CLI as an Agent Skill.
+11. perplexity-super-skills (get-zeked): research, dev, marketing, finance, ops skills.
+12. AI-Research-SKILLs (Orchestra-Research): 98 skills for autonomous research and paper writing.
+13. GitHub topic `deep-research-agent`: persistent research wikis and MCP servers.
+
+**Harness and graph engineering**
+14. Claude Code Ultimate Guide, Agent Harness: https://github.com/FlorianBruniaux/claude-code-ultimate-guide/blob/main/guide/core/agent-harness.md
+15. AI Builder Club Graph Engineering guide.
+16. Ashish Kumar, "Agent Harness Engineering: Loops, Graphs, Caps".
+
+**Visualizing in VS Code (new in this paste)**
+17. Official Claude Code VS Code extension: side-by-side diffs, plan reviews, parallel session tabs (per the paste).
+18. "Claude Code Graph" (named in the paste as a live, git-style timeline of prompt nodes, subagent branches and tool calls): **I could not find an extension published under this name.** The paste's links are redirect URLs only, so the target is unknown. Check the link in your browser before installing.
+19. Closest verified matches found by search:
+    - **Agent Flow** (https://github.com/patoles/agent-flow; Marketplace id `simon-p.agent-flow`): live node graph of tool calls, branches and subagent hand-offs, plus a timeline, a file-attention heatmap and a transcript panel. It also reads any JSONL event log, and by default watches `~/.claude/projects/`.
+    - **Agent Lens** (https://github.com/23min/agent-lens): graph of your agents, skills and hand-off links, plus a session replay timeline with tokens and tool calls.
+
+**Agent runtime to compare against**
+20. **Hermes Agent** (Nous Research, MIT): https://github.com/NousResearch/hermes-agent · docs https://hermes-agent.nousresearch.com/docs (details in section 1c).
+
+21. **ACP Client for VS Code** (formulahendry, MIT): https://github.com/formulahendry/vscode-acp. Connects VS Code to any Agent Client Protocol agent (Claude, Codex, Copilot, Gemini, Hermes and others).
+22. Hermes-specific VS Code extensions (community): https://github.com/joaompfp/hermes-vscode · "Tommys Hermes ACP" (GPL-3.0) · Hermes for VS Code on Open VSX (layerdynamics).
+
+Not verified: descriptions of items 1-16 come from the paste, and those repos were not opened. Items 18-19 come from a web search on 2026-12-10 (repository pages and write-ups, not installed or run).
+
+---
+
+## 1b. Harness and graph engineering notes (from the paste, condensed)
+
+**Core idea.** Harness engineering builds the guardrails, state, verification loops and execution environment around a model. Graph engineering structures multi-step work as explicit nodes, edges and shared state instead of one linear loop. With Claude Code you can do both with native primitives (subagents, hooks, rules, compaction, worktrees) and no external Python graph framework.
+
+**Harness vs graph**
+- *Runtime and repo harness:* Claude Code owns the inner loop, tools, compaction and permissions. Your repo adds the outer harness: `CLAUDE.md`, `.claude/rules/`, skills, test gates, progress files.
+- *Loops vs graphs:* a loop repeats until a stop rule fires. A graph fixes step order, branching, parallel fan-out/fan-in, checkpointing and human-in-the-loop pauses.
+- *Deterministic vs inferential controls:* hooks, linters and unit tests are mandatory gates; critical checks are not left to model judgement.
+
+**Wiring a graph in Claude Code**
+| Graph part | Claude Code primitive |
+|---|---|
+| Nodes (isolated workers) | Subagents in `.claude/agents/` (planner, implementer, verifier/skeptic), or agent definitions passed through the Claude Agent SDK |
+| Dynamic edges (routing, delegation) | Orchestrator routes to subagents, forks context, fans out parallel branches |
+| Deterministic edges | Lifecycle hooks (PreCompact, PostCompact, stop hooks) that run commands, run tests, or block completion until checks pass |
+| Shared state | Files on disk, subagent return payloads, session/memory mechanisms across compactions and runs |
+
+**Setup checklist**
+1. Define repo rules and contracts (`CLAUDE.md`, `.claude/rules/`, `SKILL.md`), restricting tools where needed.
+2. Create role-specific node subagents under `.claude/agents/` so research, editing and verification stay isolated.
+3. Add deterministic gates: hooks that run tests and lints at fixed points so the agent cannot declare victory early.
+4. Isolate parallel branches with git worktrees and permission/network restrictions.
+5. Persist handoff state to disk between steps and sessions.
+
+**Questions the source asked, with the hub's current answers**
+- *Target workflow:* feature coding with research and review loops (see `graph.json`).
+- *Setup type:* local CLI plus local web hub; subagents as nodes. Worktrees and headless/SDK runs are not wired yet.
+- *Strict gates:* tests/lint (placeholder command), trail integrity, human approval.
+
+Note: the paste lists "stop hooks" as a gate point. The commit-memory spec says never to use `Stop` for logging because it fires on every response. Use `Stop` only for a gate that is cheap and must run each time.
+
+---
+
+## 1c. Hermes Agent (added 2026-12-10)
+
+**What it is.** An open-source, MIT-licensed autonomous agent from Nous Research. It runs continuously on your own machine, server or cloud sandbox, runs multi-step tasks with tools (terminal, browser), keeps memory across sessions and writes reusable skills as it works. The paste gives February 2026 as the release date; I did not verify that.
+
+**Verified against the official docs and a third-party guide (search 2026-12-10)**
+| Feature | What the sources say |
+|---|---|
+| Learning loop | Creates skills from experience, improves them during use, and nudges itself to persist knowledge (official docs). Every 10 turns it reviews the conversation and asks whether to save memory or create a skill (Better Stack guide). |
+| Memory | `MEMORY.md`, `USER.md` and session search (official docs); sessions flushed to a SQLite FTS5 database (Better Stack guide); optional external providers such as Mem0 or vector stores. |
+| Skills | Markdown "procedural memory" the agent creates and reloads when similar tasks come up; 40+ built in; community hubs. A **Curator** does background upkeep of agent-created skills: usage tracking, staleness, archival. |
+| Tools | 60+ built-in tools, subagents, code execution, cron-style scheduled automations. |
+| MCP | Connects to MCP servers and can filter their tools. |
+| Where it runs | Local, Docker, SSH, Singularity, Modal, Daytona; a cheap VPS or serverless. |
+| Reach | CLI, desktop app, 21+ messaging platforms (Telegram, Discord, Slack, WhatsApp and others). |
+| Models | Nous Portal, OpenRouter, OpenAI, Anthropic, local endpoints (Ollama, LM Studio). |
+| Context | Compression runs when a conversation passes about 50% of the context window (Better Stack guide). |
+
+Install and setup are in the docs (`hermes setup`); I did not install or run it here.
+
+**How it relates to the hub**
+| Hermes idea | Hub / commit-memory counterpart | Note |
+|---|---|---|
+| Self-created skills | `skill:` refs plus `impl` entries in the trail | Treat every agent-written skill as unreviewed: log it, verify it, keep it out of shared skills until a human approves. |
+| Curator (staleness, archival) | commit-memory lazy staleness and `cm idle` decay | Same problem. commit-memory anchors a memory to a commit, which is the extra step (my reading of the two designs, not a tested comparison). |
+| `MEMORY.md` / `USER.md` | commit-memory records | Reference Hermes files with `file:` refs, not copies. |
+| Session search | `agenthub.py query` | The trail is the verifiable layer; session search is recall. |
+| Cron automations | Scheduled tasks | Log each scheduled run as a `run` entry so unattended work leaves a trail. |
+| Subagents | Graph nodes | `graph.json` has an optional `hermes` node (type `agent`, external) so a Hermes bot can appear in the graph and its state can be set. |
+
+**Cautions**
+- An always-on agent with a terminal, a browser and messaging access has a large blast radius. Use the Docker or sandbox backend and keep gates (section 2) in front of irreversible steps.
+- Self-improving behaviour means the agent edits its own skills and memory, so a hash-chained trail of what changed is the audit you will want. That is the main reason to run Hermes through the hub's logging.
+- Not tested: whether Hermes can call `agenthub.py` through its terminal tool (it should, since it is a plain CLI), or whether it can use the commit-memory MCP server.
+
+**What to borrow:** see section 1c.3. It covers only ideas that cost no extra model tokens and no extra compute.
+
+### 1c.1 Hermes inside VS Code over ACP (added 2026-12-10)
+
+**What ACP is here.** The Agent Client Protocol lets an editor talk to an agent over stdio. `hermes acp` starts a stdio JSON-RPC server; the editor extension launches it and renders chat, tool activity, file diffs, terminal commands and approval prompts. It is agent chat with approvals, not inline autocomplete.
+
+**Setup (official docs, plus items marked "paste" that I could not confirm)**
+1. Install Hermes on the machine that launches VS Code (Linux, macOS, WSL2; on Windows, use the WSL VS Code extension). Make sure `hermes` is on PATH and launch VS Code from the same shell or venv. Configure the model and credentials with `hermes model` or `hermes setup`.
+2. *(paste)* Check readiness with `hermes acp --version` and `hermes acp --check`. If dependencies are missing, install the ACP extra (`pip install -e ".[acp]"` from a source checkout; the docs also show `uvx --from 'hermes-agent[acp]' hermes-acp`).
+3. Install the **ACP Client** extension. Open its panel in the Activity Bar, pick **Hermes Agent**, connect.
+4. To define it by hand, in VS Code settings:
+```json
+{ "acp.agents": { "Hermes Agent": { "command": "hermes", "args": ["acp"] } } }
+```
+5. Alternatives: `joaompfp/hermes-vscode`, "Tommys Hermes ACP" (spawns `hermes acp --profile <profile>`, GPL-3.0), or Hermes for VS Code on Open VSX. One older community guide uses a different settings key (`acpClient.agents` with a registry folder), so check the extension's own README for the key your version expects.
+
+**Things that matter**
+- **Local, not remote:** `hermes acp` runs as a local subprocess over stdio in the editor's launch environment. A Hermes on a VPS or a Telegram bot is not linked to local VS Code automatically.
+- **State comes from the active Hermes profile:** skills, memory and credentials are whatever that machine's Hermes uses. Use `--profile` to keep a coding profile separate from an always-on assistant profile.
+- **Approvals are the human gate.** In VS Code you approve commands and diffs. Hermes's docs warn that headless ACP bridges answer permission requests themselves, so commands (including `rm -rf` in a test) run with no prompt. Treat any headless bridge as privileged automation: dedicated OS account, owner-only triggers.
+- **One panel, several agents.** ACP Client also lists Claude Code, so Hermes and Claude Code can sit side by side in one editor. Pair either with an inline-completion tool if you want ghost-text autocomplete.
+- **Hub integration:** log the outcome of an ACP session as a trail entry (`chat:<session id>`, `commit:<sha>`), and log skills or memory Hermes wrote as `skill:` / `file:` refs. Approvals made in the editor are not recorded by the hub unless you log them.
+
+### 1c.2 Does Hermes need a GPU, and can it use my Claude Code?
+
+| Question | Answer | Confidence |
+|---|---|---|
+| GPU with a cloud model (Anthropic, OpenAI, OpenRouter, Nous Portal)? | No. Hermes is a lightweight orchestrator; inference happens at the provider. About 4-8 GB RAM is plenty. | From the paste; consistent with the docs listing hosted providers, not tested |
+| GPU with local models (Ollama, llama.cpp)? | Yes for any useful size. Hermes needs a 64,000-token minimum context, so VRAM for weights plus KV cache: roughly 12-16 GB+ for small-to-mid models, 24 GB+ for 27B-35B. | From the paste; **unverified numbers** |
+| Delegate coding to Claude Code? | A built-in Claude Code skill has Hermes plan and then spawn `claude -p` in your terminal, so the delegated runs use your own Claude Code login and plan. Hermes still needs its own "brain" model. | From the paste. The Hermes docs list a `claude-subscription-directsdk` plugin that runs Claude Code children, which fits, but I did not read how it works |
+| Use Claude as Hermes's own model with a Claude Pro/Max login? | **Billing caveat, confirmed.** Hermes's provider docs describe the Anthropic OAuth route as Claude Max plus *extra usage credits*. Multiple user reports on the Hermes GitHub show requests from Claude Code OAuth credentials rejected with "Third-party apps now draw from extra usage, not plan limits" or "out of extra usage", i.e. they do **not** draw from the normal plan quota. | Docs + several GitHub issues (#12905, #40014, #48176) |
+| Use an Anthropic API key? | Works and bills pay-per-token, separate from any Pro/Max subscription. | Provider docs |
+
+**Practical setup that follows from this**
+1. Run Hermes's own loop on a cheap or free API model (or a small local model if you have the GPU).
+2. Let it hand heavy coding work to the Claude Code CLI so that work uses your subscription.
+3. Do not count on Hermes using your Claude Code login as its own model unless you have extra-usage credits.
+4. A community project (`hermes-claude-auth`) claims to make Hermes use a Claude subscription. I did not evaluate it or whether it complies with Anthropic's terms; don't rely on it without checking.
+
+Billing rules change; re-check Anthropic's and Hermes's current docs before committing to a setup. Neither this hardware answer nor the delegation flow was tested here.
+
+### 1c.3 What we borrow from Hermes without extra tokens or compute (added 2026-12-11)
+
+**Premise.** Running Hermes as it ships would add model spend on top of Claude Code. From the sources in 1c, 1c.1 and 1c.2: Hermes needs its own "brain" model; it runs background work (a memory/skill review every 10 turns, context compression, scheduled automations); and a Claude login used as its model draws extra-usage credits, not plan quota. The delegate-to-`claude -p` route (from the paste, not confirmed) would put a second planning layer in front of every Claude Code run. Whether this lands on your Claude Code tokens depends on the setup: Claude as the brain, or delegation to Claude Code, are the costly cases; a free brain model with nothing delegated is not. Billing rules were checked on 2026-12-10 and not re-checked since.
+
+**So we take the ideas, not the runtime.** Every borrowed idea is rebuilt as a plain script or a file convention in the hub.
+
+#### Cost classes (the admission test from section 0.6, applied to Hermes ideas)
+
+| Class | Meaning | Rule |
+|---|---|---|
+| **0: script only** | Runs as stdlib Python or SQLite on your machine; no model call, no network | Borrow now |
+| **1: event-bounded** | A one-line reminder or one short entry at a defined event, with a hard cap per session | Borrow, counted in the budgets of 0.4 |
+| **2: model-driven or always-on** | Needs a model loop, a service, a GPU or a background process | Do not borrow |
+
+**Acceptance rule for every borrowed feature:** a class 0 feature must work with **no API key and no network**. A class 1 feature must state its cap in tokens per event and per session. Anything else fails the test.
+
+#### Borrow now (class 0)
+
+| Hermes idea | Our version | Why it costs nothing | Check that it works |
+|---|---|---|---|
+| **Curator** (usage tracking, staleness, archival of skills) | `agenthub.py skills`: counts `skill:` refs in the trail per skill, last-used date, days idle; flags skills never referenced or idle longer than a threshold (placeholder: 30 days). Already tracked as `SPC-20261210-0002` / `FUP-20261210-0001`. | Reads the local ledger; no model | Test trail with one used and one never-used skill: report ranks them and flags the unused one |
+| **Session search** (SQLite FTS5) | `agenthub.py reindex` builds a derived, deletable `trail/index.db` with FTS5 over titles and bodies; `query --text` uses it above a size threshold | Local SQLite; the saving is in tokens, because ranked, capped results replace re-reading | Check FTS5 is available first (as in the commit-memory plan); target the same 20 ms at 10,000 entries as commit-memory; not measured yet |
+| **Progressive disclosure of skills** | Keep skill descriptions to one line, bodies loaded only on trigger, long detail in separate reference files | Already our design; it only needs discipline | Description ≤ ~40 tokens; body ≤ 700 (section 0.4) |
+| **Profiles** (separate coding and assistant setups) | Per-node scoping: `graph.json` gets `reads` for each node, and `agenthub.py brief --node <id>` prints only that node's open items, follow-ups and gate state | A filter over the ledger; it *reduces* what each agent loads | Output ≤ ~200 tokens per node |
+| **Scheduled automations** | Plain cron or CI (not a model session) running `verify`, `cost`, `skills`, overdue follow-up check, `ACTIVE.md` rebuild; logs an entry only on failure or overdue | Scripts only. A scheduled *model* run starts a fresh session and spends tokens, so it is class 2 | Job runs with the network off and exits non-zero on a broken chain |
+| **Context compression** | Use Claude Code's own compaction; our PreCompact hook only logs a checkpoint entry | We add no summarising of our own | Hook adds one entry, no model call |
+
+#### Borrow with a hard cap (class 1)
+
+| Hermes idea | Our version | Cap | Check |
+|---|---|---|---|
+| **Reflection every 10 turns by a model** | A counter, not a model: at PreCompact or SessionEnd the hook prints **one line** ("N entries since the last review; propose up to 3 `memory_save` candidates, or say none"). Candidates are saved as unverified with a source, through the existing commit-memory gate | One reminder per session (~40 tokens), at most 3 candidates (≤ 120 words each), skipped if fewer than 5 new entries (placeholder) | Hook output ≤ 50 tokens; never fires twice in a session |
+| **Skills written from experience** | A script (class 0) detects a repeat: for example three or more `lookup`, `bug` or `impl` entries sharing a `file:` ref within 30 days (placeholder), plus a closed loop with passing gates. It only creates a `followup`: "Consider a skill for <topic>". A draft is written **only after you approve that follow-up** | One draft ≤ ~700 tokens, human-approved, never automatic | No draft exists without an approved follow-up; the skill is saved through your skill review, not written into the skills folder directly |
+
+#### Do not borrow (class 2)
+
+- **Hermes's own brain model and always-on loop:** continuous model spend.
+- **Delegating through `claude -p` from Hermes:** Hermes plans, then Claude Code plans again for the same work.
+- **Claude as Hermes's model:** extra-usage credits or per-token billing on top of your plan.
+- **Messaging gateway (21+ platforms):** an always-on service, plus the exposure noted in 1c.1.
+- **Skills and memory the agent rewrites on its own:** breaks the "verifiable later" rule (section 0.2, rank 2).
+- **Local models:** need a GPU, which is exactly the compute you want to avoid.
+- **Hermes over ACP in VS Code:** not needed. Claude Code already has its own VS Code extension, and ACP Client can show both agents side by side if you ever want that.
+
+#### Build order
+
+| # | Item | Class | Notes |
+|---|---|---|---|
+| 1 | `skills` usage and staleness report | 0 | Smallest; already in the follow-up list |
+| 2 | `brief --node` plus `reads` in `graph.json` | 0 | Lowers session-start cost further |
+| 3 | Cron job for deterministic checks | 0 | Cheapest way to get "alive when you are away" |
+| 4 | FTS5 `reindex` | 0 | Only worth it once the trail passes a few thousand entries |
+| 5 | Reflection counter line | 1 | After 1-3, and only if the weekly check in 0.7 shows missing memories |
+| 6 | Repeat detector for skill follow-ups | 0 → 1 | Last; needs real usage data to set thresholds |
+
+**If you still want to see Hermes itself:** run it in a separate profile on a throwaway repo with a free or cheap brain model, no delegation to Claude Code, no scheduled automations, no messaging, a sandbox backend and a provider spend cap. It still spends tokens (on a different model), so it belongs in the test of 0.7, not in the main setup.
+
+**Limits:** thresholds marked "placeholder" have no data behind them; nothing in this section is built yet except the ledger and `skill:` references it relies on; the Hermes details come from the sources listed in 1c and were not re-checked today.
+
+---
+
+## 1d. Two views, two jobs: VS Code visualizers vs this hub
+
+| | Agent Flow / Agent Lens (VS Code) | This hub (`agenthub.py`) |
+|---|---|---|
+| Question answered | What is the agent doing *right now*? (tool calls, branches, timing) | What happened, why, and can it be verified *later*? |
+| Data source | Claude Code session files and hook events | Append-only, hash-chained trail you or agents write |
+| Strength | Live runtime graph, replay, heatmap | Durable record: bugs, research, ideas, implementation, memory refs, loop and gate results; control (set state, run gates) |
+| Weakness | Not a verifiable audit trail; no bug/idea/research log | Does not capture every tool call; entries are deliberate |
+
+**How to use them together**
+- Run Agent Flow in VS Code for live debugging of a run.
+- Log the meaningful outcomes to the trail, with `chat:<session id>` refs so a trail entry points back to the session you watched.
+- Do not try to merge the formats: the ledger is JSONL but its schema is not Agent Flow's event schema, so compatibility is untested and should not be assumed. A small exporter from ledger to Agent Flow's JSONL format is a possible later step, after reading its schema.
+
+---
+
+## 2. Concepts mapped to this hub
+
+| Idea | Meaning | Where it lives in the hub |
+|---|---|---|
+| Harness | Rules, tools, hooks, gates and state around the model | `harness/graph.json` → `harness`, `gates`; Harness tab |
+| Graph | Fixed nodes and edges: delegate, branch, fan-out, checkpoint | `graph.json` → `nodes`, `edges`; Graph tab |
+| Loop | Repeat until a stop rule or an iteration cap | `graph.json` → `loops`; Loops tab |
+| Deterministic edge | Hook or gate the model cannot talk its way past | edge `kind: deterministic`; gate commands |
+| Dynamic edge | Orchestrator chooses delegation | edge `kind: dynamic` |
+| Shared state | Artifacts on disk between steps and sessions | `trail/`, commit-memory store, `handoff.md` |
+
+Rule carried over from the guides: **mandatory checks are commands, not model judgement.** A gate passes only when `agenthub.py gate <id>` exits 0 (or a human approves). The agent can read the result, not set it by assertion.
+
+---
+
+## 3. Architecture
+
+```
+agent-hub/
+  agenthub.py            CLI + local server (stdlib only)
+  harness/graph.json     nodes, edges, loops, gates, hooks, ref prefixes (edit this to change the graph)
+  hub/template.html      the visual UI (rendered by build/serve)
+  hub/index.html         static snapshot (generated)
+  trail/
+    ledger.jsonl         append-only, hash-chained index (source of truth for order + integrity)
+    <kind>/<ID>.md       one md per entry: front matter + body (human and agent readable)
+    ACTIVE.md            auto-generated condensed view (agents read this first)
+```
+
+**Separation of roles**
+- **Trail** = what happened and when (bugs, research, brainstorm, implementation, loop iterations, gate results, memory/chat references). Append-only.
+- **commit-memory** = curated, commit-anchored facts that should shape future work. The trail points to them with `mem:<id>`; it never copies them.
+- **Hub UI** = a view and control surface over both.
+
+---
+
+## 4. Trail design (condensed, verifiable)
+
+**Entry kinds and ID prefixes**
+
+| Your item | Kind | Prefix | Meaning |
+|---|---|---|---|
+| Errors | `bug` | BUG | Defect found, fixed or ruled out |
+| Implementation | `impl` | IMP | Code or config change; carries `commit:` and `file:` refs |
+| Spec breakdown | `spec` | SPC | One part of a spec or plan; implementation links back with `id:SPC-...` |
+| Follow-up | `followup` | FUP | Something still to do; must carry `from=<trail id>`, optional `due=YYYY-MM-DD` |
+| Code knowledge base lookup | `lookup` | LKP | What was looked up in the code or docs, and where (`file:`, `commit:`) |
+| Brainstorming | `idea` | IDA | Option or idea, with `id:` links to related entries |
+| Research | `research` | RSC | Source read or finding, with `url:` refs |
+| Memory and chats referred | `memory` | MEM | Memory or earlier chat consulted (`mem:`, `chat:`) |
+| Decisions | `decision` | DEC | A choice and why |
+| Runtime | `loop` LUP · `gate` GAT · `run` RUN (node state) · `session` SES · `status` STA (status change) | | Loop iterations, gate results, node state, checkpoints, status changes |
+
+**ID:** `<PFX>-<YYYYMMDD>-<NNNN>`, for example `BUG-20261210-0001`. Timestamps carry the UTC offset (+05:30).
+
+**Refs** (typed, greppable): `mem:<id>` · `commit:<sha>` · `chat:<session id>` · `skill:<name>` · `file:<path>` · `url:<link>` · `id:<trail id>` · `node:<node id>`.
+
+**Integrity**
+- Each ledger line holds `seq`, `prev` (hash of the previous entry), `body_sha` (hash of the md body) and its own `hash = sha256(prev + canonical entry)`.
+- `agenthub.py verify` re-computes the whole chain and checks each md file. It reports: edited ledger line, edited md body, removed or reordered entry, missing md, orphan md, duplicate ID, bad `updates` reference.
+- Appends take an exclusive file lock, so several agents can log at once.
+- Write order: md file first (atomic replace), ledger line last. A crash leaves an orphan md (reported as a warning), never a ledger line without a file.
+- **Append-only updates:** status changes are new `status` entries with `updates: <id>`. History is never rewritten.
+
+**Limit (be honest about it):** a hash chain proves the log was not changed *after* the fact by anyone who does not also rewrite the whole chain. To anchor it, put the head hash in a git commit message or in a `commit-memory` record (`memory_save` with source `agenthub:<head>`) at milestones, for example at SessionEnd.
+
+**Condensing and caps:** titles are capped at 140 characters and bodies at 400 words (longer detail goes in a file referenced with `file:`); `query` prints compact lines (add `--refs` for references) and defaults to the newest 20; `agenthub.py cost` reports logged token spend and the session-start cost. See section 0.
+
+`trail/ACTIVE.md` is rebuilt on every write. It holds the chain status, open items, node/gate/loop state and the last 15 entries, around 40 lines. Agents read that at session start and use `query` for detail, so nothing needs to be loaded in full.
+
+**Lookup by activity**
+```
+python3 agenthub.py query --kind bug --status open
+python3 agenthub.py query --ref mem:01JC8X          # everything that touched that memory
+python3 agenthub.py query --ref file:src/lock.py --since 2026-12-01
+python3 agenthub.py query --node implementer --text "race"
+python3 agenthub.py show BUG-20261210-0001
+```
+
+### 4.1 Spec breakdown, follow-ups and code lookups (added 2026-12-10)
+
+**Spec breakdown (`spec`).** Log each part of a spec or plan as its own entry, then link the work to it:
+```
+python3 agenthub.py add --kind spec --status open --title "Spec part: <name>" --body "<what done looks like>"
+python3 agenthub.py add --kind impl --title "<change>" --ref id:SPC-20261210-0001 --ref commit:<sha>
+```
+The hub counts a spec part as implemented only when an `impl` entry references it with `id:`. A follow-up, a note or a status change that mentions it does not count (this was a bug caught in testing and fixed). `ACTIVE.md` lists spec parts with no implementation, and the **Work** tab shows coverage as `n/total implemented`.
+
+**Follow-up (`followup`).** A follow-up must say where it came from, so nothing is orphaned:
+```
+python3 agenthub.py add --kind followup --status open --title "<todo>" --meta from=<trail id> --meta due=2026-12-17
+python3 agenthub.py status FUP-20261210-0001 done --note "<evidence>"
+```
+`from` must be an existing trail ID and `due` must be `YYYY-MM-DD`; otherwise the entry is rejected. `ACTIVE.md` lists open follow-ups soonest due first, and the Work tab marks overdue ones in red.
+
+**Code knowledge base lookup (`lookup`).** Log what an agent looked up in the codebase, so later agents can reuse it instead of repeating the search:
+```
+python3 agenthub.py add --kind lookup --title "How token refresh works" --body "<what was learned>" --ref file:src/auth/refresh.py --ref commit:9f3c2ab
+python3 agenthub.py query --kind lookup --ref file:src/auth/refresh.py
+```
+Tools from the resource list (`explain-codebase`, `acquire-codebase-knowledge`, `github-codebase-briefing`) write their own files such as `.onboard/<slug>.md` or `docs/codebase/`. Log a `lookup` entry that points to those files with `file:` refs; the trail is the index and the verifiable record, the files hold the detail. A lookup is a record of reading, not a verified fact: if it should shape future work, save it as a commit-memory record and reference it with `mem:`.
+
+**Full lifecycle example (one thread, all kinds)**
+```
+SPC-…01  spec part            ← IMP-…03 implements it (id:SPC-…01, commit:…)
+BUG-…02  error found in impl  (refs commit:, file:)
+LKP-…01  lookup to understand the area (file:)
+IDA-…05  brainstorm for the fix (id:BUG-…02)
+FUP-…01  follow-up from=BUG-…02 due=…
+```
+Everything is reachable with `query --ref id:<ID>`.
+
+---
+
+## 5. The hub UI
+
+Tabs: **Work** (spec coverage, open follow-ups by due date, code lookups; added 2026-12-10) · **Graph** (nodes coloured by state, click a node to see skills, MCP tools, recent trail, and set state) · **Loops** (iteration bar against cap, stop rule, escalation rule, log iteration) · **Harness** (gates with last result and Run button, hooks, rules, state on disk) · **Trail** (filter by kind, text, ref; click a ref chip to pivot; expand an entry for its hashes) · **Memory** (entries that reference memories or chats, plus a reference index).
+
+Two modes:
+- `python3 agenthub.py serve` → **live**: controls write real ledger entries and can run gate commands. Binds to 127.0.0.1 only; POSTs need a per-run token; gate commands come only from `graph.json` (the UI cannot send arbitrary commands).
+- `python3 agenthub.py build` → `hub/index.html` **static snapshot**: viewing and filtering work anywhere; controls show the CLI command to run.
+
+---
+
+## 6. Connecting to existing skills and memory
+
+- **Nodes carry skills.** `graph.json` lists the skill each node uses (`anthropic-skills:agent-task-flow`, `anthropic-skills:deep-research`, `commit-memory-use`). Edit the lists to match what you actually run.
+- **Memory node** lists the five commit-memory tools. The Memory tab pivots from a `mem:` ref to every trail entry that used it.
+- **Handoff:** `memory_handoff(write)` stays the single current-state file; ACTIVE.md complements it with the activity view. Log a `session` entry at the same time and put the handoff path in refs.
+- **Companion skill `agent-trail`** (see section 8) tells agents when to log, which refs to attach, and to verify before claiming done.
+
+**Hooks to add to `.claude/settings.json`** (same shape as your commit-memory hooks; confirm event names against your Claude Code version):
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command",
+      "command": "cat trail/ACTIVE.md 2>/dev/null || true" }] }],
+    "PreCompact":   [{ "hooks": [{ "type": "command",
+      "command": "python3 agenthub.py add --kind session --title 'pre-compact checkpoint' --actor hook" }] }],
+    "SessionEnd":   [{ "hooks": [{ "type": "command",
+      "command": "python3 agenthub.py verify >/dev/null; python3 agenthub.py add --kind session --title 'session end' --actor hook" }] }]
+  }
+}
+```
+Do not use a `Stop` hook for this: it fires on every response (same rule as the commit-memory spec).
+
+---
+
+## 7. Verification results (run 2026-12-10)
+
+| Check | Result |
+|---|---|
+| CLI: add, status, query, show, active, verify | Works; IDs and ACTIVE.md as designed |
+| 12 parallel appends | 24-entry chain valid, no gaps or duplicate IDs |
+| Edit md body after logging | Caught: `md body changed after logging` |
+| Edit a ledger line | Caught: `entry hash mismatch` |
+| Delete a middle entry | Caught: `seq` and `prev hash mismatch` |
+| Live server: POST without token | 403 |
+| Live server: bad kind / manual gate run | 400 with clear error |
+| UI (Playwright, Chromium): node select, state set, loop iteration, gate run, new entry | Each wrote a real ledger entry; no JS errors |
+| Spec/followup/lookup kinds: bad `from`, missing `from`, bad `due` rejected | Verified (3 rejection cases) |
+| Spec coverage rule | Found and fixed a bug: follow-ups were counted as implementations; now only `impl` entries count |
+| Work tab (Playwright) | Renders spec coverage, follow-ups, lookups; new kinds in the add form; no JS errors |
+| Token controls: body over 400 words rejected, non-numeric `tokens` rejected, `cost` command, loop budget bar | Verified in a temp copy (made-up numbers there only); `ACTIVE.md` 506 → ~344 tokens, `query` ~46 → ~23 tokens per line (estimates) |
+| Static snapshot: control click | Shows the equivalent CLI command; no JS errors |
+| VS Code visualizers (Agent Flow, Agent Lens) | Researched only; not installed or run here |
+| Hermes Agent, ACP in VS Code, Claude billing | Researched only (official docs, extension READMEs, GitHub issues); nothing installed or run here |
+
+**Not tested:** real Claude Code hooks firing (needs your repo and Claude Code session), the project's actual test/lint commands (the `tests` gate currently runs `verify` as a placeholder), dark mode appearance, very large trails (hundreds of thousands of entries would need an index file).
+
+---
+
+## 8. Companion skill: `agent-trail` (condensed)
+
+- **Trigger:** starting a task, breaking down a spec, hitting a bug, looking something up in the code, creating a follow-up, finishing research, brainstorming, implementing, consulting a memory or earlier chat, closing a loop iteration, running a gate.
+- **Steps:** read `trail/ACTIVE.md` · `query` before re-researching · log one entry per meaningful event with typed refs · log loop iterations with `loop=`, `iter=`, `result=` · log node state changes · never edit trail files by hand · run `verify` before claiming done · record a `commit:` ref for every code change.
+- **Red flags:** "I'll log it later", logging without refs, editing an old entry instead of adding a status entry, claiming a gate passed without running it.
+
+---
+
+## 9. Next steps
+
+1. Copy `agent-hub/` into your agent-hub repo and set `workdir` and the real test/lint commands in `graph.json` gates.
+2. Edit `nodes` and `skills` to your real agents; add the hooks from section 6.
+3. Run `serve` for a week of real work; check what agents actually log (`query --kind bug`, `stats` of refs in the Memory tab).
+4. Decide whether the trail should anchor its head hash into commit-memory automatically at SessionEnd.
+5. Confirm the value ranking in section 0.2, then run the baseline test in 0.7 before adding anything from rank 4.
+6. Try Agent Flow in VS Code next to the hub (section 1d) and confirm which events you want mirrored into the trail.
+7. Optional later: a `/api/stream` for live updates, and a graph editor in the UI (today the graph is edited in `graph.json`).

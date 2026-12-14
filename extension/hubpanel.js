@@ -3,6 +3,10 @@
 const vscode = require("vscode");
 const os = require("os");
 const hub = require("./hub");
+const trail = require("./trail");
+const demo = require("./demo");
+const fs = require("fs");
+const path = require("path");
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -25,6 +29,20 @@ input{background:var(--vscode-input-background);color:var(--vscode-input-foregro
 .tag{font-size:11px;opacity:.7;white-space:nowrap}
 .empty{opacity:.7;padding:20px 4px}
 pre{white-space:pre-wrap;background:var(--vscode-textBlockQuote-background);padding:10px;border-radius:4px}
+select{background:var(--vscode-input-background);color:var(--vscode-input-foreground);border:1px solid var(--vscode-input-border,#444);padding:6px;border-radius:4px;font:inherit}
+.hstat{padding:6px 2px}.ok{color:#4caf50}.bad{color:#f44336}
+svg text{fill:var(--vscode-foreground,#ccc);font:12px var(--vscode-font-family)}
+svg .sub{opacity:.65;font-size:10px}
+.node{fill:var(--vscode-button-secondaryBackground,#3a3d41);stroke:var(--vscode-panel-border,#666);stroke-width:1;cursor:pointer}
+.node.sel{stroke:#e6a700;stroke-width:2}
+.node.cur{stroke:var(--vscode-textLink-foreground,#3794ff);stroke-width:3}
+.node.good{fill:#2e7d3277}.node.fail{fill:#c6282877}
+.edge{stroke:var(--vscode-foreground,#ccc);opacity:.55;fill:none;stroke-width:1.5}
+.chip{padding:3px 9px;font-size:12px}
+.node.missing{stroke-dasharray:4 3;opacity:.75}
+.warn{color:#e6a700}.row.bad{color:#f44336}
+.edge.dyn{stroke-dasharray:5 4}
+.meterbg{fill:var(--vscode-panel-border,#555)}.meterok{fill:#4caf50}.meterwarn{fill:#e6a700}.meterbad{fill:#f44336}
 </style></head><body>
 <header><h1>ZingZao agent hub</h1>
 <div class="tabs" id="tabs"></div>
@@ -33,12 +51,172 @@ pre{white-space:pre-wrap;background:var(--vscode-textBlockQuote-background);padd
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
 let data = null, catalog = null, tab = "memory";
-const TABS = [["memory","Memory"],["skills","Skills"],["chats","Chats"],["mcp","MCP"],["beads","Beads"],["find","Find skills"]];
+const TABS = [["harness","Harness"],["how","How it works"],["memory","Memory"],["skills","Skills"],["chats","Chats"],["mcp","MCP"],["beads","Beads"],["find","Find skills"]];
 const $ = (id) => document.getElementById(id);
 const el = (tag, props, ...kids) => { const e = document.createElement(tag); Object.assign(e, props || {}); kids.forEach((k) => e.append(k)); return e; };
 const when = (ms) => ms ? new Date(Number(ms)).toLocaleString() : "";
 const row = (title, sub, tag, label, act) => el("div", { className: "row" }, el("div", { className: "t" }, el("b", { textContent: title }), el("small", { textContent: sub || "" })), el("span", { className: "tag", textContent: tag || "" }), act ? el("button", { textContent: label, onclick: act }) : "");
 const send = (m) => vscode.postMessage(m);
+const NS = "http://www.w3.org/2000/svg";
+const sv = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); if (text) e.textContent = text; return e; };
+let hkind = "", selNode = "", howSel = "";
+const DOT = { ok: "● ", partial: "◐ ", missing: "○ " };
+const ask = (text) => send({ type: "send", text });
+function graph(h) {
+  const nodes = h.config.nodes || [], pos = {}, STEP = 160;
+  nodes.forEach((n, i) => { pos[n.id] = 10 + i * STEP; });
+  const g = sv("svg", { viewBox: "0 0 " + (20 + nodes.length * STEP) + " 200", width: "100%", height: "200", role: "img" });
+  const mk = sv("marker", { id: "ah", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" });
+  mk.append(sv("path", { d: "M0 0L10 5L0 10z", fill: "currentColor", opacity: ".6" }));
+  const defs = sv("defs", {}); defs.append(mk); g.append(defs);
+  (h.config.edges || []).forEach(([a, b, kind]) => {
+    if (pos[a] === undefined || pos[b] === undefined) return;
+    const x1 = pos[a] + 65, x2 = pos[b] + 65, d = pos[b] - pos[a];
+    let path;
+    if (d === STEP) path = "M" + (pos[a] + 130) + " 95L" + pos[b] + " 95";
+    else if (d < -STEP) path = "M" + x1 + " 120Q" + ((x1 + x2) / 2) + " 195 " + x2 + " 122";
+    else path = "M" + x1 + " 70Q" + ((x1 + x2) / 2) + " " + (d < 0 ? 15 : 5) + " " + x2 + " 68";
+    g.append(sv("path", { d: path, class: "edge" + (kind === "dynamic" ? " dyn" : ""), "marker-end": "url(#ah)" }));
+  });
+  nodes.forEach((n) => {
+    const x = pos[n.id], last = h.lastBy[n.id];
+    const gates = n.type === "gate" ? Object.values(h.lastGate) : [];
+    const cls = "node" + (n.id === selNode ? " sel" : "") + (n.id === h.stage ? " cur" : "") + (gates.length ? (gates.every(Boolean) ? " good" : " fail") : "");
+    const grp = sv("g", {});
+    grp.append(sv("title", {}, (n.hint || "") + (last ? " | last: " + last.id + " " + last.title : "") + " | click for details (dashed arrows are routed by the agent, solid ones are fixed checks)"));
+    grp.append(sv("rect", { x, y: 70, width: 130, height: 50, rx: 6, class: cls }));
+    grp.append(sv("text", { x: x + 65, y: 92, "text-anchor": "middle" }, n.label));
+    grp.append(sv("text", { x: x + 65, y: 108, "text-anchor": "middle", class: "sub" }, n.type + (last ? " · " + last.id : "")));
+    grp.onclick = () => { selNode = n.id; draw(); };
+    g.append(grp);
+  });
+  return g;
+}
+const MAP = [
+  { id: "you", x: 10, y: 150, label: "You", sub: "ask, steer, approve", text: "You ask for work, press buttons in the hub, mark things done and approve what runs. The hub and the files cost the model no tokens: they exist for you." },
+  { id: "agent", x: 170, y: 150, label: "Agent", sub: "any coding agent", text: "Whichever coding agent is open on the right. It starts by reading the rules block and ACTIVE.md, does the work, and logs outcomes through trail.js." },
+  { id: "rules", x: 170, y: 20, label: "Rules block", sub: "CLAUDE / AGENTS / GEMINI.md", keys: ["CLAUDE.md", "AGENTS.md", "GEMINI.md"] },
+  { id: "hooks", x: 330, y: 20, label: "Hooks", sub: ".claude/settings.json", keys: [".claude/settings.json"] },
+  { id: "skills", x: 490, y: 20, label: "Skills", sub: "zing-harness, research", keys: [".claude/skills/zing-harness/SKILL.md", ".claude/skills/zing-research/SKILL.md"] },
+  { id: "trailjs", x: 330, y: 150, label: "trail.js", sub: "add, list, gate, verify", keys: [".zing/trail.js"] },
+  { id: "jsonl", x: 490, y: 150, label: "trail.jsonl", sub: "the record, hash-chained", keys: [".zing/trail/trail.jsonl"] },
+  { id: "active", x: 650, y: 100, label: "ACTIVE.md", sub: "read first, capped", keys: [".zing/ACTIVE.md"] },
+  { id: "trailmd", x: 650, y: 200, label: "TRAIL.md + more", sub: "index, full text per kind", keys: [".zing/TRAIL.md", ".zing/trail/bug.md", ".zing/trail/decision.md"] },
+  { id: "harness", x: 330, y: 280, label: "harness.json", sub: "graph, gates, loop cap", keys: [".zing/harness.json"] },
+  { id: "know", x: 170, y: 280, label: "Knowledge docs", sub: "project-knowledge, .onboard", keys: ["docs/project-knowledge/index.md", "docs/codebase/ARCHITECTURE.md", ".onboard/INDEX.md", ".context/index.md"] },
+  { id: "mem", x: 10, y: 280, label: "Memory", sub: "claude-mem, outside", text: "Your claude-mem notes and earlier chats live outside this folder. The trail never copies them: an entry points at them with mem: or chat: references, so you can see which memory an agent relied on." },
+];
+const WIRES = [["you", "agent", "asks"], ["rules", "agent", "read at start"], ["hooks", "agent", "brief at start"], ["skills", "agent", "on demand"], ["agent", "trailjs", "logs, looks up"], ["trailjs", "jsonl", "appends"], ["jsonl", "active", "renders"], ["jsonl", "trailmd", "renders"], ["harness", "trailjs", "gates, cap"], ["know", "agent", "read before code"], ["mem", "agent", "mem: refs"]];
+function wiring(files) {
+  const here = (keys) => (keys || []).some((k) => files.some((f) => f.rel === k && f.exists));
+  const g = sv("svg", { viewBox: "0 0 800 340", width: "100%", height: "340", role: "img" });
+  const mk = sv("marker", { id: "ah2", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" });
+  mk.append(sv("path", { d: "M0 0L10 5L0 10z", fill: "currentColor", opacity: ".6" }));
+  const defs = sv("defs", {}); defs.append(mk); g.append(defs);
+  const by = {}; MAP.forEach((n) => { by[n.id] = n; });
+  WIRES.forEach(([a, b, label]) => {
+    const A = by[a], B = by[b], pt = (n, tx, ty) => { const cx = n.x + 65, cy = n.y + 22, dx = tx - cx, dy = ty - cy, k = Math.max(Math.abs(dx) / 65, Math.abs(dy) / 22) || 1; return [cx + dx / k, cy + dy / k]; };
+    const [x1, y1] = pt(A, B.x + 65, B.y + 22), [ex, ey] = pt(B, A.x + 65, A.y + 22);
+    g.append(sv("path", { d: "M" + x1 + " " + y1 + "L" + ex + " " + ey, class: "edge", "marker-end": "url(#ah2)" }));
+    g.append(sv("text", { x: (x1 + ex) / 2, y: (y1 + ey) / 2 - 4, "text-anchor": "middle", class: "sub" }, label));
+  });
+  MAP.forEach((n) => {
+    const ok = n.keys ? here(n.keys) : null;
+    const grp = sv("g", {});
+    grp.append(sv("rect", { x: n.x, y: n.y, width: 130, height: 44, rx: 6, class: "node" + (n.id === howSel ? " sel" : "") + (ok === true ? " good" : ok === false ? " missing" : "") }));
+    grp.append(sv("text", { x: n.x + 65, y: n.y + 19, "text-anchor": "middle" }, n.label + (ok === true ? " ✓" : "")));
+    grp.append(sv("text", { x: n.x + 65, y: n.y + 34, "text-anchor": "middle", class: "sub" }, n.sub));
+    grp.onclick = () => { howSel = n.id; draw(); };
+    g.append(grp);
+  });
+  return g;
+}
+function drawHow(rows, keep) {
+  const hw = data.how || { files: [], timeline: [] };
+  rows.push(el("div", { className: "empty", textContent: "How the pieces connect. Boxes with a tick exist in this folder; click any box to see what it is. Dashed outline means it is not set up here yet." }));
+  rows.push(wiring(hw.files));
+  const sel = MAP.find((n) => n.id === howSel);
+  if (sel) {
+    const fs2 = hw.files.filter((f) => (sel.keys || []).includes(f.rel));
+    rows.push(el("div", { className: "hstat" }, el("b", { textContent: sel.label + ": " }), el("span", { textContent: sel.text || (fs2.length ? "" : "Not set up in this folder yet.") })));
+    fs2.forEach((f) => rows.push(row(f.label, f.what + " Written by: " + f.writer + ". Read by: " + f.reader + ". Cost: " + f.cost + ".", f.exists ? "here" : "not here", f.exists && f.isFile ? "Open" : "", f.exists && f.isFile ? () => send({ type: "f-open", path: f.abs }) : null)));
+  }
+  rows.push(el("div", { className: "empty", textContent: "A worked example: a small todo page built through the loop (plan, build, verify, log, learn), with a bug found by a real failing test, a fix, reviews, follow-ups and a knowledge map. Everything in this tab can be explored in it." }));
+  rows.push(el("div", { className: "bar" },
+    hw.demoExists ? el("button", { textContent: hw.isDemo ? "You are in the demo" : "Open the demo project", disabled: hw.isDemo, onclick: () => send({ type: "d-open" }) }) : el("button", { textContent: "Create the demo project", title: hw.demoPath, onclick: () => send({ type: "d-create" }) }),
+    el("span", { className: "tag", textContent: hw.demoPath || "" })));
+  rows.push(el("div", { className: "empty", textContent: "Files in this folder (what each is, who writes it, who reads it, what it costs the model)" }));
+  hw.files.filter((f) => keep(f.rel, f.label, f.what)).forEach((f) => rows.push(row((f.exists ? "✓ " : "○ ") + f.label, f.what + " Written by: " + f.writer + ". Read by: " + f.reader + ". Cost: " + f.cost + ".", f.rel, f.exists && f.isFile ? "Open" : "", f.exists && f.isFile ? () => send({ type: "f-open", path: f.abs }) : null)));
+  rows.push(el("div", { className: "empty", textContent: "The story of this folder: what happened in each loop step, in order. Plan decides, build changes, verify runs the gates and reviews, log records, learn keeps what is worth keeping." }));
+  (hw.timeline || []).forEach((gp) => {
+    rows.push(el("div", { className: "hstat" }, el("b", { textContent: gp.stage.toUpperCase() + (gp.round ? "  (round " + gp.round + ")" : "") })));
+    gp.entries.forEach((e) => rows.push(el("div", { className: "hstat" + (e.verdict === "fail" || /FAILED/.test(e.title) ? " bad" : "") }, el("span", { textContent: "   " + e.id + "  " + e.title + (e.files.length ? "   [" + e.files.join(", ") + "]" : "") + (e.refs.filter((r) => !/^file:/.test(r)).length ? "   → " + e.refs.filter((r) => !/^file:/.test(r)).join(", ") : "") }))));
+  });
+  if (!(hw.timeline || []).length) rows.push(el("div", { className: "empty", textContent: "Nothing logged here yet. Set up the harness in the Harness tab, or open the demo." }));
+}
+
+function drawHarness(rows, keep) {
+  const h = data.harness;
+  if (!h || !h.enabled) {
+    rows.push(el("div", { className: "empty", textContent: (h && h.reason ? h.reason + " " : "") + "The harness adds a loop (plan, build, verify, log, learn), checks you can run with one click, and a verifiable trail of bugs, research, ideas, implementation and memory references. Setting it up adds a .zing folder, and a short rules block to CLAUDE.md, AGENTS.md and GEMINI.md so your agents log as they work." }));
+    if (h && h.reason !== "Open a folder first.") rows.push(el("div", { className: "bar" }, el("button", { textContent: "Set up the harness in this folder", onclick: () => send({ type: "h-setup" }) })));
+    return;
+  }
+  const v = h.verify;
+  rows.push(el("div", { className: "hstat" }, el("b", { textContent: "Loop: " }), el("span", { textContent: (h.stage || "not started") + " · round " + h.rounds + "   " }), el("b", { textContent: "Trail: " }), el("span", { className: v.ok ? "ok" : "bad", textContent: v.ok ? "verified, " + v.count + " entries, head " + v.head.slice(0, 10) + (v.dangling && v.dangling.length ? " (" + v.dangling.length + " dangling references)" : "") : "BROKEN at line " + v.problem.line + (v.problem.id ? " (" + v.problem.id + ")" : "") + ": " + v.problem.why })));
+  const lp = h.loop || {};
+  rows.push(el("div", { className: "hstat" }, el("b", { textContent: "Goal: " }), el("span", { textContent: lp.goal || "not written yet (set loop.goal in .zing/harness.json)" }), el("span", { className: h.rounds >= lp.maxRounds ? "bad" : "", textContent: "   Round " + h.rounds + " of " + lp.maxRounds + " · stops when: " + (lp.stopWhen || "") })));
+  rows.push(graph(h));
+  const nd = (h.config.nodes || []).find((n) => n.id === selNode);
+  if (nd) {
+    rows.push(el("div", { className: "hstat" }, el("b", { textContent: nd.label + ": " }), el("span", { textContent: (nd.type || "") + (nd.model ? " · model: " + nd.model : "") + ((nd.skills || []).length ? " · skills: " + nd.skills.join(", ") : "") + ((nd.reads || []).length ? " · reads: " + nd.reads.join(", ") : "") })));
+    rows.push(el("div", { className: "bar" },
+      el("button", { textContent: "Move the loop here", onclick: () => send({ type: "h-stage", stage: nd.id }) }),
+      el("button", { textContent: "Send this node's brief to the agent", title: "Only this node's open items, a few lines", onclick: () => ask("Run node .zing/trail.js brief --node " + nd.id + " and use it as your starting context for this step.") }),
+      el("button", { textContent: "Close", onclick: () => { selNode = ""; draw(); } })));
+    h.entries.filter((e) => e.node === nd.id).slice(0, 3).forEach((e) => rows.push(row(e.id + "  " + e.title, new Date(e.ts).toLocaleString() + " · " + e.by, e.kind)));
+  }
+  const gates = h.config.gates || [];
+  rows.push(el("div", { className: "bar" }, ...gates.map((g) => el("button", { textContent: "Run gate: " + (g.name || g.id), title: g.command, onclick: () => send({ type: "h-gate", id: g.id }) })), el("button", { textContent: "Verify trail", onclick: () => send({ type: "h-verify" }) }), el("button", { textContent: "Open TRAIL.md", onclick: () => send({ type: "h-open" }) }), el("button", { textContent: "Run the check", title: "No model: chain, overdue follow-ups, token budget, ACTIVE.md size", onclick: () => send({ type: "h-check" }) }), el("button", { textContent: "Refresh agent rules", title: "Re-copy the trail script and rules block", onclick: () => send({ type: "h-setup" }) })));
+  if (!gates.length) rows.push(el("div", { className: "empty", textContent: "No gates yet. Add checks (like your test command) to the gates list in .zing/harness.json and they will show up as buttons." }));
+  const kn = h.knowledge || [];
+  rows.push(el("div", { className: "hstat" }, el("b", { textContent: "Project knowledge: " }), el("span", { textContent: kn.length ? kn.join(", ") : "no map yet" })));
+  rows.push(el("div", { className: "bar" },
+    el("button", { textContent: "Map this codebase", title: "Your agent builds docs/project-knowledge with evidence", onclick: () => ask('Use the maintaining-codebase-knowledge skill in Bootstrap mode on this folder. If it is not available, use acquire-codebase-knowledge. Then log each document you created: node .zing/trail.js add knowledge "<title>" --ref <file path> --by <your name>') }),
+    el("button", { textContent: "Explain a feature", title: "A file-cited explainer saved under .onboard", onclick: () => ask('Use the explain-codebase skill to explain the part of this project I name next, saving it under .onboard. Log it: node .zing/trail.js add knowledge "<title>" --ref .onboard/<slug>.md --by <your name>. The part I want explained: ') }),
+    el("button", { textContent: "Research with citations", title: "Perplexity-style answer with a source for every claim, logged to the trail", onclick: () => ask("Use the zing-research skill to research this, with a source link for every claim, and log it to the trail. The question: ") }),
+    el("button", { textContent: "Review independently", title: "A reviewer checks each requirement against evidence", onclick: () => ask("Act as an independent reviewer of the latest work. Check each requirement against evidence (test output, file and line), and log one review entry per requirement: node .zing/trail.js add review '<requirement>: <result>' --verdict pass|fail --ref <ids> --by <your name>.") }),
+    h.hooks ? el("span", { className: "tag", textContent: "Claude Code hook installed" }) : el("button", { textContent: "Add the Claude Code hook", title: "Every new chat starts with the trail brief", onclick: () => send({ type: "h-hooks" }) })));
+  rows.push(el("div", { className: "empty", textContent: "Harness check (the nine parts of an agent harness, and what it can prove)" }));
+  (h.audit || []).forEach((a) => rows.push(el("div", { className: "hstat " + (a.status === "ok" ? "ok" : a.status === "missing" ? "bad" : "") }, el("b", { textContent: DOT[a.status] + a.name + ": " }), el("span", { textContent: a.detail }))));
+  if ((h.repeats || []).length) {
+    rows.push(el("div", { className: "empty", textContent: "Seen more than once (turn each into a test, lint rule or agent rule)" }));
+    h.repeats.forEach((r) => rows.push(row(r.what + " x" + r.count, r.ids.join(", "), "repeat", "Fix for good", () => ask("This keeps happening: " + r.what + " (" + r.ids.join(", ") + "). Propose one durable fix (a test, a lint rule, or a line in the agent rules) and ask me before adding it."))));
+  }
+  const c = h.cost || {};
+  rows.push(el("div", { className: "hstat " + (c.state === "over" ? "bad" : c.state === "warn" ? "warn" : "") }, el("b", { textContent: "Token cost: " }), el("span", { textContent: "logged " + (c.logged || 0) + " tokens in " + (c.withTokens || 0) + " of " + (c.entries || 0) + " entries (self-reported by agents) · " + (c.budget ? "this round " + c.round + " of " + c.budget : "no loop budget set (loop.tokenBudget in harness.json)") + " · every session starts with ACTIVE.md about " + (c.activeTokens || 0) + " tokens (cap 700) plus the rules block about " + (c.rulesTokens || 0) })));
+  if (c.budget) {
+    const m = sv("svg", { viewBox: "0 0 100 6", width: "100%", height: "6", preserveAspectRatio: "none" });
+    m.append(sv("rect", { x: 0, y: 0, width: 100, height: 6, class: "meterbg" }), sv("rect", { x: 0, y: 0, width: Math.min(100, Math.round(100 * c.round / c.budget)), height: 6, class: c.state === "over" ? "meterbad" : c.state === "warn" ? "meterwarn" : "meterok" }));
+    rows.push(m);
+  }
+  const w = h.work || { specs: [], coverage: { done: 0, total: 0 }, followups: [], bugs: [], lookups: [] };
+  rows.push(el("div", { className: "empty", textContent: "Work: spec coverage " + w.coverage.done + "/" + w.coverage.total + " implemented · " + w.followups.length + " open follow-ups · " + w.bugs.length + " open bugs · " + w.lookups.length + " recent code lookups" }));
+  const mark = (x, state) => () => send({ type: "h-status", id: x.id, state });
+  w.specs.filter((x) => x.open && !x.implemented).forEach((x) => rows.push(row(x.id + "  " + x.title, "no implementation entry yet", "spec", "Mark done", mark(x, "done"))));
+  w.followups.forEach((f) => { const r = row(f.id + "  " + f.title, (f.due ? "due " + f.due + (f.overdue ? " OVERDUE" : "") : "no due date") + " · from " + f.from, "follow-up", "Mark done", mark(f, "done")); if (f.overdue) r.classList.add("bad"); rows.push(r); });
+  w.bugs.forEach((b) => rows.push(row(b.id + "  " + b.title, "open", "bug", "Mark fixed", mark(b, "fixed"))));
+  w.lookups.forEach((l) => rows.push(row(l.id + "  " + l.title, (l.refs || []).join(", "), "lookup", "Use in chat", () => ask("Look at lookup entry " + l.id + " first (node .zing/trail.js show " + l.id + ") before searching the code again."))));
+  const sk = h.skills || { used: [], idle: [], never: 0 };
+  rows.push(el("div", { className: "empty", textContent: "Skills seen in the trail: " + (sk.used.length ? sk.used.map((x) => x.name + " x" + x.uses).join(", ") : "none yet (agents log them with --ref skill:<name>)") + " · " + sk.never + " installed skills never referenced" + (sk.idle.length ? " · idle over 30 days: " + sk.idle.map((x) => x.name).join(", ") : "") }));
+  const kindSel = el("select", {}, ...Object.entries(h.kinds).map(([k, name]) => el("option", { value: k, textContent: name })));
+  const title = el("input", { placeholder: "Short title" }), text = el("input", { placeholder: "Details (optional, 400 words max)" });
+  const refs = el("input", { placeholder: "Refs, comma separated (file:a.py, BUG-0001, mem:12)" }), from = el("input", { placeholder: "From ID (follow-up)" }), due = el("input", { placeholder: "Due YYYY-MM-DD" });
+  rows.push(el("div", { className: "bar" }, kindSel, title, text));
+  rows.push(el("div", { className: "bar" }, refs, from, due, el("button", { textContent: "Add to trail", onclick: () => { if (title.value.trim()) send({ type: "h-add", kind: kindSel.value, title: title.value, text: text.value, refs: refs.value.split(",").map((x) => x.trim()).filter(Boolean), from: from.value.trim(), due: due.value.trim() }); } })));
+  rows.push(el("div", { className: "bar" }, ...[["", "All"], ...Object.entries(h.kinds)].map(([k, name]) => el("button", { className: "chip" + (hkind === k ? " on" : ""), textContent: name + (k ? " (" + (h.counts[k] || 0) + ")" : " (" + h.total + ")"), onclick: () => { hkind = k; draw(); } }))));
+  h.entries.filter((e) => (!hkind || e.kind === hkind) && keep(e.id, e.title, e.text, e.by, e.kind, (e.refs || []).join(" "), (e.sources || []).join(" "))).slice(0, 120).forEach((e) => rows.push(row(e.id + "  " + e.title, new Date(e.ts).toLocaleString() + " · " + e.by + ((e.refs || []).length ? " · refs: " + e.refs.join(", ") : "") + ((e.sources || []).length ? " · sources: " + e.sources.join(" ") : "") + (e.verdict ? " · verdict: " + e.verdict : "") + (e.confidence ? " · confidence: " + e.confidence : "") + (e.rev ? " · rev " + e.rev : "") + (e.text ? " · " + e.text.slice(0, 140) : ""), e.kind + (h.states && h.states[e.id] ? " · " + h.states[e.id] : ""), "Use in chat", () => send({ type: "send", text: "Look at trail entry " + e.id + " first (run: node .zing/trail.js show " + e.id + ") and use it for this task." }))));
+}
 function draw() {
   $("tabs").replaceChildren(...TABS.map(([id, name]) => el("button", { textContent: name + (data && data.counts ? " (" + data.counts[id] + ")" : ""), className: id === tab ? "on" : "", onclick: () => { tab = id; if (id === "find" && !catalog) send({ type: "catalog" }); draw(); } })));
   $("agents").replaceChildren(...(data ? [el("span", { textContent: "Sending to: " }), ...[["claude", "Claude Code"], ["codex", "Codex"], ["gemini", "Gemini"], ["cline", "Cline"]].map(([id, name]) => el("button", { textContent: name, className: id === data.agent ? "on" : "", title: "Send skills, notes and tasks to " + name, onclick: () => { data = null; catalog = null; draw(); send({ type: "agent", id }); if (tab === "find") send({ type: "catalog" }); } }))] : []));
@@ -51,6 +229,8 @@ function draw() {
   const q = $("q").value.trim().toLowerCase();
   const keep = (...f) => !q || f.join(" ").toLowerCase().includes(q);
   const rows = [];
+  if (tab === "harness") drawHarness(rows, keep);
+  if (tab === "how") drawHow(rows, keep);
   if (tab === "memory") {
     if (!data.memory.up) rows.push(el("div", { className: "empty", textContent: "claude-mem is not running. It starts with a Claude Code chat; then press Refresh." }));
     if (data.memory.found) rows.push(el("pre", { textContent: data.memory.found }));
@@ -109,7 +289,12 @@ function open(context, deps) {
   const load = async (query) => {
     const [snap, memory] = await Promise.all([hub.snapshot(home, cwd), hub.memory(home, query)]);
     const counts = { memory: memory.notes.length + memory.sessions.length, skills: (agentId() === "codex" ? snap.codexSkills : agentId() === "gemini" ? snap.geminiSkills : agentId() === "cline" ? [] : snap.skills).length, chats: snap.chats.length, mcp: snap.mcp.length, beads: (snap.beads || []).length };
-    panel.webview.postMessage({ ...snap, memory, counts, agent: agentId(), agentLabel: agentLabel() });
+    const harness = trail.snapshot(cwd, home);
+    counts.harness = harness.enabled ? harness.total : 0;
+    const demoPath = demo.defaultDir(home);
+    const how = { files: cwd ? trail.files(cwd, home) : [], timeline: cwd ? trail.timeline(cwd) : [], demoPath, demoExists: fs.existsSync(path.join(demoPath, ".zing", "trail", "trail.jsonl")), isDemo: !!cwd && path.resolve(cwd).toLowerCase() === path.resolve(demoPath).toLowerCase() };
+    counts.how = how.files.filter((f) => f.exists).length;
+    panel.webview.postMessage({ ...snap, harness, how, memory, counts, agent: agentId(), agentLabel: agentLabel() });
   };
 
   const catalog = async () => {
@@ -168,6 +353,56 @@ function open(context, deps) {
         await catalog();
         return await load("");
       }
+      if (m.type === "h-setup") {
+        if (!cwd) return vscode.window.showInformationMessage("ZingZao: open a folder first.");
+        if (!(await confirm("Set up the harness in this folder?", "This adds a .zing folder (trail, settings and a small script) and a short rules block to CLAUDE.md, AGENTS.md and GEMINI.md, creating them if missing. Your own text in those files is kept.", "Set up"))) return;
+        const done = trail.setup(cwd).concat(hub.installOwnSkills(home).map((x) => '~/' + x));
+        vscode.window.showInformationMessage("ZingZao harness: " + (done.length ? "added " + done.join(", ") + "." : "already up to date."));
+        return await load("");
+      }
+      if (m.type === "h-hooks" && cwd) {
+        if (!(await confirm("Add the Claude Code hook?", "This adds three hooks to .claude/settings.json in this folder: SessionStart prints the brief, and PreCompact and SessionEnd each log one short checkpoint entry (only if something new was logged). None of them call a model. Each new Claude Code chat then starts by running node .zing/trail.js brief, which prints where the loop stands and the latest trail entries. Your other settings are kept.", "Add"))) return;
+        vscode.window.showInformationMessage(trail.installHooks(cwd) ? "ZingZao: hook added. Start a new Claude Code chat to use it." : "ZingZao: the hook was already there.");
+        return await load("");
+      }
+      if (m.type === "d-create") {
+        const dir = demo.defaultDir(home);
+        if (!(await confirm("Create the demo project?", "This makes the folder " + dir + " with a small todo page, its tests, a project knowledge map and a finished trail. It runs the page's tests (node --test) twice while building the history. Nothing outside that folder is changed.", "Create"))) return;
+        const r = await work("Building the demo…", () => demo.create(dir));
+        const pick = await vscode.window.showInformationMessage("ZingZao: demo created with " + r.entries + " trail entries. Open it in a new window?", "Open it");
+        if (pick) await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(dir), { forceNewWindow: true });
+        return await load("");
+      }
+      if (m.type === "d-open") {
+        const dir = demo.defaultDir(home);
+        if (fs.existsSync(path.join(dir, ".zing"))) await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(dir), { forceNewWindow: true });
+        return;
+      }
+      if (m.type === "f-open" && cwd && typeof m.path === "string") {
+        // Only a file the catalog itself listed may be opened.
+        const known = trail.files(cwd, home).filter((f) => f.exists && f.isFile).map((f) => f.abs);
+        if (known.includes(m.path)) return await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(m.path));
+        return;
+      }
+      if (m.type === "h-status" && cwd && typeof m.id === "string" && ["done", "fixed", "open", "wontfix"].includes(m.state)) { trail.setStatus(cwd, m.id, m.state, "from the hub", "you"); return await load(""); }
+      if (m.type === "h-check" && cwd) { const r = trail.check(cwd, home); vscode.window.showInformationMessage("ZingZao check: " + (r.problems.length ? r.problems.join("; ") : "all clear")); return await load(""); }
+      if (m.type === "h-add" && cwd) { const e = trail.add(cwd, { kind: m.kind, title: m.title, text: m.text, by: "you", refs: Array.isArray(m.refs) ? m.refs.slice(0, 10).map(String) : [], from: typeof m.from === "string" && m.from ? m.from : undefined, due: typeof m.due === "string" && m.due ? m.due : undefined }); vscode.window.showInformationMessage("ZingZao: logged " + e.id); return await load(""); }
+      if (m.type === "h-stage" && cwd) { trail.setStage(cwd, m.stage, "you"); return await load(""); }
+      if (m.type === "h-verify" && cwd) {
+        const v = trail.verify(cwd);
+        vscode.window.showInformationMessage(v.ok ? "ZingZao: trail verified, " + v.count + " entries." + (v.dangling.length ? " Dangling references: " + v.dangling.join(", ") + "." : "") : "ZingZao: trail BROKEN at line " + v.problem.line + ": " + v.problem.why + ".");
+        return await load("");
+      }
+      if (m.type === "h-open" && cwd) { trail.render(cwd); return await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(require("path").join(cwd, ".zing", "TRAIL.md"))); }
+      if (m.type === "h-gate" && cwd && typeof m.id === "string") {
+        // Only a command written in this folder's harness.json can run, after you confirm it.
+        const gate = ((trail.config(cwd) || {}).gates || []).find((g) => g.id === m.id);
+        if (!gate) return;
+        if (!(await confirm("Run the gate " + (gate.name || gate.id) + "?", "This runs on your computer, in this folder:" + String.fromCharCode(10) + String.fromCharCode(10) + gate.command, "Run"))) return;
+        const r = await work("Running " + (gate.name || gate.id) + "…", () => trail.runGate(cwd, gate.id, "you"));
+        vscode.window.showInformationMessage("ZingZao: " + r.entry.title);
+        return await load("");
+      }
       if (m.type === "send" && typeof m.text === "string") return await sendToAgent(agentId(), { text: m.text.slice(0, 2000) });
       if (m.type === "chat" && (m.agent === "claude" || m.agent === "codex" || m.agent === "gemini") && typeof m.id === "string") return await openAgentChat(m.agent, m.id);
       if (m.type === "connect") return await vscode.commands.executeCommand("zing.connectSearch");
@@ -184,4 +419,4 @@ function open(context, deps) {
   return panel;
 }
 
-module.exports = { open, esc };
+module.exports = { open, esc, page };

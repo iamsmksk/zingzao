@@ -4,14 +4,72 @@
     "mattpocock/skills",
     "thedotmack/claude-mem",
     "garrytan/gstack",
-    "addyosmani/agent-skills"
+    "addyosmani/agent-skills",
+    "foundry-works/foundry-research"
   ],
   "plugins": [
-    { "name": "superpowers", "market": "claude-plugins-official", "about": "Brainstorming, plans, TDD, debugging, reviews" },
-    { "name": "mattpocock-skills", "market": "mattpocock", "about": "Matt Pocock's engineering skills" },
-    { "name": "claude-mem", "market": "thedotmack", "about": "Memory across chats" },
-    { "name": "gstack", "market": "gstack", "about": "Garry Tan's workflow skills (needs its setup step afterwards)" },
-    { "name": "agent-skills", "market": "addy-agent-skills", "about": "Addy Osmani's engineering skills" }
+    {
+      "name": "superpowers",
+      "market": "claude-plugins-official",
+      "about": "Brainstorming, plans, TDD, debugging, reviews"
+    },
+    {
+      "name": "mattpocock-skills",
+      "market": "mattpocock",
+      "about": "Matt Pocock's engineering skills"
+    },
+    {
+      "name": "claude-mem",
+      "market": "thedotmack",
+      "about": "Memory across chats"
+    },
+    {
+      "name": "gstack",
+      "market": "gstack",
+      "about": "Garry Tan's workflow skills (needs its setup step afterwards)"
+    },
+    {
+      "name": "agent-skills",
+      "market": "addy-agent-skills",
+      "about": "Addy Osmani's engineering skills"
+    },
+    {
+      "name": "foundry-research",
+      "market": "foundry-works",
+      "about": "Deep research with sources and fact-checking (needs a Tavily or similar search key)"
+    }
   ],
-  "specKit": true
+  "specKit": true,
+  "skillFolders": [
+    {
+      "name": "maintaining-codebase-knowledge",
+      "repo": "sparkg/maintaining-codebase-knowledge-skill",
+      "path": ".agents/skills/maintaining-codebase-knowledge",
+      "about": "Builds and refreshes docs/project-knowledge with evidence"
+    },
+    {
+      "name": "acquire-codebase-knowledge",
+      "repo": "github/awesome-copilot",
+      "path": "skills/acquire-codebase-knowledge",
+      "about": "Scans a repo and writes seven docs in docs/codebase (needs Python)"
+    },
+    {
+      "name": "explain-codebase",
+      "repo": "jokot/skills",
+      "path": "explain-codebase",
+      "about": "File-cited explainers saved under .onboard"
+    },
+    {
+      "name": "codebase-to-course",
+      "repo": "zarazhangrui/codebase-to-course",
+      "path": "",
+      "about": "Turns a repo into an interactive course page"
+    },
+    {
+      "name": "perplexity-web-research",
+      "repo": "xpepper/perplexity-agent-skill",
+      "path": "perplexity-web-research",
+      "about": "Perplexity research with citations (needs the llm CLI and a Perplexity key)"
+    }
+  ]
 }

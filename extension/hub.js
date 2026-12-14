@@ -356,7 +356,47 @@ function starterList() {
     marketplaces: (list.marketplaces || []).filter((r) => SAFE_REPO.test(r)),
     plugins: (list.plugins || []).filter((p) => p && SAFE.test(p.name) && SAFE.test(p.market)),
     specKit: list.specKit === true,
+    skillFolders: (list.skillFolders || []).filter((f) => f && SAFE.test(f.name) && SAFE_REPO.test(f.repo) && /^[A-Za-z0-9._/-]*$/.test(f.path || "") && !String(f.path || "").includes("..")),
   };
+}
+
+// ZingZao's own skills (harness loop, cited research) live in extension/skills. They are copied to the folders Claude Code
+// and Gemini read, and refreshed only while the copy still carries our marker, so a skill you edited yourself is left alone.
+function installOwnSkills(home) {
+  const src = path.join(__dirname, "skills"), out = [];
+  for (const name of dirs(src)) {
+    const text = fs.readFileSync(path.join(src, name, "SKILL.md"), "utf8");
+    for (const base of [".claude", ".agents"]) {
+      const to = path.join(home, base, "skills", name);
+      let cur = null; try { cur = fs.readFileSync(path.join(to, "SKILL.md"), "utf8"); } catch (_) {}
+      if (cur === text || (cur !== null && !cur.includes("zingzao-managed"))) continue;
+      fs.mkdirSync(to, { recursive: true });
+      fs.writeFileSync(path.join(to, "SKILL.md"), text);
+      out.push(base + "/skills/" + name);
+    }
+  }
+  return out;
+}
+
+// A skill that lives inside someone's GitHub repository rather than a plugin marketplace: clone shallowly, copy its folder.
+async function installSkillFolder(home, f, run = cp.execFile) {
+  const targets = [".claude", ".agents"].map((b) => path.join(home, b, "skills", f.name));
+  if (targets.every((t) => fs.existsSync(t))) return "already installed";
+  const scratch = fs.mkdtempSync(path.join(require("os").tmpdir(), "zing-skill-"));
+  try {
+    await exec(run, "git", ["clone", "--depth", "1", "https://github.com/" + f.repo + ".git", scratch + path.sep + "r"]);
+    const from = path.join(scratch, "r", f.path || "");
+    if (!fs.existsSync(path.join(from, "SKILL.md"))) throw new Error("no SKILL.md found at " + f.repo + "/" + (f.path || ""));
+    let added = 0;
+    for (const to of targets) {
+      if (fs.existsSync(to)) continue;
+      fs.cpSync(from, to, { recursive: true, filter: (p) => path.basename(p) !== ".git" });
+      added++;
+    }
+    return "copied to " + added + " folder" + (added === 1 ? "" : "s");
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 function haveCommand(name, run = cp.execFile) {
@@ -399,6 +439,8 @@ async function installStarter(home, onStep = () => {}, run = cp.execFile) {
     await step(`Plugin ${p.name}`, () => installClaude(p.name, p.market, run));
   }
   if (list.specKit) await step("Spec Kit", () => installSpecKit(home, run));
+  for (const f of list.skillFolders) await step("Skill " + f.name, () => installSkillFolder(home, f, run));
+  await step("ZingZao skills", async () => { const done = installOwnSkills(home); return done.length ? "wrote " + done.length + " copies" : "up to date"; });
   return results;
 }
 
@@ -411,4 +453,4 @@ async function snapshot(home, cwd) {
   return { skills: listSkills(home, cwd), codexSkills: listCodexSkills(home, cwd), geminiSkills: listGeminiSkills(home, cwd), mcp: listMcp(home, cwd), chats: listChats(home, cwd), beads: await listBeads(cwd), memory: memoryInstalled(home) };
 }
 
-module.exports = { normalizeRepo, claudeCatalog, codexCatalog, installClaude, installCodex, addMarketplace, listCodexSkills, listGeminiSkills, installGeminiExtension, starterList, installStarter, workerPort, memory, projectKey, listSkills, listMcp, listChats, listBeads, memoryInstalled, promptFor, openUrl, snapshot, describeServer };
+module.exports = { installOwnSkills, installSkillFolder, normalizeRepo, claudeCatalog, codexCatalog, installClaude, installCodex, addMarketplace, listCodexSkills, listGeminiSkills, installGeminiExtension, starterList, installStarter, workerPort, memory, projectKey, listSkills, listMcp, listChats, listBeads, memoryInstalled, promptFor, openUrl, snapshot, describeServer };

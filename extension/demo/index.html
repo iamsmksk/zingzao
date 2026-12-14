@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Todo demo</title>
+<style>
+  body { font-family: sans-serif; max-width: 420px; margin: 40px auto; }
+  li { padding: 6px 0; cursor: pointer; }
+  li.done { text-decoration: line-through; opacity: .6; }
+  button.x { margin-left: 8px; }
+</style>
+</head>
+<body>
+<h1>Todo</h1>
+<input id="text" placeholder="What needs doing?"> <button id="add">Add</button>
+<ul id="list"></ul>
+<script src="todo.js"></script>
+<script>
+  // The page keeps the list in one variable and redraws it. All the rules live in todo.js.
+  let list = [];
+  const ul = document.getElementById("list");
+  function draw() {
+    ul.replaceChildren(...list.map((todo) => {
+      const li = document.createElement("li");
+      li.textContent = todo.text;          // textContent, so typed text is never run as HTML
+      if (todo.done) li.className = "done";
+      li.onclick = () => { list = Todo.toggle(list, todo.id); draw(); };
+      const x = document.createElement("button");
+      x.className = "x"; x.textContent = "x";
+      x.onclick = (e) => { e.stopPropagation(); list = Todo.remove(list, todo.id); draw(); };
+      li.append(x);
+      return li;
+    }));
+  }
+  document.getElementById("add").onclick = () => {
+    const box = document.getElementById("text");
+    list = Todo.add(list, box.value); box.value = ""; draw();
+  };
+</script>
+</body>
+</html>
