@@ -9,7 +9,7 @@ Start here. Read the smallest set of documents the task needs. (This map was wri
 
 - A tiny todo page: add, tick off and remove items.
 - The rules live in `todo.js` (plain functions, no page code). `index.html` only draws the list.
-- `tests/todo.test.js` checks the rules with Node's built-in test runner (`node --test tests`, the harness gate named `tests`).
+- `tests/todo.test.js` checks the rules with Node's built-in test runner (`node --test`, the harness gate named `tests`).
 - Work and decisions for this project are in the trail: `.zing/TRAIL.md` (index) and `.zing/ACTIVE.md` (what agents read first).
 
 ## Capability routes
