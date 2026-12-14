@@ -23,6 +23,12 @@ Commands run from the project root. If `.zing/trail.js` is missing, tell the per
 5. **log**: close what is finished: `status <ID> done --note "evidence"`. Log the memory or chats you relied on as `memory` (`--ref mem:<id>`), skills you used with `--ref skill:<name>`, research with `--source <url>` and `--confidence`.
 6. **learn**: `stage learn`. If `repeats` lists something, propose one durable fix (test, lint rule, or a line in CLAUDE.md or AGENTS.md) and ask before adding it. Do not write or change skills on your own; propose them as a `followup`.
 
+## Several agents at once
+- **Claim before you start.** `node .zing/trail.js claim <SPC or FUP id> --by <your name>`. It is refused if another agent holds the item: pick another. `release <id> --by <your name>` when you finish or give up. `claims` lists who holds what; ACTIVE.md shows it too.
+- **Review from fresh eyes.** `claim <IMP or SPC id> --by <name> --role review` is refused for the agent that built the work. Do the review in a fresh context and log it with `add review ... --verdict pass|fail`.
+- **Own workspace.** If you were opened in `.zing/worktrees/<name>`, you are on branch `zing/<name>`; edit only there. The same `node .zing/trail.js` commands write to the shared trail, and `gate` runs in your workspace. Never switch to another agent's branch or edit its folder.
+- **Ask, do not guess.** A choice only the person can make: `add question "..." --text "what it blocks"`, then continue with something else. When ACTIVE.md says "Needs the person", do not guess those. The person answers in the hub (or `answer <QST id> "text"`), which logs a decision.
+
 ## Stop rules
 - Stop when `loop.stopWhen` in `.zing/harness.json` is true and say which entries prove it.
 - `stage plan` refuses past the round cap. Log a `decision` explaining what still fails and ask the person; never raise the cap yourself.

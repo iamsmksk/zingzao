@@ -1,6 +1,7 @@
 # Agent Hub: Harness, Graph and Loop Engineering with Trail + Memory
 
 **Date:** 2026-12-10 · **Status:** v0 built and tested (stdlib Python, no dependencies)
+**Update 2026-12-14:** sections 0 to 9 are the original design, written for a Python prototype with a local server. What shipped in ZingZao is a JavaScript version inside the VS Code extension; section 10 says what it does, what changed from this design, and what was added later (multi-agent work, push gate, demo project).
 **Builds on:** `commit-memory-mcp-spec.md` (v5) and `commit-memory-implementation-plan.md`. This doc adds the activity trail and the visual control layer. It does not replace the memory server.
 
 ---
@@ -521,3 +522,58 @@ Do not use a `Stop` hook for this: it fires on every response (same rule as the 
 5. Confirm the value ranking in section 0.2, then run the baseline test in 0.7 before adding anything from rank 4.
 6. Try Agent Flow in VS Code next to the hub (section 1d) and confirm which events you want mirrored into the trail.
 7. Optional later: a `/api/stream` for live updates, and a graph editor in the UI (today the graph is edited in `graph.json`).
+
+---
+
+## 10. As built in ZingZao, and later additions (2026-12-14)
+
+### 10.1 What shipped, and how it differs from sections 0 to 9
+
+| Design (sections 0-9) | As built |
+|---|---|
+| Python stdlib server (`serve`) with a browser UI | Plain Node script `extension/trail.js` (copied to `<project>/.zing/trail.js` for agents) and a VS Code webview in the Agent hub. No server, no ports, no token: the hub talks to the extension directly, so the UI costs zero model tokens. |
+| `trail/` ledger with `seq` | `.zing/trail/trail.jsonl`, one JSON line per entry, each carrying the previous entry's sha256 (`prev`) and its own `hash`. Per-kind IDs such as `BUG-0001`. Generated `ACTIVE.md`, `TRAIL.md` and one `.md` per kind. |
+| Graph in `graph.json` | `.zing/harness.json`: nodes (skills, model, reads), edges (dynamic or deterministic), gates (commands), loop (goal, stop condition, round cap, token budget). |
+| Hooks in section 6 | Three Claude Code hooks installed on request: SessionStart prints the brief, PreCompact and SessionEnd log a checkpoint. No Stop hook (it fires on every reply). |
+| Memory tab | Memory is referenced, not copied: `mem:` and `chat:` refs in trail entries. |
+
+Tabs: **Harness** (loop, graph, gates, checks, work, agents, add-entry form, entries) and **How it works** (a connection map, a file catalog with Open buttons, the story of the folder by loop step, and the demo project).
+
+### 10.2 Added after the original design
+
+- **Token-economy rules** from section 0 (deterministic before model, pointers before bodies, outcomes not transcripts, look up before search, caps and budgets): `ACTIVE.md` capped near 700 tokens, a rules block of about 350 tokens, a per-round token budget, a body limit of 400 words.
+- **Spec, follow-up, lookup, knowledge and review kinds**, spec coverage that counts only `impl` entries, overdue follow-ups, and a harness check against the nine components and three properties from the Claude Code agent-harness guide.
+- **Skills installed** for codebase knowledge (maintaining-codebase-knowledge, acquire-codebase-knowledge, explain-codebase, codebase-to-course), research (zing-research, perplexity-web-research, foundry-research) and the loop protocol (zing-harness).
+- **Push gate** (from the no-mistakes description): a git pre-push hook that runs every gate in `harness.json`, logs each result and blocks the push on failure. Deterministic, no model. Skip once with `ZING_SKIP_PUSHGATE=1 git push`.
+- **Demo project** (`extension/demo.js`, button *Create the demo project*): a todo page built through the loop with a genuine failing-then-passing gate, reviews, follow-ups, a knowledge map and a verified trail. Also published as the `harness-demo` branch for setting up on another device.
+- **Multi-agent work** (added at the owner's request; ideas from the Firstmate, Treehouse, no-mistakes and Kun Chen descriptions):
+  - `claim` and `release` entries (kind `claim`, IDs `CLM-0001`): one holder per item and role; a second claimant is refused and told who holds it.
+  - Creator-verifier independence is enforced: a `review` claim is refused for any agent that logged an `impl` referencing the item or held its build claim.
+  - `question` entries: an agent that needs a human decision logs one and moves on; the hub shows *needs you*, `ACTIVE.md` shows "Needs the person", and answering logs a `decision` and closes the question.
+  - Agent workspaces: one git worktree per agent under `.zing/worktrees/<name>` on branch `zing/<name>`. A `.zing/link.json` makes the trail commands inside a workspace write to the folder's single trail; `gate` and `prepush` run in the workspace; entries record the workspace's git revision. Removal keeps the branch and refuses with uncommitted changes. Merging is left to git.
+  - Instruction-size budget: the harness check warns when `CLAUDE.md`, `AGENTS.md` or `GEMINI.md` exceeds about 2000 tokens (Kun Chen's size-budgeted `AGENTS.md`).
+
+### 10.3 Ideas considered and left out
+
+| Idea | Why left out |
+|---|---|
+| Firstmate's manager agent, tmux crewmates and zero-token event watcher | ZingZao does not launch agents; the person opens each one. A watcher would add a background process. Claims, questions and the push gate cover coordination without it. |
+| Lavish visual-feedback browser | The hub already sends a node's brief to the agent; a second browser surface was not justified. |
+| Treehouse's pre-warmed worktree pool | A pool only saves time at high agent counts; one worktree per named agent is enough here. |
+| Automatic merging of agent branches | A wrong merge is costly and hard to undo; left to the person. |
+| Model routing and a task-graph engine (Kun Chen's notes) | `harness.json` already has a `model` field per node for the agent to read, but nothing routes or schedules automatically. Unverified value at this scale. |
+| Hermes runtime, search index, automatic skill drafting, model-driven reflection | See section 1c.3. |
+
+### 10.4 Verification of the shipped version
+
+| Check | Result |
+|---|---|
+| Automated tests | 113 JavaScript tests (trail, hub, demo, push gate, multi-agent) and the Python suite pass. |
+| Demo gate | First run fails on a real bug, second passes after the fix; the chain verifies; every trail ID cited in the demo's documents exists. |
+| Push gate with real git | A failing gate blocked a push to a local remote; the bypass and a passing gate allowed it. |
+| Claims | Conflicting claim refused; release frees it; a builder cannot claim a review of own work; a different agent can. |
+| Workspaces with real git | Created a worktree; a claim and a gate run from inside it reached the main trail and ran in the workspace; removal refused with uncommitted changes. |
+| Hub UI | Rendered headlessly in Edge and checked in screenshots; page script syntax-checked. |
+| Fresh clone of the demo branch | `verify` reports a valid chain. |
+
+**Not tested:** the tabs inside the real ZingZao window (the new buttons *Start an agent workspace*, *Answer*, *Release* and *Add a push gate* use VS Code dialogs that were not exercised), Claude Code hooks firing in a live session, real agents obeying the claim rules, two real agents running at once, merging workspace branches, and anything on a second computer. Perplexity and foundry-research need API keys the owner must supply.

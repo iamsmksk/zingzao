@@ -3,7 +3,7 @@
 This folder is a finished worked example. A small todo page (`index.html` + `todo.js`) was built through the loop **plan → build → verify → log → learn**, and every step left a record. Open the **Agent hub** (the hub button in the status bar), then the **Harness** and **How it works** tabs, to see all of it.
 
 The history here is real in one sense and staged in another:
-- **Real:** the trail is a genuine hash-chained log (`node .zing/trail.js verify` passes); the gate really ran `node --test tests` twice, once failing (a bug in `toggle`) and once passing after the fix.
+- **Real:** the trail is a genuine hash-chained log (`node .zing/trail.js verify` passes); the gate really ran `node --test` twice, once failing (a bug in `toggle`) and once passing after the fix.
 - **Staged:** a script wrote the entries and the knowledge docs, not an AI agent. In your own projects agents write them. The note `MEM-0001` points to a made-up memory.
 
 ## How the files connect
@@ -22,7 +22,7 @@ The history here is real in one sense and staged in another:
         │                              │ renders
         │ runs gates from              ├─► .zing/TRAIL.md          (index for people and agents)
         ▼                              └─► .zing/trail/<kind>.md   (full text per kind)
-   .zing/harness.json  graph, gates (node --test tests), loop goal and round cap
+   .zing/harness.json  graph, gates (node --test), loop goal and round cap
 
    docs/project-knowledge/  .onboard/        what the code does, with evidence
         ▲  referenced from trail entries by  --ref file:...
@@ -42,3 +42,11 @@ The history here is real in one sense and staged in another:
 - Edit any line of `.zing/trail/trail.jsonl` by hand, then press **Verify trail**: it reports where the chain broke. (Undo your edit afterwards.)
 - Open `index.html` in a browser and click through it. That is the open follow-up `FUP-0002`; when you have done it, mark it done in the Work section.
 - Ask your agent: "use the zing-harness skill and add saving to localStorage" and watch new entries appear.
+
+## Two agents on one project
+
+The trail shows two agents, `builder` and `reviewer`, plus you:
+
+- **Claims.** Before building, `builder` took `SPC-0001` to `SPC-0004` (`CLM-0001` to `CLM-0004`). Before reviewing, `reviewer` took `IMP-0002` and `IMP-0003` as a *review* claim. A claim is refused while someone else holds the item, and a review claim is refused for the agent that built the work, so the check always comes from fresh eyes. Finished claims show as released.
+- **Questions for you.** `QST-0001` was a question the builder could not settle alone; the demo answered it (`DEC-0002`). `QST-0002` is still open on purpose: it shows in the hub as *needs you* and in `.zing/ACTIVE.md` as "Needs the person", so an agent knows not to guess.
+- **Separate workspaces.** In a git repository the hub button *Start an agent workspace* gives each agent its own git worktree under `.zing/worktrees/<name>`, so two agents never edit the same files. Their `node .zing/trail.js` commands still write to the one shared trail. This demo folder is not a git repository, so that button is not offered here.

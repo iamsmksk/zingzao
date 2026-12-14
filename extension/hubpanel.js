@@ -186,7 +186,8 @@ function drawHarness(rows, keep) {
     el("button", { textContent: "Explain a feature", title: "A file-cited explainer saved under .onboard", onclick: () => ask('Use the explain-codebase skill to explain the part of this project I name next, saving it under .onboard. Log it: node .zing/trail.js add knowledge "<title>" --ref .onboard/<slug>.md --by <your name>. The part I want explained: ') }),
     el("button", { textContent: "Research with citations", title: "Perplexity-style answer with a source for every claim, logged to the trail", onclick: () => ask("Use the zing-research skill to research this, with a source link for every claim, and log it to the trail. The question: ") }),
     el("button", { textContent: "Review independently", title: "A reviewer checks each requirement against evidence", onclick: () => ask("Act as an independent reviewer of the latest work. Check each requirement against evidence (test output, file and line), and log one review entry per requirement: node .zing/trail.js add review '<requirement>: <result>' --verdict pass|fail --ref <ids> --by <your name>.") }),
-    h.hooks ? el("span", { className: "tag", textContent: "Claude Code hook installed" }) : el("button", { textContent: "Add the Claude Code hook", title: "Every new chat starts with the trail brief", onclick: () => send({ type: "h-hooks" }) })));
+    h.hooks ? el("span", { className: "tag", textContent: "Claude Code hook installed" }) : el("button", { textContent: "Add the Claude Code hook", title: "Every new chat starts with the trail brief", onclick: () => send({ type: "h-hooks" }) }),
+    h.pushGate === "on" ? el("span", { className: "tag", textContent: "Push gate on" }) : h.pushGate === "off" ? el("button", { textContent: "Add a push gate", title: "Run the gates before every git push and block it if one fails", onclick: () => send({ type: "h-pushgate" }) }) : el("span", { className: "tag", textContent: h.pushGate === "other" ? "Push gate: another pre-push hook exists" : "Push gate: not a git repo" })));
   rows.push(el("div", { className: "empty", textContent: "Harness check (the nine parts of an agent harness, and what it can prove)" }));
   (h.audit || []).forEach((a) => rows.push(el("div", { className: "hstat " + (a.status === "ok" ? "ok" : a.status === "missing" ? "bad" : "") }, el("b", { textContent: DOT[a.status] + a.name + ": " }), el("span", { textContent: a.detail }))));
   if ((h.repeats || []).length) {
@@ -202,6 +203,11 @@ function drawHarness(rows, keep) {
   }
   const w = h.work || { specs: [], coverage: { done: 0, total: 0 }, followups: [], bugs: [], lookups: [] };
   rows.push(el("div", { className: "empty", textContent: "Work: spec coverage " + w.coverage.done + "/" + w.coverage.total + " implemented · " + w.followups.length + " open follow-ups · " + w.bugs.length + " open bugs · " + w.lookups.length + " recent code lookups" }));
+  rows.push(el("div", { className: "empty", textContent: "Agents: " + (h.claims || []).length + " claims · " + (h.worktrees || []).length + " workspaces · " + (h.questions || []).length + " questions for you. Several agents can work at once: each takes items with a claim, and each can have its own workspace (a git worktree) so they never edit the same files." }));
+  (h.questions || []).forEach((q) => { const r = row(q.id + "  " + q.title, (q.text || "") + " Asked by " + q.by, "needs you", "Answer", () => send({ type: "h-answer", id: q.id })); r.classList.add("bad"); rows.push(r); });
+  (h.claims || []).forEach((c) => rows.push(row(c.id + "  " + c.by + " has " + c.target, c.role === "review" ? "reviewing (a different agent than the builder)" : "building", c.role, "Release", () => send({ type: "h-release", id: c.id }))));
+  (h.worktrees || []).forEach((w) => rows.push(row("Workspace: " + w.name, w.branch + " · " + w.changes + " uncommitted · " + w.ahead + " commit(s) not merged into this branch · " + w.dir, "worktree", "Remove", () => send({ type: "h-wt-rm", name: w.name }))));
+  rows.push(el("div", { className: "bar" }, h.worktrees && h.pushGate !== "no-git" ? el("button", { textContent: "Start an agent workspace", title: "A separate git worktree for one agent", onclick: () => send({ type: "h-wt-add" }) }) : el("span", { className: "tag", textContent: "Agent workspaces need a git repository with a commit" })));
   const mark = (x, state) => () => send({ type: "h-status", id: x.id, state });
   w.specs.filter((x) => x.open && !x.implemented).forEach((x) => rows.push(row(x.id + "  " + x.title, "no implementation entry yet", "spec", "Mark done", mark(x, "done"))));
   w.followups.forEach((f) => { const r = row(f.id + "  " + f.title, (f.due ? "due " + f.due + (f.overdue ? " OVERDUE" : "") : "no due date") + " · from " + f.from, "follow-up", "Mark done", mark(f, "done")); if (f.overdue) r.classList.add("bad"); rows.push(r); });
@@ -363,6 +369,33 @@ function open(context, deps) {
       if (m.type === "h-hooks" && cwd) {
         if (!(await confirm("Add the Claude Code hook?", "This adds three hooks to .claude/settings.json in this folder: SessionStart prints the brief, and PreCompact and SessionEnd each log one short checkpoint entry (only if something new was logged). None of them call a model. Each new Claude Code chat then starts by running node .zing/trail.js brief, which prints where the loop stands and the latest trail entries. Your other settings are kept.", "Add"))) return;
         vscode.window.showInformationMessage(trail.installHooks(cwd) ? "ZingZao: hook added. Start a new Claude Code chat to use it." : "ZingZao: the hook was already there.");
+        return await load("");
+      }
+      if (m.type === "h-answer" && cwd && typeof m.id === "string") {
+        const q = trail.questions(cwd).find((x) => x.id === m.id);
+        const text = q && await vscode.window.showInputBox({ title: q.id + ": " + q.title, prompt: "Your answer. It is logged as a decision the agents can read.", ignoreFocusOut: true });
+        if (text && text.trim()) { try { trail.answer(cwd, m.id, text.trim(), "you"); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); } }
+        return await load("");
+      }
+      if (m.type === "h-release" && cwd && typeof m.id === "string") { try { trail.release(cwd, m.id, "", "released from the hub"); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); } return await load(""); }
+      if (m.type === "h-wt-add" && cwd) {
+        const name = await vscode.window.showInputBox({ title: "Name for the agent workspace", prompt: "2 to 24 letters, digits or dashes, for example builder or reviewer.", ignoreFocusOut: true });
+        if (!name) return;
+        try {
+          const r = trail.worktreeAdd(cwd, name);
+          const pick = await vscode.window.showInformationMessage("ZingZao: workspace " + r.name + " created on branch " + r.branch + ". Open it in a new window and start an agent there. Its trail commands write to this folder's trail.", "Open it");
+          if (pick) await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(r.dir), { forceNewWindow: true });
+        } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return await load("");
+      }
+      if (m.type === "h-wt-rm" && cwd && typeof m.name === "string") {
+        if (!(await confirm("Remove this workspace?", "This removes the workspace folder " + m.name + " but keeps its git branch zing/" + m.name + ", so any commits on it are not lost. It is refused while the workspace has uncommitted changes.", "Remove"))) return;
+        try { const r = trail.worktreeRemove(cwd, m.name); vscode.window.showInformationMessage("ZingZao: removed. Branch " + r.branch + (r.ahead ? " has " + r.ahead + " commit(s) not merged yet: merge it with git when you are happy with it." : " had nothing to merge.")); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return await load("");
+      }
+      if (m.type === "h-pushgate" && cwd) {
+        if (!(await confirm("Add a push gate?", "This adds a git pre-push hook to this folder. Before every git push it runs each gate in .zing/harness.json (for example your tests), logs each result to the trail, and blocks the push if one fails. No model is called. Skip it once with ZING_SKIP_PUSHGATE=1 git push.", "Add"))) return;
+        try { vscode.window.showInformationMessage(trail.installPushGate(cwd) ? "ZingZao: push gate added." : "ZingZao: the push gate was already there."); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
         return await load("");
       }
       if (m.type === "d-create") {

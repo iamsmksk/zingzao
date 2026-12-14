@@ -1,6 +1,6 @@
 // Builds the harness demo project: a tiny todo page developed through the real loop, with a real trail.
 // The history is staged by this script (by = "demo"), but the hash chain is genuine and the gate really runs
-// `node --test tests`: first it fails on a real bug, then it passes after the fix.
+// `node --test`: first it fails on a real bug, then it passes after the fix.
 const fs = require("fs");
 const path = require("path");
 const trail = require("./trail");
@@ -39,32 +39,40 @@ async function create(dir) {
   log("decision", "Logic in todo.js, the page only draws", { text: "Chosen over putting everything in index.html: testable with node --test, and the page stays tiny.", refs: ["IDEA-0001", "RES-0001", "MEM-0001"], node: "plan" });
   ["Add a todo", "Mark a todo done or not done", "Remove a todo", "Show the list in a web page"].forEach((t) => log("spec", t, { text: "Part of the todo page spec.", node: "plan" }));
 
-  // build, with a bug
+  // build, with a bug. Two agents work here: "builder" builds, "reviewer" checks later. Each takes items with a claim first.
   trail.setStage(dir, "build", by);
-  log("lookup", "How the tests run in this folder", { text: "The gate named tests runs node --test tests (see harness.json). Node picks up tests/*.test.js.", refs: ["file:.zing/harness.json", "file:tests/todo.test.js"], node: "build" });
+  ["SPC-0001", "SPC-0002", "SPC-0003", "SPC-0004"].forEach((id) => trail.claim(dir, id, "builder"));
+  log("question", "Where should the todos be saved?", { text: "The spec does not say. Blocks nothing yet: the page keeps them in memory for now.", by: "builder", node: "build" });
+  trail.answer(dir, "QST-0001", "Example answer (written by the demo): memory only for now, a follow-up can add localStorage.", "you");
+  log("lookup", "How the tests run in this folder", { text: "The gate named tests runs node --test (see harness.json). Node picks up tests/*.test.js.", refs: ["file:.zing/harness.json", "file:tests/todo.test.js"], node: "build" });
   put(buggyJs);
-  log("impl", "todo.js: add, toggle and remove, with tests", { text: "Written test first. First version of toggle.", refs: ["id:SPC-0001", "id:SPC-0002", "id:SPC-0003", "file:todo.js", "file:tests/todo.test.js", "skill:mattpocock-skills:tdd"], node: "build" });
+  log("impl", "todo.js: add, toggle and remove, with tests", { by: "builder", text: "Written test first. First version of toggle.", refs: ["id:SPC-0001", "id:SPC-0002", "id:SPC-0003", "file:todo.js", "file:tests/todo.test.js", "skill:mattpocock-skills:tdd"], node: "build" });
 
   // verify fails, bug logged, fix
   trail.setStage(dir, "verify", by);
-  const first = await trail.runGate(dir, "tests", by);
-  log("bug", "Toggle only ever sets done to true", { text: "Found by the tests gate: ticking an item twice should untick it, but done stayed true.", refs: ["GATE-0001", "file:todo.js"], node: "build" });
+  const first = await trail.runGate(dir, "tests", "builder");
+  log("bug", "Toggle only ever sets done to true", { by: "builder", text: "Found by the tests gate: ticking an item twice should untick it, but done stayed true.", refs: ["GATE-0001", "file:todo.js"], node: "build" });
   trail.setStage(dir, "build", by);
   put(finalJs);
-  log("impl", "Fix toggle: flip done instead of setting it", { text: "done: !todo.done", refs: ["BUG-0001", "id:SPC-0002", "file:todo.js"], node: "build" });
+  log("impl", "Fix toggle: flip done instead of setting it", { by: "builder", text: "done: !todo.done", refs: ["BUG-0001", "id:SPC-0002", "file:todo.js"], node: "build" });
   trail.setStage(dir, "verify", by);
-  const second = await trail.runGate(dir, "tests", by);
+  const second = await trail.runGate(dir, "tests", "builder");
   if (first.ok || !second.ok) throw new Error("The demo gate did not behave as expected (first " + (first.ok ? "passed" : "failed") + ", second " + (second.ok ? "passed" : "failed") + "). Check that Node.js is 20 or newer.");
   trail.setStatus(dir, "BUG-0001", "fixed", "GATE-0002 passes", by);
 
   // the page, reviews, follow-ups
   trail.setStage(dir, "build", by);
-  log("impl", "index.html: the page that calls todo.js", { text: "Draws the list with textContent; click toggles, x removes.", refs: ["id:SPC-0004", "file:index.html", "RES-0001"], node: "build" });
-  log("followup", "Save the todos to localStorage", { text: "A reload empties the list today.", from: "IMP-0003", due: inDays(7), node: "build" });
+  log("impl", "index.html: the page that calls todo.js", { by: "builder", text: "Draws the list with textContent; click toggles, x removes.", refs: ["id:SPC-0004", "file:index.html", "RES-0001"], node: "build" });
+  log("followup", "Save the todos to localStorage", { by: "builder", text: "A reload empties the list today.", from: "IMP-0003", due: inDays(7), node: "build" });
+  ["SPC-0001", "SPC-0002", "SPC-0003", "SPC-0004"].forEach((id) => trail.release(dir, id, "builder", "built and handed over"));
   trail.setStage(dir, "verify", by);
-  log("review", "SPC-0001 to SPC-0003 are covered by tests: pass", { text: "Each part has a test that ran and passed in GATE-0002 (add, empty text, toggle both ways, remove).", verdict: "pass", refs: ["GATE-0002", "file:tests/todo.test.js"], node: "verify" });
-  log("review", "SPC-0004 the page works in a browser: fail", { text: "No test opens index.html. It was checked by reading only, so this part is not proven.", verdict: "fail", refs: ["IMP-0003", "file:index.html"], node: "verify" });
-  log("followup", "Open index.html in a browser and click through it", { text: "Add, tick, untick, remove.", from: "REV-0002", due: inDays(3), node: "verify" });
+  trail.claim(dir, "IMP-0002", "reviewer", "review"); trail.claim(dir, "IMP-0003", "reviewer", "review");
+  log("review", "SPC-0001 to SPC-0003 are covered by tests: pass", { text: "Each part has a test that ran and passed in GATE-0002 (add, empty text, toggle both ways, remove).", by: "reviewer", verdict: "pass", refs: ["GATE-0002", "file:tests/todo.test.js"], node: "verify" });
+  log("review", "SPC-0004 the page works in a browser: fail", { text: "No test opens index.html. It was checked by reading only, so this part is not proven.", by: "reviewer", verdict: "fail", refs: ["IMP-0003", "file:index.html"], node: "verify" });
+  log("followup", "Open index.html in a browser and click through it", { by: "reviewer", text: "Add, tick, untick, remove.", from: "REV-0002", due: inDays(3), node: "verify" });
+
+  log("question", "Is a manual click-through enough for the page, or do you want a browser test?", { text: "Left open on purpose, so you can see an open question in the hub and in ACTIVE.md.", by: "reviewer", node: "verify" });
+  trail.release(dir, "IMP-0002", "reviewer", "reviewed"); trail.release(dir, "IMP-0003", "reviewer", "reviewed");
 
   // log, learn
   trail.setStage(dir, "log", by);

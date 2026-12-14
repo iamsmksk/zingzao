@@ -7,10 +7,10 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 
-const KINDS = { bug: "BUG", research: "RES", idea: "IDEA", impl: "IMP", memory: "MEM", decision: "DEC", gate: "GATE", review: "REV", knowledge: "KNOW", spec: "SPC", followup: "FUP", lookup: "LKP", session: "SES", status: "STA", run: "RUN", loop: "LOOP", note: "NOTE" };
-const KIND_NAMES = { bug: "Bugs", research: "Research", idea: "Brainstorm ideas", impl: "Implementation", memory: "Memory and chats referred", decision: "Decisions", gate: "Gate results", review: "Independent reviews", knowledge: "Project knowledge updates", spec: "Spec parts", followup: "Follow-ups", lookup: "Code lookups", session: "Session checkpoints", status: "Status changes", run: "Scheduled checks", loop: "Loop steps", note: "Notes" };
-const OPEN_KINDS = ["bug", "followup", "spec"];
-const DONE_STATES = ["done", "fixed", "closed", "wontfix", "implemented", "resolved"];
+const KINDS = { bug: "BUG", research: "RES", idea: "IDEA", impl: "IMP", memory: "MEM", decision: "DEC", gate: "GATE", review: "REV", knowledge: "KNOW", spec: "SPC", followup: "FUP", claim: "CLM", question: "QST", lookup: "LKP", session: "SES", status: "STA", run: "RUN", loop: "LOOP", note: "NOTE" };
+const KIND_NAMES = { bug: "Bugs", research: "Research", idea: "Brainstorm ideas", impl: "Implementation", memory: "Memory and chats referred", decision: "Decisions", gate: "Gate results", review: "Independent reviews", knowledge: "Project knowledge updates", spec: "Spec parts", followup: "Follow-ups", claim: "Claims (who is working on what)", question: "Questions for you", lookup: "Code lookups", session: "Session checkpoints", status: "Status changes", run: "Scheduled checks", loop: "Loop steps", note: "Notes" };
+const OPEN_KINDS = ["bug", "followup", "spec", "claim", "question"];
+const DONE_STATES = ["done", "fixed", "closed", "wontfix", "implemented", "resolved", "released", "answered"];
 const ACTIVE_CAP_CHARS = 2800; // about 700 tokens
 const MAX_WORDS = 400;
 const STAGES = ["plan", "build", "verify", "log", "learn"];
@@ -81,7 +81,7 @@ function add(root, input) {
       kind, title, text,
       by: clean(input.by || "unknown", 30).replace(/\s+/g, "-"),
       node: clean(input.node, 20),
-      rev: gitRev(root),
+      rev: gitRev(input.cwd || root),
       sources: urls(input.sources),
       refs: (Array.isArray(input.refs) ? input.refs : []).slice(0, 10).map((r) => clean(r, 120).trim()).filter(Boolean),
       prev: all.length ? all[all.length - 1].hash : GENESIS,
@@ -202,9 +202,10 @@ function config(root) {
 function rulesBlock() {
   return [RULES_START, "## Harness trail (ZingZao)",
     "Verifiable log in `.zing/`. Read `.zing/ACTIVE.md` first. Look up before you search or re-debug: `node .zing/trail.js list --q <word>` or `--ref file:<path>`. Read a knowledge map index if one exists (docs/project-knowledge, docs/codebase, .onboard, .context).",
-    "- Log outcomes, not transcripts (title 140 chars, text 400 words): `node .zing/trail.js add <kind> \"title\" --text \"...\" --ref <ID|mem:|file:|commit:|chat:|skill:> --by <you>`. Kinds: bug research idea impl memory decision spec followup lookup review knowledge note.",
+    "- Log outcomes, not transcripts (title 140 chars, text 400 words): `node .zing/trail.js add <kind> \"title\" --text \"...\" --ref <ID|mem:|file:|commit:|chat:|skill:> --by <you>`. Kinds: bug research idea impl memory decision spec followup lookup review knowledge note question.",
     "- Spec part = `spec`, its work = `impl` with `--ref <SPC id>`. `followup` needs `--from <id>` (+ `--due YYYY-MM-DD`). Close with `status <id> done --note \"evidence\"`. Research needs `--source <url>`.",
     "- Prove by command: `gate <id>`, then an independent `review --verdict pass|fail`. Loop `stage plan|build|verify|log|learn` has a round cap; at the cap log a `decision` and ask. Same failure twice: make it a test or rule.",
+    "- Several agents: `claim <ID> --by <you> [--role review]` before starting an item (refused if held, or if you built it and want to review it); `release <ID> --by <you>` when done. Stuck on a choice only the person can make: `add question \"...\"`, then carry on elsewhere.",
     "- `--tokens N` only if you know the real count. Never edit trail.jsonl; `verify` detects it.", RULES_END, ""].join("\n");
 }
 
@@ -255,6 +256,7 @@ function installHooks(root) {
 }
 
 // The nine parts of an agent harness (and its three properties), checked against this folder. Plain facts, no score.
+const instructionTokens = (root) => Math.ceil(["CLAUDE.md", "AGENTS.md", "GEMINI.md"].reduce((n, f) => { try { return Math.max(n, fs.statSync(path.join(root, f)).size); } catch (_) { return n; } }, 0) / 4);
 let nodeSeen = { at: 0, ok: false };
 function nodeOnPath() {
   if (Date.now() - nodeSeen.at < 60000) return nodeSeen.ok;
@@ -285,6 +287,7 @@ function audit(root, home) {
     row("Executable: checks really run", (cfg.gates || []).length > 0 && rows("gate").length > 0, (cfg.gates || []).length ? rows("gate").length + " gate runs logged." : "No gates defined.", (cfg.gates || []).length > 0),
     row("Inspectable: independent review", rows("review").length > 0, rows("review").length ? rows("review").length + " reviews logged." : "No independent review logged yet.", true),
     row("Node.js on the PATH", nodeOnPath(), nodeOnPath() ? "Agents and hooks can run .zing/trail.js." : "node was not found. Agents and hooks need Node.js (nodejs.org) to run .zing/trail.js."),
+    row("Instruction files stay small", instructionTokens(root) <= 2000, "CLAUDE.md, AGENTS.md and GEMINI.md add up to about " + instructionTokens(root) + " tokens read at every session start (budget 2000). Move detail into docs the agent reads on demand."),
     row("Cited research", !v.uncited || !v.uncited.length, v.uncited && v.uncited.length ? v.uncited.length + " research entries have no source: " + v.uncited.join(", ") : "Every research entry has a source."),
   ];
 }
@@ -317,13 +320,124 @@ const defaultRun = (command, cwd, ms) => new Promise((resolve) => {
   require("child_process").exec(command, { cwd, timeout: ms, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env: cleanEnv() }, (err, stdout, stderr) => resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, out: String(stdout || "") + String(stderr || "") }));
 });
 
+// ---- several agents: claims, questions for the person, separate workspaces ----
+const ROLE_NODE = { build: "build", review: "verify" };
+const who = (s) => clean(s, 30).trim().replace(/\s+/g, "-");
+function claims(root) {
+  const rows = readAll(root).filter((e) => !e._bad), st = stateMap(rows);
+  return rows.filter((e) => e.kind === "claim" && isOpen(st[e.id])).map((e) => ({ id: e.id, by: e.by, target: refId((e.refs || [])[0] || ""), role: e.node === "verify" ? "review" : "build", ts: e.ts }));
+}
+// An agent takes an item before starting. Refused if someone else holds it, and a review is refused for whoever built it.
+function claim(root, target, by, role) {
+  role = role || "build"; by = who(by);
+  if (!ROLE_NODE[role]) throw new Error("role must be build or review.");
+  if (!by || by === "unknown") throw new Error("Say who is claiming with --by <your name>.");
+  const t = get(root, target);
+  if (!t) throw new Error("No entry " + clean(target, 40) + ".");
+  const held = claims(root).find((c) => c.target === t.id && c.role === role);
+  if (held) { if (held.by === by) return get(root, held.id); throw new Error(t.id + " is already claimed by " + held.by + " (" + held.id + "). Take another item, or ask them to release it."); }
+  if (role === "review") {
+    const rows = readAll(root).filter((e) => !e._bad);
+    const builders = new Set(rows.filter((e) => e.id === t.id || (e.kind === "impl" && (e.refs || []).some((r) => refId(r) === t.id)) || (e.kind === "claim" && e.node === "build" && (e.refs || []).some((r) => refId(r) === t.id))).map((e) => e.by));
+    if (builders.has(by)) throw new Error("A review has to come from a different agent than the one that built " + t.id + ".");
+  }
+  return add(root, { kind: "claim", title: by + " takes " + t.id + " (" + role + ")", by, node: ROLE_NODE[role], refs: [t.id] });
+}
+function release(root, id, by, note) {
+  by = who(by);
+  const open = claims(root), c = open.find((x) => x.id === id) || open.find((x) => x.target === id && x.by === by);
+  if (!c) throw new Error("No open claim " + clean(id, 40) + (by ? " held by " + by : "") + ".");
+  if (by && c.by !== by) throw new Error(c.id + " is held by " + c.by + ", not " + by + ".");
+  return setStatus(root, c.id, "released", note, by || c.by);
+}
+// A question an agent cannot settle alone. It waits in the hub and in ACTIVE.md until the person answers.
+const questions = (root) => { const rows = readAll(root).filter((e) => !e._bad), st = stateMap(rows); return rows.filter((e) => e.kind === "question" && isOpen(st[e.id])).map((e) => ({ id: e.id, title: e.title, text: e.text, by: e.by, ts: e.ts })); };
+function answer(root, id, text, by) {
+  if (!questions(root).some((q) => q.id === id)) throw new Error("No open question " + clean(id, 40) + ".");
+  const d = add(root, { kind: "decision", title: "Answer to " + id, text, by, refs: [id] });
+  setStatus(root, id, "answered", d.id, by);
+  return d;
+}
+
+const git = (cwd, args) => require("child_process").execFileSync("git", args, { cwd, timeout: 20000, stdio: ["ignore", "pipe", "pipe"], windowsHide: true }).toString();
+const WT_DIR = path.join(".zing", "worktrees");
+const agentName = (n) => { const s = String(n == null ? "" : n).trim().toLowerCase(); if (!/^[a-z0-9][a-z0-9-]{1,23}$/.test(s)) throw new Error("Use 2 to 24 letters, digits or dashes for the agent name."); return s; };
+const samePath = (a, b) => { const x = path.resolve(a), y = path.resolve(b); return process.platform === "win32" ? x.toLowerCase() === y.toLowerCase() : x === y; };
+// One git worktree per agent, so two agents never edit the same files. Each gets a link back to this folder's trail.
+function worktreeAdd(root, name) {
+  name = agentName(name);
+  if (!fs.existsSync(path.join(root, ".git"))) throw new Error("This folder is not a git repository, so agent workspaces are not possible.");
+  try { git(root, ["rev-parse", "--verify", "HEAD"]); } catch (_) { throw new Error("Make a first commit before creating agent workspaces."); }
+  const dir = path.join(root, WT_DIR, name);
+  if (fs.existsSync(dir)) throw new Error("A workspace named " + name + " already exists.");
+  try { git(root, ["worktree", "add", "-b", "zing/" + name, dir]); } catch (e) { throw new Error("git could not create the workspace: " + String((e.stderr || e.message) || "").trim().split("\n")[0]); }
+  try {
+    const ex = path.join(root, ".git", "info", "exclude"); fs.mkdirSync(path.dirname(ex), { recursive: true });
+    let cur = ""; try { cur = fs.readFileSync(ex, "utf8"); } catch (_) {}
+    const add2 = [".zing/worktrees/", ".zing/link.json"].filter((l) => !cur.split("\n").includes(l));
+    if (add2.length) fs.appendFileSync(ex, (cur && !cur.endsWith("\n") ? "\n" : "") + add2.join("\n") + "\n");
+  } catch (_) {}
+  fs.mkdirSync(path.join(dir, ".zing"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".zing", "link.json"), JSON.stringify({ root, agent: name }) + "\n");
+  for (const f of [".zing/trail.js", "CLAUDE.md", "AGENTS.md", "GEMINI.md", ".claude/settings.json"]) {
+    const from = path.join(root, f), to = path.join(dir, f);
+    if (fs.existsSync(from) && !fs.existsSync(to)) { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); }
+  }
+  return { name, dir, branch: "zing/" + name };
+}
+function worktreeList(root) {
+  if (!fs.existsSync(path.join(root, ".git"))) return [];
+  let out = ""; try { out = git(root, ["worktree", "list", "--porcelain"]); } catch (_) { return []; }
+  const base = path.join(root, WT_DIR), mine = [];
+  out.split("\n\n").forEach((blk) => {
+    const w = /^worktree (.+)$/m.exec(blk), b = /^branch refs\/heads\/(.+)$/m.exec(blk);
+    if (!w || !samePath(path.dirname(w[1]), base)) return;
+    let changes = 0, ahead = 0;
+    try { changes = git(w[1], ["status", "--porcelain"]).split("\n").filter(Boolean).length; } catch (_) {}
+    try { if (b) ahead = Number(git(root, ["rev-list", "--count", "HEAD.." + b[1]]).trim()) || 0; } catch (_) {}
+    mine.push({ name: path.basename(w[1]), dir: path.resolve(w[1]), branch: b ? b[1] : "", changes, ahead });
+  });
+  return mine;
+}
+function worktreeRemove(root, name) {
+  name = agentName(name);
+  const w = worktreeList(root).find((x) => x.name === name);
+  if (!w) throw new Error("No workspace named " + name + ".");
+  if (w.changes) throw new Error(name + " has " + w.changes + " uncommitted change(s). Commit or discard them first.");
+  git(root, ["worktree", "remove", w.dir]);
+  return { name, branch: w.branch, ahead: w.ahead };
+}
+
+// Push gate (idea from no-mistakes): a git pre-push hook that runs every gate in harness.json and blocks the push if one
+// fails. Plain commands, no model. Bypass once with ZING_SKIP_PUSHGATE=1 git push.
+const PUSH_MARK = "zingzao-pushgate";
+const hookFile = (root) => path.join(root, ".git", "hooks", "pre-push");
+function pushGateState(root) {
+  if (!fs.existsSync(path.join(root, ".git"))) return "no-git";
+  try { return fs.readFileSync(hookFile(root), "utf8").includes(PUSH_MARK) ? "on" : "other"; } catch (_) { return "off"; }
+}
+function installPushGate(root) {
+  const st = pushGateState(root);
+  if (st === "no-git") throw new Error("This folder is not a git repository, so there is nothing to push.");
+  if (st === "other") throw new Error("A pre-push hook that is not ZingZao's already exists, so it was left alone.");
+  if (st === "on") return false;
+  fs.mkdirSync(path.dirname(hookFile(root)), { recursive: true });
+  fs.writeFileSync(hookFile(root), "#!/bin/sh\n# " + PUSH_MARK + ": runs the gates in .zing/harness.json before every push. Skip once: ZING_SKIP_PUSHGATE=1 git push\n[ -n \"$ZING_SKIP_PUSHGATE\" ] && exit 0\ncd \"$(git rev-parse --show-toplevel)\" && node .zing/trail.js prepush\n", { mode: 0o755 });
+  return true;
+}
+async function prePush(root, by, run, cwd) {
+  const gates = (config(root) || {}).gates || [], results = [];
+  for (const g of gates) { const r = await runGate(root, g.id, by || "push-gate", run, cwd); results.push({ id: g.id, ok: r.ok, title: r.entry.title, entry: r.entry.id }); }
+  return { ok: results.every((r) => r.ok), results };
+}
+
 // Runs one gate from harness.json (never a command passed in by a caller) and logs the result.
-async function runGate(root, id, by, run = defaultRun) {
+async function runGate(root, id, by, run = defaultRun, cwd) {
   const gate = ((config(root) || {}).gates || []).find((g) => g.id === id);
   if (!gate || typeof gate.command !== "string") throw new Error("No gate named " + id + " in .zing/harness.json.");
-  const r = await run(gate.command, root, 180000);
+  const r = await run(gate.command, cwd || root, 180000);
   const tail = r.out.trim().split("\n").slice(-12).join("\n").slice(-900);
-  const entry = add(root, { kind: "gate", node: "verify", by, title: (gate.name || gate.id) + ": " + (r.code === 0 ? "passed" : "FAILED (exit " + r.code + ")"), text: "Command: " + gate.command + (tail ? "\n\n" + tail : "") });
+  const entry = add(root, { kind: "gate", node: "verify", by, cwd, title: (gate.name || gate.id) + ": " + (r.code === 0 ? "passed" : "FAILED (exit " + r.code + ")"), text: "Command: " + gate.command + (tail ? "\n\n" + tail : "") });
   return { ok: r.code === 0, entry };
 }
 
@@ -351,7 +465,7 @@ function snapshot(root, home) {
   return {
     enabled: true, config: cfg, verify: verify(root), counts, total: rows.length, lastBy, lastGate,
     stage: loops.length ? loops[loops.length - 1].stage : null, rounds: loops.filter((e) => e.stage === "plan").length, loop: loopConfig(root),
-    repeats: repeats(root), knowledge: knowledge(root), hooks: hookState(root), audit: audit(root, home),
+    repeats: repeats(root), knowledge: knowledge(root), hooks: hookState(root), pushGate: pushGateState(root), claims: claims(root), questions: questions(root), worktrees: worktreeList(root), audit: audit(root, home),
     work: work(root), cost: cost(root), skills: skillSummary(root, home), states: stateMap(rows),
     entries: rows.slice(-300).reverse(), kinds: KIND_NAMES,
   };
@@ -370,6 +484,8 @@ function files(root, home) {
   const tokens = (rel) => { try { return "about " + Math.ceil(fs.statSync(path.join(root, rel)).size / 4) + " tokens"; } catch (_) { return ""; } };
   for (const f of ["CLAUDE.md", "AGENTS.md", "GEMINI.md"]) info(f, f + " (rules block)", "A short block telling the agent to use the trail, how to log, and when to stop.", "ZingZao setup", "The agent, at every session start (Claude Code reads CLAUDE.md, Codex and others AGENTS.md, Gemini GEMINI.md)", "about " + Math.ceil(rulesBlock().length / 4) + " tokens each session", ruled(f));
   info(".claude/settings.json", "Claude Code hooks", "Three hooks: print the brief at chat start, log a checkpoint before compaction and at session end.", "Add the Claude Code hook button", "Claude Code, automatically", "0 model tokens (plain scripts)", hookState(root));
+  info(".zing/worktrees", "Agent workspaces", "One git worktree per agent (branch zing/<name>) so agents never edit the same files. Each links back to this folder's trail.", "Start an agent workspace button", "The agent working in it", "0", has(".zing/worktrees"));
+  info(".git/hooks/pre-push", "Push gate", "A git hook that runs every gate in harness.json before a push and blocks the push if one fails. Each run is logged as a gate entry.", "Add a push gate button", "git, on every push", "0 model tokens", pushGateState(root) === "on");
   info(".zing/harness.json", "harness.json", "The graph (steps, arrows, skills, model, reads), the gates (commands that prove things), the loop goal, round cap and token budget.", "You, and setup", "The hub and trail.js", "0", has(".zing/harness.json"));
   info(".zing/trail.js", "trail.js", "The one script for logging, looking up, verifying and running gates. A copy lives in each folder so any agent can use it.", "ZingZao setup", "Agents and the hub", "0 (runs on your computer)", has(".zing/trail.js"));
   info(".zing/trail/trail.jsonl", "trail.jsonl", "The record. One line per entry, each hashed together with the one before, so edits are detectable. The source of truth.", "trail.js only", "verify, the hub, and the files below", "never read whole", has(".zing/trail/trail.jsonl"));
@@ -444,6 +560,8 @@ function activeText(root, node) {
   fups.slice(0, 5).forEach((f) => head.push("- " + f.id + (f.due ? " due " + f.due + (f.due < today ? " OVERDUE" : "") : "") + ": " + f.title));
   bugs.slice(0, 5).forEach((b) => head.push("- " + b.id + ": " + b.title));
   specs.slice(0, 3).forEach((x) => head.push("- " + x.id + " (not implemented): " + x.title));
+  const qs = questions(root); if (qs.length && !node) { head.push("Needs the person (" + qs.length + "): do not guess."); qs.slice(0, 3).forEach((q) => head.push("- " + q.id + ": " + q.title)); }
+  const held = claims(root); if (held.length) head.push("Claimed: " + held.slice(0, 5).map((c) => c.id + " " + c.by + " has " + c.target + " (" + c.role + ")").join("; "));
   const gate = rows.filter((e) => e.kind === "gate").slice(-1).filter((e) => /FAILED/.test(e.title));
   if (gate.length && (!node || node === "verify")) head.push("Last gate FAILED: " + gate[0].id + " " + gate[0].title);
   if (!node) {
@@ -502,7 +620,9 @@ function checkpoint(root, why, by = "hook") {
 
 // Command line, used by agents from inside a project folder.
 async function cli(argv) {
-  const root = path.basename(__dirname) === ".zing" ? path.dirname(__dirname) : process.cwd();
+  const base = path.basename(__dirname) === ".zing" ? path.dirname(__dirname) : process.cwd();
+  let root = base; // inside an agent workspace, .zing/link.json points back to the folder that owns the trail
+  try { const l = JSON.parse(fs.readFileSync(path.join(base, ".zing", "link.json"), "utf8")); if (l && typeof l.root === "string" && fs.existsSync(path.join(l.root, ".zing", "trail", "trail.jsonl"))) root = l.root; } catch (_) {}
   const FLAGS = { refs: "showRefs", "allow-long": "allowLong" };
   const [cmd, ...rest] = argv, opt = { refs: [] }, pos = [], NL = String.fromCharCode(10);
   for (let i = 0; i < rest.length; i++) {
@@ -515,7 +635,7 @@ async function cli(argv) {
     if (k === "ref") opt.refs.push(v); else if (k === "source") (opt.sources = opt.sources || []).push(v); else opt[k] = v;
   }
   const show = (e) => console.log(e.id + " | " + e.ts.slice(0, 16).replace("T", " ") + " | " + e.by + " | " + e.title + (opt.showRefs && (e.refs || []).length ? " | refs: " + e.refs.join(", ") : ""));
-  if (cmd === "add") { const e = add(root, { kind: pos[0], title: pos[1], text: opt.text, by: opt.by, node: opt.node, refs: opt.refs, sources: opt.sources, verdict: opt.verdict, confidence: opt.confidence, from: opt.from, due: opt.due, tokens: opt.tokens, allowLong: opt.allowLong }); return console.log("logged " + e.id); }
+  if (cmd === "add") { const e = add(root, { kind: pos[0], title: pos[1], text: opt.text, by: opt.by, node: opt.node, refs: opt.refs, cwd: base, sources: opt.sources, verdict: opt.verdict, confidence: opt.confidence, from: opt.from, due: opt.due, tokens: opt.tokens, allowLong: opt.allowLong }); return console.log("logged " + e.id); }
   if (cmd === "list") return list(root, { kind: opt.kind, q: opt.q, node: opt.node, ref: opt.ref, since: opt.since, status: opt.status, limit: Number(opt.limit) || 20 }).forEach(show);
   if (cmd === "show") { const e = get(root, pos[0]); return console.log(e ? JSON.stringify(e, null, 2) : "not found"); }
   if (cmd === "status") { const e = setStatus(root, pos[0], pos[1], opt.note, opt.by); return console.log("logged " + e.id); }
@@ -528,14 +648,20 @@ async function cli(argv) {
   if (cmd === "checkpoint") { const e = checkpoint(root, pos[0] || "manual", opt.by); return console.log(e ? "logged " + e.id : "nothing new"); }
   if (cmd === "repeats") { const r = repeats(root); return console.log(r.length ? r.map((x) => x.what + " x" + x.count + " (" + x.ids.join(", ") + ")").join(NL) : "no repeats"); }
   if (cmd === "stage") { const e = setStage(root, pos[0], opt.by); return console.log("logged " + e.id); }
-  if (cmd === "gate") { const r = await runGate(root, pos[0], opt.by); console.log(r.entry.title); process.exitCode = r.ok ? 0 : 1; return; }
+  if (cmd === "prepush") { const r = await prePush(root, opt.by, undefined, base); r.results.forEach((x) => console.log((x.ok ? "ok    " : "FAIL  ") + x.title + " (" + x.entry + ")")); if (!r.ok) console.error("Push blocked by a failing gate. Fix it, or skip once with ZING_SKIP_PUSHGATE=1 git push."); process.exitCode = r.ok ? 0 : 1; return; }
+  if (cmd === "claim") { const e = claim(root, pos[0], opt.by, opt.role); return console.log("logged " + e.id + ": " + e.title); }
+  if (cmd === "release") { const e = release(root, pos[0], opt.by, opt.note); return console.log("logged " + e.id); }
+  if (cmd === "claims") { const c = claims(root); return console.log(c.length ? c.map((x) => x.id + " " + x.by + " has " + x.target + " (" + x.role + ")").join(NL) : "no open claims"); }
+  if (cmd === "answer") { const e = answer(root, pos[0], pos[1], opt.by); return console.log("logged " + e.id); }
+  if (cmd === "gate") { const r = await runGate(root, pos[0], opt.by, undefined, base); console.log(r.entry.title); process.exitCode = r.ok ? 0 : 1; return; }
   console.log(["usage: node .zing/trail.js <command>",
     "  add <kind> \"title\" [--text t] [--ref ID|mem:|file:|commit:|chat:|skill:|url:]... [--by name] [--node n] [--from ID] [--due YYYY-MM-DD] [--tokens N] [--source URL]... [--confidence c] [--verdict pass|fail] [--allow-long]",
     "  list [--kind k] [--q word] [--ref r] [--since YYYY-MM-DD] [--status open|done] [--node n] [--limit n] [--refs]   show ID   status <ID> <state> [--note t]",
+    "  claim <ID> --by name [--role build|review]   release <ID> --by name   claims   answer <QST id> \"text\"",
     "  brief [--node id]   work   cost   skills   check   checkpoint <why>   verify   repeats   stage <" + STAGES.join("|") + ">   gate <id>",
     "kinds: " + Object.keys(KINDS).join(", ")].join(NL));
 }
 
-module.exports = { files, timeline, work, cost, activeText, skillUsage, skillSummary, check, checkpoint, setStatus, loopConfig, repeats, knowledge, installHooks, audit, brief, rounds, KINDS, STAGES, add, list, get, verify, render, setup, config, runGate, setStage, snapshot, detectGates };
+module.exports = { claims, claim, release, questions, answer, worktreeAdd, worktreeList, worktreeRemove, pushGateState, installPushGate, prePush, files, timeline, work, cost, activeText, skillUsage, skillSummary, check, checkpoint, setStatus, loopConfig, repeats, knowledge, installHooks, audit, brief, rounds, KINDS, STAGES, add, list, get, verify, render, setup, config, runGate, setStage, snapshot, detectGates };
 
 if (require.main === module) cli(process.argv.slice(2)).catch((e) => { console.error("trail: " + e.message); process.exitCode = 1; });

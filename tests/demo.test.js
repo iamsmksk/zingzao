@@ -21,6 +21,11 @@ test("the demo builds a verified trail where the gate fails once and then passes
   assert.deepStrictEqual(w.coverage, { done: 4, total: 4 });
   assert.deepStrictEqual(w.followups.map((f) => f.id).sort(), ["FUP-0001", "FUP-0002"]);
   assert.deepStrictEqual(w.bugs, []);
+  assert.deepStrictEqual(trail.claims(dir), []);
+  assert.deepStrictEqual(trail.questions(dir).map((q) => q.id), ["QST-0002"]);
+  assert.match(trail.activeText(dir), /Needs the person \(1\)/);
+  assert.deepStrictEqual([...new Set(trail.list(dir, { limit: 1000 }).map((e) => e.by))].sort(), ["builder", "demo", "reviewer", "you", "zingzao"]);
+  assert.strictEqual(trail.list(dir, { kind: "claim", limit: 20 }).length, 6);
 });
 
 test("every trail ID mentioned in the demo's documents exists", async () => {
