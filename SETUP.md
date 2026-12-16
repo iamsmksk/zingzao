@@ -12,10 +12,12 @@ Read `README.md` next for the picture, the reading order and the section "Two ag
 
 To try the multi-agent workspaces yourself, make the folder a git repository with a first commit (`git init`, `git add -A`, `git commit -m first`), then press **Start an agent workspace** in the Harness tab.
 
-To try the **agent swarm** (ZingZao 0.42.0 or newer): open the Agent hub, click the **Agent swarm** tab, press **Set up LangGraph** once (needs Python 3.10+ and the internet), then **Run the demo (free)**. For real agents, install Claude Code and sign in on that device first.
+To try the **agent swarm** (ZingZao 0.43.0 or newer): open the Agent hub, click the **Agent swarm** tab, press **Set up LangGraph** once (needs Python 3.10+ and the internet), then **Run the demo (free)**. For real agents, install Claude Code and sign in on that device first.
 
 You can also rebuild this folder anywhere with the **Create the demo project** button in the How it works tab. The ZingZao extension itself comes from the `main` branch.
 
 To try **workflows**: in the same tab press **New workflow**, choose **race two ideas**, save it and run it with practice agents. If an earlier run is still waiting for Approve or Reject, answer that one first.
 
 To try a **Try-out** (an experiment that checks an idea will work before anything is built): **New workflow** > **try before building** > save it and run it with real agents.
+
+To try a **team build** (several builders at once): in the Agent swarm tab type `add a note to all 15 modules`, press **Use big job**, pick practice agents and press Run.

@@ -82,6 +82,10 @@ In **New workflow** choose **try before building** and save it. Its first step i
 
 While agents work, open **Handoff** under any of them to see what it did, what it assumed and what it is not sure about. If an agent is missing something only you know, you get a question card. If a run fails, press **Retry from where it stopped**.
 
+### Chat or swarm, team builds and memory
+
+Start typing a task in the **Agent swarm** tab and a line appears under the box suggesting where it should go: try *make the Add button green*, then *add dark mode, with tests*, then *add a note to all 15 modules*. That last one offers **Use big job**, a workflow whose first step splits the work between several builders working at once; run it with **Practice agents** to watch. Ask it for a change or reject it, start another run, and open **What the agents were told about earlier runs**.
+
 ### Try a race
 
 In **New workflow** choose **race two ideas**, save it and run it with **Practice agents**. Two prototypes are made at the same time and you pick one. At the end the tests and two checks run at the same time.
