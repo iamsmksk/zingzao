@@ -50,3 +50,16 @@ The trail shows two agents, `builder` and `reviewer`, plus you:
 - **Claims.** Before building, `builder` took `SPC-0001` to `SPC-0004` (`CLM-0001` to `CLM-0004`). Before reviewing, `reviewer` took `IMP-0002` and `IMP-0003` as a *review* claim. A claim is refused while someone else holds the item, and a review claim is refused for the agent that built the work, so the check always comes from fresh eyes. Finished claims show as released.
 - **Questions for you.** `QST-0001` was a question the builder could not settle alone; the demo answered it (`DEC-0002`). `QST-0002` is still open on purpose: it shows in the hub as *needs you* and in `.zing/ACTIVE.md` as "Needs the person", so an agent knows not to guess.
 - **Separate workspaces.** In a git repository the hub button *Start an agent workspace* gives each agent its own git worktree under `.zing/worktrees/<name>`, so two agents never edit the same files. Their `node .zing/trail.js` commands still write to the one shared trail. This demo folder is not a git repository, so that button is not offered here.
+
+## The plan and its contracts
+
+The four spec parts are *plan items* with contracts. Run `node .zing/trail.js plan`: three pass (implementation, a passing gate after the last change, and a review from the other agent) and the page item does not, because its review failed. Try `node .zing/trail.js contracts` to write JSON Schemas and Pydantic models to `.zing/contracts/`, or `node .zing/trail.js serve` for the local board.
+
+## Try the agent swarm
+
+1. Open the Agent hub (bottom bar) and click the **Agent swarm** tab.
+2. Press **Run the demo (free)**, then **Deploy**. The first time, it asks you to press **Set up LangGraph**.
+3. Watch the boxes light up: three brainstormers at once, then the planner, the builder, the tests. The first version has a bug on purpose, so the tests go red and the bug fixer takes over. Click any box to read what that agent did.
+4. When the **You** box turns yellow, read the changes and press **Approve and deploy**, or **Reject**, or type something in the box and press **Ask for changes** to send the agents round again. Nothing in this folder changes before you approve.
+
+The demo agents are scripted (the file edits and test runs are real, their words are not) so it costs nothing. For real ones, type a goal, keep **Real agents (Claude Code)** selected and press **Deploy the swarm**. For example: *Add a countOpen function that returns how many todos are not ticked, with a test.*

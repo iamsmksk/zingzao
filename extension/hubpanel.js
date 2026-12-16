@@ -7,6 +7,8 @@ const trail = require("./trail");
 const demo = require("./demo");
 const fs = require("fs");
 const path = require("path");
+const swarm = require("./swarm");
+let board = null; // the local REST server and board, started by the Open the board button
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -43,6 +45,13 @@ svg .sub{opacity:.65;font-size:10px}
 .warn{color:#e6a700}.row.bad{color:#f44336}
 .edge.dyn{stroke-dasharray:5 4}
 .meterbg{fill:var(--vscode-panel-border,#555)}.meterok{fill:#4caf50}.meterwarn{fill:#e6a700}.meterbad{fill:#f44336}
+.node.work{fill:#3794ff55;stroke:#3794ff;stroke-width:2.5;animation:pulse 1.2s infinite}
+.node.wait{fill:#e6a70066;stroke:#e6a700;stroke-width:2.5;animation:pulse 1.2s infinite}
+@keyframes pulse{50%{stroke-opacity:.25}}
+textarea{background:var(--vscode-input-background);color:var(--vscode-input-foreground);border:1px solid var(--vscode-input-border,#444);padding:8px;border-radius:4px;font:inherit;width:100%;box-sizing:border-box;min-height:64px}
+.log{font-family:var(--vscode-editor-font-family,monospace);font-size:12px;max-height:220px;overflow:auto;margin:6px 0 0}
+.diff{max-height:340px;overflow:auto;font-family:var(--vscode-editor-font-family,monospace);font-size:12px}
+.card{border:1px solid #e6a700;border-radius:6px;padding:10px 12px;margin:12px 0}
 </style></head><body>
 <header><h1>ZingZao agent hub</h1>
 <div class="tabs" id="tabs"></div>
@@ -51,7 +60,7 @@ svg .sub{opacity:.65;font-size:10px}
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
 let data = null, catalog = null, tab = "memory";
-const TABS = [["harness","Harness"],["how","How it works"],["memory","Memory"],["skills","Skills"],["chats","Chats"],["mcp","MCP"],["beads","Beads"],["find","Find skills"]];
+const TABS = [["swarm","Agent swarm"],["harness","Harness"],["how","How it works"],["memory","Memory"],["skills","Skills"],["chats","Chats"],["mcp","MCP"],["beads","Beads"],["find","Find skills"]];
 const $ = (id) => document.getElementById(id);
 const el = (tag, props, ...kids) => { const e = document.createElement(tag); Object.assign(e, props || {}); kids.forEach((k) => e.append(k)); return e; };
 const when = (ms) => ms ? new Date(Number(ms)).toLocaleString() : "";
@@ -203,11 +212,21 @@ function drawHarness(rows, keep) {
   }
   const w = h.work || { specs: [], coverage: { done: 0, total: 0 }, followups: [], bugs: [], lookups: [] };
   rows.push(el("div", { className: "empty", textContent: "Work: spec coverage " + w.coverage.done + "/" + w.coverage.total + " implemented · " + w.followups.length + " open follow-ups · " + w.bugs.length + " open bugs · " + w.lookups.length + " recent code lookups" }));
+  const pl = h.plan || { items: [], total: 0, passed: 0, next: null };
+  rows.push(el("div", { className: "empty", textContent: "Plan: " + pl.passed + " of " + pl.total + " items pass. An item passes only with an implementation, a passing gate and a review from a different agent. Add one with: node .zing/trail.js plan add 'title' --accept 'what proves it' --gate tests --files 'src/**'" }));
+  pl.items.forEach((x) => { const r = row((x.passes ? "✓ " : "○ ") + x.id + "  " + x.title, "accept: " + x.contract.acceptance.join(" | ") + (x.contract.files ? " · files: " + x.contract.files.join(", ") : "") + (x.passes ? "" : " · missing: " + x.why.join("; ")), x.holder ? "held by " + x.holder : x.passes ? "passes" : "open"); if (!x.passes && !x.holder && !x.closed) r.append(el("button", { textContent: "Give to the agent", title: "Sends this item with its contract to your agent", onclick: () => ask("Take plan item " + x.id + " (" + x.title + "). Run node .zing/trail.js claim " + x.id + " --by <your name>, then build it to its contract: " + x.contract.acceptance.join("; ") + (x.contract.files ? ". Only touch: " + x.contract.files.join(", ") : "") + ". Prove it with the gate" + (x.contract.gate ? " " + x.contract.gate : "") + ", then release the claim.") })); rows.push(r); });
+  (h.instincts || []).forEach((i) => { const r = row("Habit: " + i.suggestion, "seen by a hook, confidence " + i.confidence + (i.promoted ? " · already in the rules" : ""), i.kind); if (!i.promoted) r.append(el("button", { textContent: "Add to rules", title: "Writes this line into CLAUDE.md, AGENTS.md and GEMINI.md", onclick: () => send({ type: "h-promote", key: i.key }) })); r.append(el("button", { textContent: "Dismiss", onclick: () => send({ type: "h-dismiss", key: i.key }) })); rows.push(r); });
+  rows.push(el("div", { className: "bar" },
+    el("button", { textContent: "Open the board in a browser", title: "A local page and REST API for this folder (this computer only, needs a token)", onclick: () => send({ type: "h-board" }) }),
+    el("button", { textContent: "Compact the trail", title: "One digest entry for older work; nothing is deleted", onclick: () => send({ type: "h-compact" }) }),
+    el("button", { textContent: "Export contracts (JSON + Pydantic)", title: "Writes .zing/contracts for Python or other tools", onclick: () => send({ type: "h-contracts" }) }),
+    h.observeHook ? el("span", { className: "tag", textContent: "Learning habits" }) : el("button", { textContent: "Learn habits (Claude Code hook)", title: "Counts repeated edits and failing commands, never arguments", onclick: () => send({ type: "h-observe" }) }),
+    el("span", { className: "tag", textContent: h.telemetry ? "Traces: on" : "Traces: off (set telemetry.otlp in harness.json)" })));
   rows.push(el("div", { className: "empty", textContent: "Agents: " + (h.claims || []).length + " claims · " + (h.worktrees || []).length + " workspaces · " + (h.questions || []).length + " questions for you. Several agents can work at once: each takes items with a claim, and each can have its own workspace (a git worktree) so they never edit the same files." }));
   (h.questions || []).forEach((q) => { const r = row(q.id + "  " + q.title, (q.text || "") + " Asked by " + q.by, "needs you", "Answer", () => send({ type: "h-answer", id: q.id })); r.classList.add("bad"); rows.push(r); });
   (h.claims || []).forEach((c) => rows.push(row(c.id + "  " + c.by + " has " + c.target, c.role === "review" ? "reviewing (a different agent than the builder)" : "building", c.role, "Release", () => send({ type: "h-release", id: c.id }))));
-  (h.worktrees || []).forEach((w) => rows.push(row("Workspace: " + w.name, w.branch + " · " + w.changes + " uncommitted · " + w.ahead + " commit(s) not merged into this branch · " + w.dir, "worktree", "Remove", () => send({ type: "h-wt-rm", name: w.name }))));
-  rows.push(el("div", { className: "bar" }, h.worktrees && h.pushGate !== "no-git" ? el("button", { textContent: "Start an agent workspace", title: "A separate git worktree for one agent", onclick: () => send({ type: "h-wt-add" }) }) : el("span", { className: "tag", textContent: "Agent workspaces need a git repository with a commit" })));
+  (h.worktrees || []).forEach((w) => { const r = row("Workspace: " + w.name, w.branch + " · " + w.changes + " uncommitted · " + w.ahead + " commit(s) not merged into this branch · " + w.dir, "worktree", "Remove", () => send({ type: "h-wt-rm", name: w.name })); r.append(el("button", { textContent: "Merge", title: "Needs a claim, a passing review from a different agent and passing gates", disabled: !w.ahead, onclick: () => send({ type: "h-wt-merge", name: w.name }) })); rows.push(r); });
+  rows.push(el("div", { className: "bar" }, h.enforce && h.guardHook ? el("span", { className: "tag", textContent: "Rules enforced (Claude Code)" }) : el("button", { textContent: "Enforce the rules", title: "Claude Code can then only edit after claiming an item; reviewers cannot edit; workspaces stay inside their folder", onclick: () => send({ type: "h-enforce" }) }), h.worktrees && h.pushGate !== "no-git" ? el("button", { textContent: "Start an agent", title: "Pick a role and an agent: it gets its own workspace and opens with its instructions ready", onclick: () => send({ type: "h-wt-add" }) }) : el("span", { className: "tag", textContent: "Agent workspaces need a git repository with a commit" })));
   const mark = (x, state) => () => send({ type: "h-status", id: x.id, state });
   w.specs.filter((x) => x.open && !x.implemented).forEach((x) => rows.push(row(x.id + "  " + x.title, "no implementation entry yet", "spec", "Mark done", mark(x, "done"))));
   w.followups.forEach((f) => { const r = row(f.id + "  " + f.title, (f.due ? "due " + f.due + (f.overdue ? " OVERDUE" : "") : "no due date") + " · from " + f.from, "follow-up", "Mark done", mark(f, "done")); if (f.overdue) r.classList.add("bad"); rows.push(r); });
@@ -223,14 +242,98 @@ function drawHarness(rows, keep) {
   rows.push(el("div", { className: "bar" }, ...[["", "All"], ...Object.entries(h.kinds)].map(([k, name]) => el("button", { className: "chip" + (hkind === k ? " on" : ""), textContent: name + (k ? " (" + (h.counts[k] || 0) + ")" : " (" + h.total + ")"), onclick: () => { hkind = k; draw(); } }))));
   h.entries.filter((e) => (!hkind || e.kind === hkind) && keep(e.id, e.title, e.text, e.by, e.kind, (e.refs || []).join(" "), (e.sources || []).join(" "))).slice(0, 120).forEach((e) => rows.push(row(e.id + "  " + e.title, new Date(e.ts).toLocaleString() + " · " + e.by + ((e.refs || []).length ? " · refs: " + e.refs.join(", ") : "") + ((e.sources || []).length ? " · sources: " + e.sources.join(" ") : "") + (e.verdict ? " · verdict: " + e.verdict : "") + (e.confidence ? " · confidence: " + e.confidence : "") + (e.rev ? " · rev " + e.rev : "") + (e.text ? " · " + e.text.slice(0, 140) : ""), e.kind + (h.states && h.states[e.id] ? " · " + h.states[e.id] : ""), "Use in chat", () => send({ type: "send", text: "Look at trail entry " + e.id + " first (run: node .zing/trail.js show " + e.id + ") and use it for this task." }))));
 }
+let sw = null, swJson = "", swRun = "", swAgent = "", swGoal = "", swRunner = "claude", swNew = false, swNote = "";
+const SW_NODES = [
+  ["brainstorm-simple", "Brainstormer", "simplest way", 10, 20], ["brainstorm-user", "Brainstormer", "the user", 10, 100], ["brainstorm-risk", "Brainstormer", "risks", 10, 180],
+  ["planner", "Planner", "makes the tasks", 215, 100], ["builder", "Builder", "writes the code", 420, 100], ["tester", "Tester", "runs your tests", 625, 100],
+  ["bugfixer", "Bug fixer", "fixes failures", 625, 230], ["reviewer", "Reviewer", "fresh eyes", 830, 100], ["you", "You", "approve or reject", 830, 230], ["deployer", "Deployer", "copies it in", 625, 330]];
+const SW_EDGES = ["M160 45 C190 45 190 115 213 120", "M160 125 L213 125", "M160 205 C190 205 190 135 213 130", "M365 125 L418 125", "M570 125 L623 125", "M775 125 L828 125",
+  "M680 150 L680 228", "M720 228 L720 152", "M880 150 C860 215 820 245 777 250", "M930 150 L930 228", "M828 262 L777 262", "M880 280 C860 330 830 355 777 355"];
+function swLast(run, id) { const all = run.agents.filter((a) => a.agent === id); return all[all.length - 1]; }
+function swClass(run, id) {
+  if (!run) return "node";
+  if (id === "you") return run.status === "waiting" ? "node wait" : run.status === "deployed" ? "node good" : run.status === "rejected" ? "node fail" : "node";
+  const a = swLast(run, id);
+  if (!a) return "node missing";
+  if (a.status === "working") return "node work";
+  if (a.status !== "done" || a.summary.indexOf("Tests fail") === 0 || a.summary.indexOf("Changes requested") === 0) return "node fail";
+  return "node good";
+}
+function swGraph(run) {
+  const g = sv("svg", { viewBox: "0 0 990 395", width: "100%" });
+  SW_EDGES.forEach((d) => g.append(sv("path", { d, class: "edge" })));
+  SW_NODES.forEach(([id, name, sub, x, y]) => {
+    const n = sv("g", {});
+    n.append(sv("rect", { x, y, width: 150, height: 50, rx: 9, class: swClass(run, id) + (id === swAgent ? " sel" : "") }));
+    n.append(sv("text", { x: x + 75, y: y + 22, "text-anchor": "middle" }, name));
+    n.append(sv("text", { x: x + 75, y: y + 38, "text-anchor": "middle", class: "sub" }, sub));
+    n.onclick = () => { swAgent = swAgent === id ? "" : id; draw(); };
+    g.append(n);
+  });
+  return g;
+}
+const SW_STATUS = { starting: "Starting", running: "Agents are working", waiting: "Waiting for you", deployed: "Done: the changes are in your folder", rejected: "Rejected: nothing was changed", "gave-up": "The agents could not make it pass: nothing was changed", failed: "Failed", stopped: "Stopped" };
+function drawSwarm(rows) {
+  if (!sw) { rows.push(el("div", { className: "empty", textContent: "Looking for agent runs…" })); return; }
+  if (!sw.folder) { rows.push(el("div", { className: "empty", textContent: "Open a folder first (File > Open Folder). The agents work on the folder you have open." })); return; }
+  if (!sw.ready) {
+    rows.push(el("div", { className: "empty", textContent: "The swarm runs on LangGraph, a Python library for coordinating agents. Set it up once; it goes into its own folder in your home directory and needs Python and the internet." }));
+    rows.push(el("div", { className: "bar" }, el("button", { textContent: "Set up LangGraph", onclick: () => send({ type: "s-setup" }) })));
+    return;
+  }
+  const active = sw.runs.find((r) => r.active);
+  const run = active || (swNew ? null : sw.runs.find((r) => r.id === swRun) || sw.runs[0]);
+  if (!active) {
+    const goal = el("textarea", { value: swGoal, placeholder: "What should the agents do? For example: add a button that clears all ticked todos, with a test" });
+    goal.oninput = () => { swGoal = goal.value; };
+    const who = el("select", {}, el("option", { value: "claude", textContent: "Real agents (Claude Code, uses your plan)" }), el("option", { value: "practice", textContent: "Practice agents (free, scripted, for trying this out)" }));
+    who.value = swRunner; who.onchange = () => { swRunner = who.value; };
+    rows.push(goal, el("div", { className: "bar" }, who, el("button", { className: "on", textContent: "Deploy the swarm", onclick: () => { swNew = false; swRun = ""; send({ type: "s-start", goal: swGoal, runner: swRunner }); } }), sw.isDemo ? el("button", { textContent: "Run the demo (free)", title: "Practice agents add a Clear done function to the demo todo app, hit a bug, fix it and wait for your approval", onclick: () => { swNew = false; swRun = ""; send({ type: "s-start", goal: "Add a clearDone function that removes every ticked todo, with a test", runner: "practice" }); } }) : ""));
+  }
+  if (run) {
+    rows.push(el("div", { className: "hstat" }, el("b", { className: run.status === "deployed" ? "ok" : ["failed", "gave-up"].indexOf(run.status) >= 0 ? "bad" : run.status === "waiting" ? "warn" : "", textContent: (SW_STATUS[run.status] || run.status) + "  " }), el("span", { textContent: run.goal + (run.runner === "practice" ? "  (practice agents)" : "") })));
+    if (run.error) rows.push(el("pre", { textContent: run.error }));
+    if (run.active) rows.push(el("div", { className: "bar" }, el("button", { textContent: "Stop the agents", onclick: () => send({ type: "s-stop", id: run.id }) })));
+    if (run.status === "waiting" && run.approval) {
+      const t = run.approval.tests, note = el("textarea", { value: swNote, placeholder: "Nearly right? Say what to change, for example: call it clearTicked instead" });
+      note.oninput = () => { swNote = note.value; };
+      rows.push(el("div", { className: "card" },
+        el("b", { textContent: "The agents are finished and want to change " + run.approval.files.length + " file(s). Nothing has touched your folder yet." }),
+        el("div", { className: "hstat", textContent: run.approval.files.map((f) => f.change + "  " + f.file).join("   ·   ") }),
+        el("div", { className: "hstat", textContent: "Reviewer: " + run.approval.review }),
+        t.ran ? el("details", {}, el("summary", { className: "ok", textContent: "Tests passed: " + t.command + "  (click to see the output)" }), el("pre", { className: "log", textContent: t.output })) : el("div", { className: "hstat warn", textContent: "Not tested. This folder has no test command, so nothing was run to check this work. Read the changes carefully." }),
+        ...(run.approval.decisions.length ? [el("div", { className: "hstat" }, el("b", { textContent: "Decisions for you" }), el("ul", {}, ...run.approval.decisions.map((d) => el("li", { textContent: d }))))] : []),
+        el("pre", { className: "diff", textContent: run.diff || "(no changes)" }),
+        note,
+        el("div", { className: "bar" }, el("button", { className: "on", textContent: "Approve and deploy", onclick: () => send({ type: "s-decide", id: run.id, action: "approve" }) }), el("button", { textContent: "Ask for changes", onclick: () => { send({ type: "s-decide", id: run.id, action: "revise", note: swNote }); if (swNote.trim()) swNote = ""; } }), el("button", { textContent: "Reject", onclick: () => send({ type: "s-decide", id: run.id, action: "reject" }) }))));
+    }
+    rows.push(swGraph(run));
+    const shown = run.agents.filter((a) => !swAgent || swAgent === "you" || a.agent === swAgent);
+    if (swAgent && swAgent !== "you") rows.push(el("div", { className: "bar" }, el("button", { textContent: "Show all agents", onclick: () => { swAgent = ""; draw(); } })));
+    shown.forEach((a) => {
+      const last = a.log.length ? a.log[a.log.length - 1] : "";
+      const r = row(a.title, a.status === "working" ? last || "thinking…" : a.summary, a.status + (a.end ? " · " + Math.max(1, Math.round(a.end - a.start)) + "s" : ""));
+      if ((swAgent === a.agent || a.status === "working") && a.log.length) r.firstChild.append(el("pre", { className: "log", textContent: a.log.join(String.fromCharCode(10)) }));
+      rows.push(r);
+    });
+  } else {
+    rows.push(swGraph(null));
+  }
+  if (!active && sw.runs.length) {
+    rows.push(el("div", { className: "bar" }, el("button", { textContent: "New run", onclick: () => { swNew = true; swAgent = ""; draw(); } })));
+    sw.runs.forEach((r) => rows.push(row(r.goal || r.id, (SW_STATUS[r.status] || r.status), r.runner, "Look", () => { swNew = false; swRun = r.id; swAgent = ""; draw(); })));
+  }
+}
+setInterval(() => { if (tab === "swarm") send({ type: "s-poll" }); }, 1200);
 function draw() {
-  $("tabs").replaceChildren(...TABS.map(([id, name]) => el("button", { textContent: name + (data && data.counts ? " (" + data.counts[id] + ")" : ""), className: id === tab ? "on" : "", onclick: () => { tab = id; if (id === "find" && !catalog) send({ type: "catalog" }); draw(); } })));
+  $("tabs").replaceChildren(...TABS.map(([id, name]) => el("button", { textContent: name + (data && data.counts && data.counts[id] !== undefined ? " (" + data.counts[id] + ")" : ""), className: id === tab ? "on" : "", onclick: () => { tab = id; if (id === "find" && !catalog) send({ type: "catalog" }); draw(); } })));
   $("agents").replaceChildren(...(data ? [el("span", { textContent: "Sending to: " }), ...[["claude", "Claude Code"], ["codex", "Codex"], ["gemini", "Gemini"], ["cline", "Cline"]].map(([id, name]) => el("button", { textContent: name, className: id === data.agent ? "on" : "", title: "Send skills, notes and tasks to " + name, onclick: () => { data = null; catalog = null; draw(); send({ type: "agent", id }); if (tab === "find") send({ type: "catalog" }); } }))] : []));
   const codex = data && data.agent === "codex";
   const gemini = data && data.agent === "gemini";
   const cline = data && data.agent === "cline";
   const skills = data ? (codex ? data.codexSkills : gemini ? data.geminiSkills : cline ? [] : data.skills) : [];
   const list = $("list"); list.replaceChildren();
+  if (tab === "swarm") { const sr = []; drawSwarm(sr); return list.append(...sr); }
   if (!data) return list.append(el("div", { className: "empty", textContent: "Reading your agent setup…" }));
   const q = $("q").value.trim().toLowerCase();
   const keep = (...f) => !q || f.join(" ").toLowerCase().includes(q);
@@ -279,7 +382,11 @@ $("refresh").onclick = () => { data = null; catalog = null; draw(); send({ type:
 $("search").onclick = () => { data = null; draw(); send({ type: "load", query: $("q").value.trim() }); };
 $("connect").onclick = () => send({ type: "connect" });
 $("viewer").onclick = () => send({ type: "viewer" });
-window.addEventListener("message", (e) => { if (e.data.kind === "catalog") catalog = e.data; else data = e.data; draw(); });
+window.addEventListener("message", (e) => {
+  if (e.data.kind === "swarm") { const j = JSON.stringify(e.data); if (j === swJson) return; swJson = j; sw = e.data; if (tab !== "swarm") return; }
+  else if (e.data.kind === "catalog") catalog = e.data; else data = e.data;
+  draw();
+});
 draw(); send({ type: "load" });
 </script></body></html>`;
 }
@@ -316,8 +423,32 @@ function open(context, deps) {
   const confirm = (what, detail, label = "Install") => vscode.window.showWarningMessage(what, { modal: true, detail }, label).then((a) => a === label);
   const work = (title, fn) => vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, fn);
 
+  const postSwarm = () => {
+    const demoPath = demo.defaultDir(home);
+    panel.webview.postMessage({ kind: "swarm", folder: !!cwd, ready: swarm.ready(), runs: cwd ? swarm.list(cwd) : [], isDemo: !!cwd && path.resolve(cwd).toLowerCase() === path.resolve(demoPath).toLowerCase() });
+  };
+
   panel.webview.onDidReceiveMessage(async (m) => {
     try {
+      if (m.type === "s-poll") return postSwarm();
+      if (m.type === "s-setup") {
+        if (!(await confirm("Set up LangGraph?", "This creates a private Python environment in .zingzao/swarm-venv in your home folder and downloads langgraph and pydantic into it with pip. Nothing else on your computer is changed.", "Set up"))) return;
+        await work("Setting up LangGraph (about a minute)…", () => swarm.install());
+        return postSwarm();
+      }
+      if (m.type === "s-start" && cwd && typeof m.goal === "string") {
+        if (vscode.workspace.isTrusted === false) return vscode.window.showInformationMessage("ZingZao: trust this folder first. The swarm runs agents and this folder's test command.");
+        let gate = null;
+        try { gate = (((trail.config(cwd) || {}).gates || []).find((g) => g.id === "tests") || ((trail.config(cwd) || {}).gates || [])[0] || null); } catch (_) {}
+        const what = m.runner === "claude"
+          ? "Seven or more Claude Code agents will run one after another or in parallel, on your signed-in account. This uses your plan's usage. They can read this folder and edit a temporary copy of it; they have no terminal."
+          : "Scripted practice agents will run. No model is called and nothing is used from your plan.";
+        if (!(await confirm("Deploy the agent swarm?", what + (gate && gate.command ? " The tester will run this command on your computer, in the copy: " + gate.command : " No test command is set up, so the tester will be skipped.") + " Your files do not change until you press Approve.", "Deploy"))) return;
+        swarm.start(cwd, m.goal, m.runner);
+        return postSwarm();
+      }
+      if (m.type === "s-decide" && cwd && typeof m.id === "string") { swarm.decide(cwd, m.id, String(m.action), typeof m.note === "string" ? m.note : ""); return postSwarm(); }
+      if (m.type === "s-stop" && typeof m.id === "string") { swarm.stop(m.id); return postSwarm(); }
       if (m.type === "load") return await load(typeof m.query === "string" ? m.query.slice(0, 200) : "");
       if (m.type === "agent" && (m.id === "claude" || m.id === "codex" || m.id === "gemini" || m.id === "cline")) { await setAgent(m.id); return await load(""); }
       if (m.type === "catalog") return ["gemini", "cline"].includes(agentId()) ? undefined : await catalog();
@@ -371,6 +502,27 @@ function open(context, deps) {
         vscode.window.showInformationMessage(trail.installHooks(cwd) ? "ZingZao: hook added. Start a new Claude Code chat to use it." : "ZingZao: the hook was already there.");
         return await load("");
       }
+      if (m.type === "h-board" && cwd) {
+        try {
+          if (!board) { board = await trail.serve(cwd); context.subscriptions.push({ dispose: () => board && board.close() }); }
+          await vscode.env.openExternal(vscode.Uri.parse(board.url + "#t=" + board.token));
+        } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return;
+      }
+      if (m.type === "h-compact" && cwd) { const e = trail.compact(cwd, "you"); vscode.window.showInformationMessage(e ? "ZingZao: logged " + e.id + ". Older work is summarised; nothing was deleted." : "ZingZao: nothing worth compacting yet."); return await load(""); }
+      if (m.type === "h-contracts" && cwd) { try { const r = trail.writeContracts(cwd); vscode.window.showInformationMessage("ZingZao: wrote " + r.files.length + " files to .zing/contracts (JSON Schemas and models.py for Pydantic 2)."); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); } return; }
+      if (m.type === "h-observe" && cwd) {
+        if (!(await confirm("Learn habits?", "This adds a PostToolUse hook to .claude/settings.json. After each edit or shell command Claude Code runs a small script that counts repeated edits to the same file and repeated failing commands. It stores only file paths inside this folder and the program name of a command (never its arguments) in .zing/instincts.json, and calls no model. Strong habits appear in the Harness tab; nothing goes into your rules unless you press Add to rules.", "Add"))) return;
+        try { trail.installObserveHook(cwd); vscode.window.showInformationMessage("ZingZao: habit learning is on. Start a new Claude Code chat to use it."); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return await load("");
+      }
+      if (m.type === "h-promote" && cwd && typeof m.key === "string") {
+        const found = trail.instincts(cwd).find((x) => x.key === m.key);
+        if (!found || !(await confirm("Add this habit to the rules?", "This appends one line to CLAUDE.md, AGENTS.md and GEMINI.md inside a marked block, and logs a decision:\n\n" + found.suggestion, "Add"))) return;
+        try { trail.promoteInstinct(cwd, m.key, "you"); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return await load("");
+      }
+      if (m.type === "h-dismiss" && cwd && typeof m.key === "string") { trail.dismissInstinct(cwd, m.key); return await load(""); }
       if (m.type === "h-answer" && cwd && typeof m.id === "string") {
         const q = trail.questions(cwd).find((x) => x.id === m.id);
         const text = q && await vscode.window.showInputBox({ title: q.id + ": " + q.title, prompt: "Your answer. It is logged as a decision the agents can read.", ignoreFocusOut: true });
@@ -379,13 +531,34 @@ function open(context, deps) {
       }
       if (m.type === "h-release" && cwd && typeof m.id === "string") { try { trail.release(cwd, m.id, "", "released from the hub"); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); } return await load(""); }
       if (m.type === "h-wt-add" && cwd) {
-        const name = await vscode.window.showInputBox({ title: "Name for the agent workspace", prompt: "2 to 24 letters, digits or dashes, for example builder or reviewer.", ignoreFocusOut: true });
+        // Role, agent and name, then a workspace, then a new window that opens the agent with its instructions in the chat box.
+        const role = await vscode.window.showQuickPick([{ label: "Builder", description: "builds one item in its own workspace", id: "builder" }, { label: "Reviewer", description: "checks a builder's work in a fresh context; cannot edit code", id: "reviewer" }], { title: "What should this agent do?", ignoreFocusOut: true });
+        if (!role) return;
+        const agent = await vscode.window.showQuickPick([{ label: "Claude Code", id: "claude" }, { label: "Codex", id: "codex" }, { label: "Gemini", id: "gemini" }, { label: "Cline", id: "cline" }], { title: "Which coding agent?", ignoreFocusOut: true });
+        if (!agent) return;
+        let from;
+        if (role.id === "reviewer") {
+          const builders = trail.worktreeList(cwd);
+          const b = builders.length ? await vscode.window.showQuickPick(builders.map((w) => ({ label: w.name, description: w.branch + ", " + w.ahead + " commit(s)", branch: w.branch })), { title: "Review whose work? The reviewer starts from that branch.", ignoreFocusOut: true }) : null;
+          if (b) from = b.branch;
+        }
+        const name = await vscode.window.showInputBox({ title: "Name for this agent", value: role.id, prompt: "2 to 24 letters, digits or dashes. It signs everything this agent logs.", ignoreFocusOut: true });
         if (!name) return;
         try {
-          const r = trail.worktreeAdd(cwd, name);
-          const pick = await vscode.window.showInformationMessage("ZingZao: workspace " + r.name + " created on branch " + r.branch + ". Open it in a new window and start an agent there. Its trail commands write to this folder's trail.", "Open it");
-          if (pick) await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(r.dir), { forceNewWindow: true });
+          const r = trail.worktreeAdd(cwd, name, { from, agent: agent.id, role: role.id });
+          vscode.window.showInformationMessage("ZingZao: " + r.name + " is ready on branch " + r.branch + ". Opening it in a new window with " + agent.label + " and its instructions.");
+          await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(r.dir), { forceNewWindow: true });
         } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return await load("");
+      }
+      if (m.type === "h-enforce" && cwd) {
+        if (!(await confirm("Enforce the rules for Claude Code?", "This adds a PreToolUse hook to .claude/settings.json and turns on enforcement in .zing/harness.json. After that Claude Code cannot edit a file until it has claimed an item (node .zing/trail.js claim). A reviewer cannot edit code, and an agent in a workspace cannot edit outside it. Edits inside .zing and .claude are always allowed. No model is called. Only Claude Code supports this kind of hook; Codex, Gemini and Cline still rely on the rules text, the push gate and the merge checks. Turn it off by setting enforce.claims to false in .zing/harness.json.", "Enforce"))) return;
+        try { trail.installGuardHook(cwd); trail.setEnforce(cwd, true); vscode.window.showInformationMessage("ZingZao: rules are enforced for Claude Code. Start a new Claude Code chat to pick up the hook."); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return await load("");
+      }
+      if (m.type === "h-wt-merge" && cwd && typeof m.name === "string") {
+        if (!(await confirm("Merge this agent's branch?", "ZingZao first checks that the agent claimed an item and that a different agent logged a passing review after its last change. It then merges in a throwaway workspace, runs every gate on the merged result, and only if they all pass moves this folder's branch forward. If anything fails nothing is changed.", "Merge"))) return;
+        try { const r = await work("Checking and merging…", () => trail.worktreeMerge(cwd, m.name, "you")); vscode.window.showInformationMessage("ZingZao: merged " + r.branch + " (" + r.sha + "). Gates passed on the merged result."); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
         return await load("");
       }
       if (m.type === "h-wt-rm" && cwd && typeof m.name === "string") {

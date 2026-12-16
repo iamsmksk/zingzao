@@ -541,7 +541,7 @@ Tabs: **Harness** (loop, graph, gates, checks, work, agents, add-entry form, ent
 
 ### 10.2 Added after the original design
 
-- **Token-economy rules** from section 0 (deterministic before model, pointers before bodies, outcomes not transcripts, look up before search, caps and budgets): `ACTIVE.md` capped near 700 tokens, a rules block of about 350 tokens, a per-round token budget, a body limit of 400 words.
+- **Token-economy rules** from section 0 (deterministic before model, pointers before bodies, outcomes not transcripts, look up before search, caps and budgets): `ACTIVE.md` capped near 700 tokens, a rules block of about 390 tokens, a per-round token budget, a body limit of 400 words.
 - **Spec, follow-up, lookup, knowledge and review kinds**, spec coverage that counts only `impl` entries, overdue follow-ups, and a harness check against the nine components and three properties from the Claude Code agent-harness guide.
 - **Skills installed** for codebase knowledge (maintaining-codebase-knowledge, acquire-codebase-knowledge, explain-codebase, codebase-to-course), research (zing-research, perplexity-web-research, foundry-research) and the loop protocol (zing-harness).
 - **Push gate** (from the no-mistakes description): a git pre-push hook that runs every gate in `harness.json`, logs each result and blocks the push on failure. Deterministic, no model. Skip once with `ZING_SKIP_PUSHGATE=1 git push`.
@@ -551,7 +551,51 @@ Tabs: **Harness** (loop, graph, gates, checks, work, agents, add-entry form, ent
   - Creator-verifier independence is enforced: a `review` claim is refused for any agent that logged an `impl` referencing the item or held its build claim.
   - `question` entries: an agent that needs a human decision logs one and moves on; the hub shows *needs you*, `ACTIVE.md` shows "Needs the person", and answering logs a `decision` and closes the question.
   - Agent workspaces: one git worktree per agent under `.zing/worktrees/<name>` on branch `zing/<name>`. A `.zing/link.json` makes the trail commands inside a workspace write to the folder's single trail; `gate` and `prepush` run in the workspace; entries record the workspace's git revision. Removal keeps the branch and refuses with uncommitted changes. Merging is left to git.
+  - **Start an agent** (hub): role, agent and name; creates the workspace, opens it in a new window, opens that agent and places a fixed role prompt in its chat box through a one-shot `.zing/startup.json`. The reviewer's workspace starts from the builder's branch.
+  - **Merge** (from no-mistakes): refused without a build claim and a passing review from a different agent after the last `impl`; merged in a disposable worktree; every gate run on the merged result; the branch moves only by fast-forward to that checked commit.
+  - **Enforcement** (opt-in): a Claude Code `PreToolUse` hook calling `trail.js guard` refuses edits without a build claim, edits by review-only agents, and edits outside the agent's workspace. Fails open on its own errors. Claude Code only.
   - Instruction-size budget: the harness check warns when `CLAUDE.md`, `AGENTS.md` or `GEMINI.md` exceeds about 2000 tokens (Kun Chen's size-budgeted `AGENTS.md`).
+
+### 10.2b Added 2026-12-15: contracts, plan, habits, board, traces
+
+Researched first (sources in the chat that led to this; mostly secondary write-ups, not all verified against vendor docs): LangGraph supervisor and swarm patterns, Anthropic's long-running agent harness (feature list with a passes flag, progress file, one feature per session), the Claude Agent SDK (TypeScript: sub-agents, hooks, sessions), Claude Code agent teams (experimental, cost grows with team size), Everything Claude Code's instincts, agent-memory consolidation (importance, merge, decay, eviction), OpenTelemetry GenAI conventions with Langfuse, Pydantic AI durable execution.
+
+| Idea | Built as | Where |
+|---|---|---|
+| Typed contracts, Pydantic | One set of JSON-Schema style contracts in `trail.js` (`Contract`, `Entry`, request shapes) checked by a small validator; `contracts` exports JSON Schemas and a generated Pydantic 2 `models.py` with `read_trail()`. A test validates a real trail with those models. | `trail.js`, `.zing/contracts/` |
+| Long-horizon planning | `plan`, `plan add`, `plan next`: spec entries carrying a contract; an item passes only with implementation, passing gate after the last change and a review from a different agent. The guard keeps a claim inside the contract's files. | `trail.js` |
+| Instincts | `PostToolUse` hook counts edits per file and failing programs (never arguments); habits above a threshold are shown with a confidence and promoted to the rule files only on a button press. | `trail.js`, hub |
+| Memory optimisation | `compact`: one deterministic digest entry (counts, key decisions, bugs, reviews); nothing deleted; latest digest shown in `ACTIVE.md`. Importance and merging only; decay and eviction are not built. | `trail.js` |
+| REST API and UI | `serve`: localhost server, token on every `/api` call, host-name check, typed input, a browser board. Started by a hub button. | `trail.js`, hub |
+| Tracking | Optional OTLP/HTTP JSON span per entry (`gen_ai.agent.name`, trail ID and hash). Endpoint from `harness.json` or `ZING_OTLP_ENDPOINT`; headers from `ZING_OTLP_HEADERS`. Fire-and-forget. | `trail.js` |
+
+**Deliberately not built yet:** running agents from code (Agent SDK orchestrator, needs an API key and has a cost the owner must accept), a LangGraph or Pydantic AI sidecar for non-coding pipelines, durable execution engines, decay and eviction in memory, Langfuse-specific mapping beyond plain OTLP. **Unverified:** that a real Langfuse accepts these spans as sent (tested only against a local stand-in server), the exact fields Claude Code puts in `PostToolUse` payloads (failure detection assumes `is_error`, `success` or an exit code field), and whether the board's polling is enough for live use.
+
+### 10.2c Added 2026-12-16: agent swarm on LangGraph
+
+This closes the "running agents from code" and "LangGraph" items listed as not built in 10.2b. No API key was needed: Claude Code's headless mode (`claude -p`) runs on the existing login.
+
+| Part | Built as |
+|---|---|
+| Orchestration | `extension/swarm/swarm.py`: a LangGraph `StateGraph`. Fan-out with `Send` to three brainstormers, conditional edges for the test and review loops (at most two fixes), `interrupt()` for human approval. Planner and reviewer output is validated with Pydantic. |
+| Agents | One headless Claude Code call each, or a scripted practice runner. Read-only agents get Read/Glob/Grep; builder and bug fixer also get Edit/Write; none gets a shell. |
+| Isolation | Agents edit a temporary copy. Only the deployer writes to the project, after approval, and it refuses if a target file changed in the meantime. |
+| Tracking | Events appended to `.zing/swarm/<run>/events.jsonl`; on deploy an impl entry, a gate run and a review entry go into the trail. |
+| UI | *Agent swarm* tab in the hub: live graph, per-agent log, approval card with diff, stop, past runs. |
+
+**Verified:** five tests run the real graph (approve, reject, file edited meanwhile, stop, input checks); the hub's own message handlers were driven through deploy and approve; one end-to-end run with real Claude Code agents on the demo project finished in 34 s. **Not verified or not built:** the Codex and Gemini CLIs as runners, resuming a run after the window closes (the checkpointer is in memory), parallel builders, publishing to a server, macOS and Linux.
+
+### 10.2d Added in 0.37.0, from Kun Chen's repos
+
+Read: [firstmate](https://github.com/kunchenguid/firstmate), [no-mistakes](https://github.com/kunchenguid/no-mistakes), [treehouse](https://github.com/kunchenguid/treehouse), [lavish-axi](https://github.com/kunchenguid/lavish-axi). Ideas only; no code was copied.
+
+| Idea | From | Built as |
+|---|---|---|
+| Feedback on the output goes back to the agent | lavish-axi, no-mistakes | *Ask for changes* on the approval card: a third resume value of the LangGraph `interrupt()`, routed to the bug fixer, then tests, review and approval again. |
+| Judgement calls go to the human | no-mistakes (auto-fix vs ask-user findings) | `Review.decisions`, shown as *Decisions for you*. |
+| Evidence of testing with the result | firstmate, no-mistakes | Test command and output on the approval card; a folder with no test command is labelled *Not tested* and the reviewer is told. |
+
+Fit but not built: stall detection with a recovery step (firstmate), resuming a run from disk (firstmate), line-by-line comments on the diff (lavish-axi). treehouse's worktree leases overlap with the existing claims and workspaces.
 
 ### 10.3 Ideas considered and left out
 
@@ -563,17 +607,25 @@ Tabs: **Harness** (loop, graph, gates, checks, work, agents, add-entry form, ent
 | Automatic merging of agent branches | A wrong merge is costly and hard to undo; left to the person. |
 | Model routing and a task-graph engine (Kun Chen's notes) | `harness.json` already has a `model` field per node for the agent to read, but nothing routes or schedules automatically. Unverified value at this scale. |
 | Hermes runtime, search index, automatic skill drafting, model-driven reflection | See section 1c.3. |
+| Auto-sending the role prompt, or auto-starting agents in the background | The prompt is placed in the chat box and the person presses Enter; unattended agents were not wanted. |
+| Enforcement for Codex, Gemini and Cline | No hook point was verified for them; they rely on the rules text, the push gate and the merge checks. |
 
 ### 10.4 Verification of the shipped version
 
 | Check | Result |
 |---|---|
-| Automated tests | 113 JavaScript tests (trail, hub, demo, push gate, multi-agent) and the Python suite pass. |
+| Automated tests | 132 JavaScript tests (trail, hub, demo, push gate, multi-agent, merge, guard, activation, contracts, plan, instincts, compact, telemetry, REST) and the Python suite pass. |
 | Demo gate | First run fails on a real bug, second passes after the fix; the chain verifies; every trail ID cited in the demo's documents exists. |
 | Push gate with real git | A failing gate blocked a push to a local remote; the bypass and a passing gate allowed it. |
 | Claims | Conflicting claim refused; release frees it; a builder cannot claim a review of own work; a different agent can. |
+| Merge with real git | Refused with no review, with a self-review, with an unclaimed agent, with uncommitted changes and on conflict; merged when review and gates pass; main untouched and temp workspace removed when a gate fails. |
+| Guard hook | Called as a real subprocess with a Claude Code style JSON payload: exit 2 with a reason when unclaimed, exit 0 when claimed, exit 2 outside the workspace, exit 0 on garbage input. |
 | Workspaces with real git | Created a worktree; a claim and a gate run from inside it reached the main trail and ran in the workspace; removal refused with uncommitted changes. |
+| Agent buttons | In a folder that is not trusted, Claude Code, Codex and Cline are switched off by the editor, so their icons vanish. ZingZao now shows one status-bar button per agent and a trust notice; verified with a simulated editor only. |
+| Contracts and Pydantic | Generated `models.py` imported in Python (pydantic 2.13) loads a real trail, and rejects a bad contract and a bad claim. |
+| REST server | Real HTTP calls: 401 without or with a wrong token, 403 for another host name, typed input rejected with details, 409 on a claim conflict, state/entries/contracts endpoints, body limit. |
+| Telemetry | A local HTTP server received the span with the expected attributes and headers; a dead endpoint did not break logging. |
 | Hub UI | Rendered headlessly in Edge and checked in screenshots; page script syntax-checked. |
 | Fresh clone of the demo branch | `verify` reports a valid chain. |
 
-**Not tested:** the tabs inside the real ZingZao window (the new buttons *Start an agent workspace*, *Answer*, *Release* and *Add a push gate* use VS Code dialogs that were not exercised), Claude Code hooks firing in a live session, real agents obeying the claim rules, two real agents running at once, merging workspace branches, and anything on a second computer. Perplexity and foundry-research need API keys the owner must supply.
+**Not tested:** the tabs inside the real ZingZao window (the buttons *Start an agent*, *Merge*, *Enforce the rules*, *Answer*, *Release* and *Add a push gate* use VS Code dialogs that were not exercised), Claude Code hooks (including the guard's exit-code-2 refusal) firing in a live session, the startup note opening an agent in a new window, real agents obeying the claim rules, two real agents running at once, merging workspace branches, and anything on a second computer. Perplexity and foundry-research need API keys the owner must supply.

@@ -3,7 +3,7 @@
   "publisher": "zing",
   "displayName": "ZingZao",
   "description": "ZingZao: a coding tutor wrapper around VSCodium",
-  "version": "0.33.0",
+  "version": "0.37.0",
   "engines": {
     "vscode": "^1.106.0"
   },
@@ -143,6 +143,14 @@
       {
         "command": "zing.hubMenu",
         "title": "ZingZao: Agent hub quick menu"
+      },
+      {
+        "command": "zing.openClaude",
+        "title": "ZingZao: Open Claude Code"
+      },
+      {
+        "command": "zing.openCodex",
+        "title": "ZingZao: Open Codex"
       },
       {
         "command": "zing.openGemini",

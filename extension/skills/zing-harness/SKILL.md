@@ -23,10 +23,16 @@ Commands run from the project root. If `.zing/trail.js` is missing, tell the per
 5. **log**: close what is finished: `status <ID> done --note "evidence"`. Log the memory or chats you relied on as `memory` (`--ref mem:<id>`), skills you used with `--ref skill:<name>`, research with `--source <url>` and `--confidence`.
 6. **learn**: `stage learn`. If `repeats` lists something, propose one durable fix (test, lint rule, or a line in CLAUDE.md or AGENTS.md) and ask before adding it. Do not write or change skills on your own; propose them as a `followup`.
 
+## Long plans and contracts
+- `node .zing/trail.js plan` shows the plan; `plan next` gives the next unclaimed item with its contract (accept, gate, files). Take one item per session: claim it, build only inside its `files`, run its gate, log the `impl`, release. Do not mark it done yourself: it passes when the gate has passed since your last change and a different agent has logged a passing review.
+- End each session in a clean state: nothing left claimed, `ACTIVE.md` accurate, work committed.
+- Python tools can read the trail with the generated models in `.zing/contracts/models.py` (`read_trail()`).
+
 ## Several agents at once
 - **Claim before you start.** `node .zing/trail.js claim <SPC or FUP id> --by <your name>`. It is refused if another agent holds the item: pick another. `release <id> --by <your name>` when you finish or give up. `claims` lists who holds what; ACTIVE.md shows it too.
 - **Review from fresh eyes.** `claim <IMP or SPC id> --by <name> --role review` is refused for the agent that built the work. Do the review in a fresh context and log it with `add review ... --verdict pass|fail`.
-- **Own workspace.** If you were opened in `.zing/worktrees/<name>`, you are on branch `zing/<name>`; edit only there. The same `node .zing/trail.js` commands write to the shared trail, and `gate` runs in your workspace. Never switch to another agent's branch or edit its folder.
+- **Own workspace.** If you were opened in `.zing/worktrees/<name>`, you are on branch `zing/<name>`; edit only there. The same `node .zing/trail.js` commands write to the shared trail, and `gate` runs in your workspace. Commit on your branch. Never switch to another agent's branch or edit its folder. Do not merge: the person presses Merge, which needs your claim, a passing review from a different agent and passing gates.
+- **Refused edit.** If an edit is refused by the ZingZao guard, you have no build claim (claim an item) or you hold only a review claim (reviewers do not edit). Do not try to get around it.
 - **Ask, do not guess.** A choice only the person can make: `add question "..." --text "what it blocks"`, then continue with something else. When ACTIVE.md says "Needs the person", do not guess those. The person answers in the hub (or `answer <QST id> "text"`), which logs a decision.
 
 ## Stop rules

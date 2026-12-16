@@ -780,7 +780,7 @@ function geminiTerminal(args) {
   return term;
 }
 
-async function openAgent(id) {
+async function openAgent(id, quiet) {
   const agent = AGENTS[id];
   if (!agent) throw new Error("Unknown agent.");
   await store.globalState.update("zing.agent", id);
@@ -788,8 +788,13 @@ async function openAgent(id) {
   try {
     await vscode.commands.executeCommand(agent.open);
   } catch {
-    vscode.window.showInformationMessage(`ZingZao: ${agent.label} is not installed in this editor. Run setup again, or install its extension from the Extensions view.`);
+    if (quiet) return false;
+    if (!vscode.workspace.isTrusted) {
+      const pick = await vscode.window.showWarningMessage(`ZingZao: this folder is not trusted yet, so ${agent.label} and the other coding agents are switched off here. Trust the folder to turn them on.`, "Trust this folder");
+      if (pick) vscode.commands.executeCommand("workbench.trust.manage");
+    } else vscode.window.showInformationMessage(`ZingZao: ${agent.label} is not installed in this editor. Run setup again, or install its extension from the Extensions view.`);
   }
+  return true;
 }
 
 async function chooseAgent() {
@@ -1047,12 +1052,14 @@ function activate(context) {
     vscode.commands.registerCommand("zing.hub", () => showHubPanel(context)),
     vscode.commands.registerCommand("zing.hubMenu", openHub),
     // Claude Code and Codex put their own icons on the right. Gemini (a terminal) and Cline (left icon bar, hidden here) get a button each.
+    vscode.commands.registerCommand("zing.openClaude", () => openAgent("claude")),
+    vscode.commands.registerCommand("zing.openCodex", () => openAgent("codex")),
     vscode.commands.registerCommand("zing.openGemini", () => openAgent("gemini")),
     vscode.commands.registerCommand("zing.openCline", () => openAgent("cline")),
-    ...[["gemini", "$(sparkle) Gemini", 89], ["cline", "$(robot) Cline", 88]].map(([id, text, rank]) => {
+    // One status-bar button per agent, always there, so they never depend on a side bar being open in a new window.
+    ...[["claude", "$(comment-discussion) Claude Code", 93, "Open Claude Code"], ["codex", "$(code) Codex", 92, "Open Codex"], ["gemini", "$(sparkle) Gemini", 89, "Open Gemini CLI in a terminal"], ["cline", "$(robot) Cline", 88, "Open Cline (pick Gemini or any model inside it)"]].map(([id, text, rank, tip]) => {
       const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, rank);
-      item.text = text; item.tooltip = id === "gemini" ? "Open Gemini CLI in a terminal" : "Open Cline (pick Gemini or any model inside it)";
-      item.command = id === "gemini" ? "zing.openGemini" : "zing.openCline"; item.show(); return item;
+      item.text = text; item.tooltip = tip; item.command = { claude: "zing.openClaude", codex: "zing.openCodex", gemini: "zing.openGemini", cline: "zing.openCline" }[id]; item.show(); return item;
     }),
     vscode.commands.registerCommand("zing.connectSearch", connectProjectSearch),
     (() => { const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 90); item.text = "$(hubot) Agent hub"; item.tooltip = "Skills, chats, MCP servers and beads for Claude Code, Codex and Gemini"; item.command = "zing.hub"; item.show(); return item; })(),
@@ -1092,8 +1099,30 @@ function activate(context) {
     (async () => {
       await lessonsContext;
       await vscode.commands.executeCommand("workbench.view.explorer");
-      await openAgent(store.globalState.get("zing.agent", "claude"));
+      const id = store.globalState.get("zing.agent", "claude");
+      // The agent extensions may still be starting: try quietly, then once more, before saying anything.
+      if (await openAgent(id, true) === false) { await new Promise((r) => setTimeout(r, 3000)); await openAgent(id, true); }
+      // A workspace made by "Start an agent" leaves a note: open that agent with its role instructions in the chat box.
+      const folder = vscode.workspace.workspaceFolders[0].uri.fsPath, note = require("path").join(folder, ".zing", "startup.json");
+      let job = null;
+      try { job = JSON.parse(require("fs").readFileSync(note, "utf8")); require("fs").unlinkSync(note); } catch { job = null; }
+      if (job && AGENTS[job.agent] && typeof job.prompt === "string") {
+        await store.globalState.update("zing.agent", job.agent);
+        await new Promise((r) => setTimeout(r, 2500));
+        await sendToAgent(job.agent, { text: job.prompt });
+      }
     })().catch(() => {});
+    // A new folder opens in Restricted Mode until you trust it, and Claude Code, Codex and Cline are switched off there.
+    const warn = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 200);
+    warn.text = "$(shield) Folder not trusted: agents are off. Click to trust.";
+    warn.tooltip = "Claude Code, Codex and Cline do not run in a folder you have not trusted. Click, then press Trust.";
+    warn.command = "workbench.trust.manage";
+    warn.backgroundColor = new vscode.ThemeColor("statusBarItem.warningBackground");
+    if (!vscode.workspace.isTrusted) {
+      warn.show();
+      vscode.window.showWarningMessage("ZingZao: this folder is not trusted yet, so Claude Code, Codex and Cline are switched off here. Trust it to turn them on.", "Trust this folder").then((p) => p && vscode.commands.executeCommand("workbench.trust.manage"));
+    }
+    context.subscriptions.push(warn, vscode.workspace.onDidGrantWorkspaceTrust(() => { warn.hide(); openAgent(store.globalState.get("zing.agent", "claude"), true).catch(() => {}); }));
   } else if (zingRoot()) {
     follow(vscode.window.activeTextEditor);
     (async () => {
@@ -1108,6 +1137,6 @@ function activate(context) {
   }
 }
 
-function deactivate() { if (conn && conn.child) conn.child.kill(); }
+function deactivate() { require("./swarm").stopAll(); if (conn && conn.child) conn.child.kill(); }
 
 module.exports = { activate, deactivate };

@@ -37,7 +37,12 @@ async function create(dir) {
   log("research", "Build list items with textContent, not innerHTML", { text: "textContent inserts text without parsing it as HTML, so typed text cannot inject markup. Chosen for the page.", sources: ["https://developer.mozilla.org/en-US/docs/Web/API/Node/textContent"], confidence: "high", node: "plan" });
   log("memory", "Earlier lesson: keep logic out of the page", { text: "Example reference. In real use this points at a claude-mem note or an earlier chat you relied on.", refs: ["mem:demo-example"], node: "plan" });
   log("decision", "Logic in todo.js, the page only draws", { text: "Chosen over putting everything in index.html: testable with node --test, and the page stays tiny.", refs: ["IDEA-0001", "RES-0001", "MEM-0001"], node: "plan" });
-  ["Add a todo", "Mark a todo done or not done", "Remove a todo", "Show the list in a web page"].forEach((t) => log("spec", t, { text: "Part of the todo page spec.", node: "plan" }));
+  // Each spec part is a plan item with a contract: what proves it, which gate, which files it may touch. It passes only when the proof exists.
+  [["Add a todo", ["adding text creates an open item", "empty text is refused"], ["todo.js", "tests/**"], "tests"],
+   ["Mark a todo done or not done", ["toggling twice returns to not done"], ["todo.js", "tests/**"], "tests"],
+   ["Remove a todo", ["removing an id leaves the others"], ["todo.js", "tests/**"], "tests"],
+   ["Show the list in a web page", ["the page shows, adds, ticks and removes items in a browser"], ["index.html"], null]]
+    .forEach(([t, acceptance, files, gate]) => trail.addPlanItem(dir, { title: t, text: "Part of the todo page spec.", by, contract: { acceptance, files, ...(gate ? { gate } : {}) } }));
 
   // build, with a bug. Two agents work here: "builder" builds, "reviewer" checks later. Each takes items with a claim first.
   trail.setStage(dir, "build", by);
@@ -67,7 +72,7 @@ async function create(dir) {
   ["SPC-0001", "SPC-0002", "SPC-0003", "SPC-0004"].forEach((id) => trail.release(dir, id, "builder", "built and handed over"));
   trail.setStage(dir, "verify", by);
   trail.claim(dir, "IMP-0002", "reviewer", "review"); trail.claim(dir, "IMP-0003", "reviewer", "review");
-  log("review", "SPC-0001 to SPC-0003 are covered by tests: pass", { text: "Each part has a test that ran and passed in GATE-0002 (add, empty text, toggle both ways, remove).", by: "reviewer", verdict: "pass", refs: ["GATE-0002", "file:tests/todo.test.js"], node: "verify" });
+  log("review", "SPC-0001 to SPC-0003 are covered by tests: pass", { text: "Each part has a test that ran and passed in GATE-0002 (add, empty text, toggle both ways, remove).", by: "reviewer", verdict: "pass", refs: ["GATE-0002", "id:SPC-0001", "id:SPC-0002", "id:SPC-0003", "file:tests/todo.test.js"], node: "verify" });
   log("review", "SPC-0004 the page works in a browser: fail", { text: "No test opens index.html. It was checked by reading only, so this part is not proven.", by: "reviewer", verdict: "fail", refs: ["IMP-0003", "file:index.html"], node: "verify" });
   log("followup", "Open index.html in a browser and click through it", { by: "reviewer", text: "Add, tick, untick, remove.", from: "REV-0002", due: inDays(3), node: "verify" });
 

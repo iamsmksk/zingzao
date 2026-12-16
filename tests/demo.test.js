@@ -22,6 +22,8 @@ test("the demo builds a verified trail where the gate fails once and then passes
   assert.deepStrictEqual(w.followups.map((f) => f.id).sort(), ["FUP-0001", "FUP-0002"]);
   assert.deepStrictEqual(w.bugs, []);
   assert.deepStrictEqual(trail.claims(dir), []);
+  const pl = trail.plan(dir); assert.strictEqual(pl.total, 4); assert.deepStrictEqual(pl.items.map((x) => x.passes), [true, true, true, false]);
+  assert.match(pl.items[3].why.join(), /no passing review/);
   assert.deepStrictEqual(trail.questions(dir).map((q) => q.id), ["QST-0002"]);
   assert.match(trail.activeText(dir), /Needs the person \(1\)/);
   assert.deepStrictEqual([...new Set(trail.list(dir, { limit: 1000 }).map((e) => e.by))].sort(), ["builder", "demo", "reviewer", "you", "zingzao"]);
