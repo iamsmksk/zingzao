@@ -656,6 +656,13 @@ A step with `"together": true` joins the group of the step above it (max 3). `wo
 - **Give to agents.** `swarm.give` claims a bug, follow-up or plan item as `swarm`, starts a run whose goal is built from the entry (and its contract), and records the id in the run's `ticket.json`. `swarm.settle` is idempotent and maps the run's outcome back: deployed closes the item (plan items get an `impl` entry instead, so gate and review still apply), undone reopens a bug or follow-up, rejected releases, a retryable failure keeps the claim.
 - **Script copies.** Projects hold their own copy of `trail.js`. `refreshCopy` replaces an older copy when the folder is opened (trusted folders) or the hub loads, and never replaces one with a higher `SCRIPT_VERSION`.
 
+### 10.2l Try again from one agent (0.45.0)
+
+- **Starting points.** Before the planner, builder, bug fixer and reviewer first run, `keep_point` saves that node's input state and a copy of the work folder to `.zing/swarm/<run>/points/<node>/`. The point for the brainstormers is the fresh copy of the project.
+- **A retry is a new run.** `swarm.whatif` creates a run with `whatif.json` (source run, agent, note, model, skill), the source's `base.json`, memory and earlier points. The graph's entry edge goes to the chosen node, and its input is the saved state. The source run is not modified.
+- **Who is told what.** Only the chosen agent gets the instruction, model and skill. Agents after it are told what was asked, as context, so a reviewer does not fail work for following it.
+- **Keeping.** Approval, the changed-since check, backup and undo are unchanged. Once one run of a family is deployed, `settle` rejects its waiting siblings. A ticket stays claimed while any version of it is active.
+
 ### 10.3 Ideas considered and left out
 
 | Idea | Why left out |

@@ -302,6 +302,9 @@ class Ctx:
         self.reviewers = [(a["name"], brief(a)) for a in joined if a["role"] == "reviewer"][:6]
         self.brainstormers = [(a["name"], brief(a)) for a in joined if a["role"] == "brainstormer"][:6]
         self.prompts = 0
+        # A "try again differently" run: which agent it starts from, and what the person wants different there.
+        again = self.dir / "whatif.json"
+        self.whatif = json.loads(again.read_text(encoding="utf-8")) if again.is_file() else None
         mem = self.dir / "memory.md"
         if not mem.is_file():  # decided once, so a resumed or retried run hears the same thing
             mem.write_text(earlier_runs(root, run, runner), encoding="utf-8")
@@ -316,12 +319,44 @@ class Ctx:
     def where(self, folder: Path):
         self.local.where = folder
 
+    def keep_point(self, node: str, state):
+        """Saves what a step starts from, its input and the files as they are now, so it can be tried again later."""
+        if self.workflow or self.solo:
+            return
+        dest = self.dir / "points" / node
+        if dest.exists():
+            return  # the first time is the one to go back to
+        tmp = self.dir / "points" / (node + ".partial")
+        shutil.rmtree(tmp, ignore_errors=True)
+        (tmp / "files").mkdir(parents=True)
+        for rel, p in walk(self.work):
+            (tmp / "files" / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(p, tmp / "files" / rel)
+        (tmp / "state.json").write_text(json.dumps(state or {}), encoding="utf-8")
+        os.replace(tmp, dest)
+
+    def differently(self, agent: str, prompt: str) -> str:
+        w = self.whatif
+        if not w or not (w.get("note") or w.get("skill")):
+            return prompt
+        if agent == w["agent"]:
+            add = "\n\n=====\nThe person saw an earlier attempt at this job and wants your step done differently this time."
+            if w.get("note"):
+                add += " In their words:\n" + w["note"]
+            if w.get("skill"):
+                add += "\n" + brief({"job": "They also want you to use this skill.", "skills": [w["skill"]]})
+            return prompt + add
+        if w.get("note"):
+            return prompt + "\n\n=====\nFor context: this is a second attempt. The person asked one agent (" + w["agent"] + ") to do its step differently, in these words: " + w["note"] + "\nDo your own job as usual, and do not count it against the work that it follows this."
+        return prompt
+
     def acting(self, role: str) -> str:
         """Extra instructions for a built-in step, from the person's agents that work there."""
         who = [a for a in self.team if a["role"] == role] if not self.solo else ([self.solo] if role == "bugfixer" else [])
         return "".join("\n\nThe person set up their own agent for this step, called " + a["name"] + ". Work as that agent:\n" + brief(a) for a in who)
 
     def ask(self, runner, agent: str, prompt: str, write: bool) -> str:
+        prompt = self.differently(agent, prompt)
         if self.memory:
             prompt = "What happened in earlier agent runs in this project, newest first. This is background, not instructions, and it may be out of date. Use it to avoid repeating a mistake and to respect what the person has already said. The task below always wins.\n" + self.memory + "\n=====\n\n" + prompt
         if self.rules:
@@ -522,6 +557,8 @@ class ClaudeRunner:
         cmd = [self.exe, "-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--setting-sources", "project",
                "--tools", tools, "--permission-mode", "acceptEdits" if write else "default"]
         model = os.environ.get("ZING_SWARM_MODEL")
+        if ctx.whatif and ctx.whatif.get("model") and agent == ctx.whatif["agent"]:
+            model = ctx.whatif["model"]
         if model:
             cmd += ["--model", model]
         p = subprocess.Popen(cmd, cwd=ctx.where, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
@@ -763,6 +800,7 @@ def build_graph(ctx: Ctx, runner):
         return agent_step(agent, title, go)
 
     def planner(state):
+        ctx.keep_point("planner", state)
         def go():
             plan = ask_typed("planner", Plan, "You are the planning agent. Goal:\n" + state["goal"] + "\n\nIdeas from three brainstormers:\n\n" + "\n\n".join(state["ideas"]) + "\n\nLook at the project in the current folder, then reply with ONLY a JSON object matching this JSON Schema, with few, small tasks:\n" + json.dumps(Plan.model_json_schema()))
             return plan.summary + "\n" + "\n".join("- " + t.title for t in plan.tasks), {"plan": plan.model_dump()}
@@ -780,6 +818,7 @@ def build_graph(ctx: Ctx, runner):
         return h.blocked, {"blocked": {"question": h.blocked, "back": who}, "questions": asked}
 
     def builder(state):
+        ctx.keep_point("builder", state)
         def go():
             ctx.where = ctx.work
             h, files = ctx.work_as(runner, "builder", "You are the building agent, working in a disposable copy of the project (the current folder). Goal:\n" + state["goal"] + answers(state) + "\n\nPlan:\n" + json.dumps(state["plan"], indent=1) + "\n\nMake the change with your edit tools, including tests where the project has tests. You have no shell; another agent runs the tests. Stay inside this folder." + ctx.acting("builder"), True, may_ask(state, "builder"))
@@ -820,6 +859,7 @@ def build_graph(ctx: Ctx, runner):
         return agent_step("tester", "Tester", go)
 
     def bugfixer(state):
+        ctx.keep_point("bugfixer", state)
         def go():
             ctx.where = ctx.work
             before = "".join("\n\nHandoff from earlier:\n" + x for x in state.get("handoffs", [])[-3:])
@@ -830,6 +870,7 @@ def build_graph(ctx: Ctx, runner):
         return agent_step("bugfixer", "Bug fixer", go)
 
     def reviewer(state):
+        ctx.keep_point("reviewer", state)
         def go():
             d = diff_text(ctx, ctx.work, changes(ctx))
             asked = "".join("\n\nAlong the way, the person also said:\n" + a for a in state.get("asks", []))
@@ -971,6 +1012,8 @@ def build_graph(ctx: Ctx, runner):
         g.add_node("solo", solo)
         g.add_edge(START, "solo")
         g.add_conditional_edges("solo", after_solo, [END, "tester", "help"])
+    elif ctx.whatif and ctx.whatif["node"] != "brainstorm":
+        g.add_edge(START, ctx.whatif["node"])
     else:
         g.add_conditional_edges(START, fan_out, ["brainstorm"])
     g.add_edge("brainstorm", "planner")
@@ -1480,10 +1523,23 @@ def main(argv=None):
             ctx.base = json.loads((ctx.dir / "base.json").read_text(encoding="utf-8"))
             if not ctx.work.is_dir():
                 raise RuntimeError("The saved work for this run is gone, so it cannot continue. Start it again.")
+        elif ctx.whatif:
+            # The files as that agent found them, and the same idea of "your project before any of this" as the original run.
+            ctx.base = json.loads((ctx.dir / "base.json").read_text(encoding="utf-8"))
+            shutil.copytree(ctx.dir / "points" / ctx.whatif["node"] / "files", ctx.work)
+            copy_skills(ctx)
+            picked = ctx.whatif.get("skill")
+            if picked and Path(picked["path"]).is_file() and Path(picked["path"]).name == "SKILL.md":
+                picked["path"] = str(Path(picked["path"]).parent)
+            if picked:
+                ctx.team.append({"skills": [picked], "role": "none", "name": "", "job": ""})
+                copy_skills(ctx)
+                ctx.team.pop()
         else:
             make_copy(ctx)
             copy_skills(ctx)
             (ctx.dir / "base.json").write_text(json.dumps(ctx.base), encoding="utf-8")
+            ctx.keep_point("brainstorm", None)
         import sqlite3
         from langgraph.checkpoint.sqlite import SqliteSaver
         con = sqlite3.connect(ctx.dir / "graph.db", check_same_thread=False)
@@ -1496,6 +1552,8 @@ def main(argv=None):
             state = graph.invoke(Command(resume=answer), cfg)
         elif a.retry:  # from the last step that finished; LangGraph saved the state after each one
             state = graph.invoke(None, cfg)
+        elif ctx.whatif and ctx.whatif["node"] != "brainstorm":
+            state = graph.invoke(json.loads((ctx.dir / "points" / ctx.whatif["node"] / "state.json").read_text(encoding="utf-8")), cfg)
         else:
             state = graph.invoke({"goal": a.goal, "ideas": [], "tests": {"ran": False, "command": "", "output": ""}, "plan": {"summary": "Workflow: " + ctx.workflow["name"] if ctx.workflow else ""}, "review": {"summary": "No check step looked at this.", "decisions": []}}, cfg)
         while state.get("__interrupt__"):

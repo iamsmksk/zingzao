@@ -92,6 +92,12 @@ Start typing a task in the **Agent swarm** tab and a line appears under the box 
 2. Find an open follow-up or bug and press **Give to agents**. Pick **Practice agents** to try it for free.
 3. Watch them work, then approve or reject. Back in the Harness tab, see what happened to the item.
 
+### Try the same task two ways
+
+1. Open the Agent hub, the **Agent swarm** tab, and press **Run the demo (free)**.
+2. When it waits for you, click **Builder** in the graph. Write what should be different and press **Try again**.
+3. Compare the two versions and press **Keep this** on one. (Practice agents are scripted, so both versions will look alike. Use real agents to see your sentence change the code.)
+
 ### Try a race
 
 In **New workflow** choose **race two ideas**, save it and run it with **Practice agents**. Two prototypes are made at the same time and you pick one. At the end the tests and two checks run at the same time.

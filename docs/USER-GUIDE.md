@@ -225,6 +225,19 @@ Any think, prototype, build or check step can be given to one of your agents, wi
 - **Team build** is a workflow step for big jobs. It splits the work into up to four parts and runs a builder for each at the same time, every one in its own copy. Their work is then put together for the usual tests and your approval. If two builders changed the same file, the second does its part again on top of the first. If one builder fails, Retry reruns only that one. Start from the *big job* template. It uses more of your plan than a single builder.
 - **Memory between runs.** Agents are told, in a few lines, what happened in earlier runs in this project: what you asked to have changed, what you rejected or undid, your answers to their questions, what a try-out found, and tests that failed. You can read exactly what they were told under *What the agents were told about earlier runs*. It comes from the run history in `.zing/swarm/`, stays on your computer, and practice runs and real runs do not share it.
 
+**Trying one agent again, differently** (added in 0.45.0).
+
+When the agents have finished, click any agent in the graph in the Agent swarm tab.
+
+1. **What it was told, word for word** shows the exact message that agent was sent.
+2. Write what should be different, for example `keep it simple, I am a beginner`, and press **Try again**. That agent and everyone after it run again. The agents before it keep their work.
+3. Both versions appear under **Compare the versions**, with the lines changed, the tests, the reviewer and the code.
+4. Press **Keep this** on the one you like. It is added to your project and the others are turned down.
+
+Under **Advanced** you can also give that one agent a different model or an extra skill. **Run it again unchanged** repeats the step with nothing changed, which shows you how much differs by luck alone.
+
+If a version is already in your project, press **Undo this run** first. This works on normal swarm runs started with 0.45.0 or newer, not yet on workflows or single agents.
+
 **Giving a ticket to the agents** (added in 0.44.0).
 
 Open the Harness tab. Every open bug, follow-up and plan item has a **Give to agents** button.

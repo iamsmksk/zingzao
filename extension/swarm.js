@@ -60,6 +60,55 @@ function start(root, goal, runner, env = {}, opts = {}) {
   return { id, child: launch(root, id, ["--runner", runner, "--goal=" + goal], env) };
 }
 
+// "Try again differently": a new run that starts at one agent of an earlier run, from what that agent started with then.
+const AGAIN = { "brainstorm-simple": "brainstorm", "brainstorm-user": "brainstorm", "brainstorm-risk": "brainstorm", planner: "planner", builder: "builder", bugfixer: "bugfixer", reviewer: "reviewer" };
+const MODELS = ["", "haiku", "sonnet", "opus"];
+function whatif(root, from, ask, env = {}, home = os.homedir()) {
+  const r = read(root, from);
+  const agent = String(ask.agent || "");
+  if (!Object.prototype.hasOwnProperty.call(AGAIN, agent)) throw new Error("That is not an agent you can try again.");
+  const node = AGAIN[agent], note = String(ask.note || "").trim().slice(0, 4000), model = String(ask.model || "");
+  if (!MODELS.includes(model)) throw new Error("Pick one of the models in the list.");
+  if (r.workflow || r.solo) throw new Error("Trying again from one agent works on normal swarm runs, not on workflows or single agents yet.");
+  if (r.status === "deployed") throw new Error("This version is already in your project. Press Undo this run first, then try again.");
+  if (list(root).some((x) => ["starting", "running"].includes(x.status))) throw new Error("Agents are working in this folder right now. Wait for them to finish first.");
+  const family = r.whatif ? r.whatif.root : from;
+  if (list(root).some((x) => x.active && (x.whatif ? x.whatif.root : x.id) !== family)) throw new Error("Another run is waiting for your answer. Approve or reject it first.");
+  const src = path.join(root, ".zing", "swarm", from), points = path.join(src, "points"), at = path.join(points, node);
+  if (!fs.existsSync(path.join(at, "state.json"))) throw new Error("This run has no saved starting point for that agent (it may be from an older ZingZao, or that agent never ran). Run the task once more and you can try it from there.");
+  let skill = null;
+  if (ask.skill) {
+    const found = require("./hub").listSkills(home, root).find((x) => x.name === ask.skill);
+    if (!found || !found.file) throw new Error("The skill " + ask.skill + " is not installed on this computer.");
+    skill = { name: found.name, path: found.file };
+  }
+  if (!ask.again && !note && !model && !skill) throw new Error("Write what should be different first.");
+  if (!ready()) throw new Error("LangGraph is not set up yet. Press Set up LangGraph first.");
+  if (r.ticket && !trail.claims(root).some((c) => c.target === r.ticket && c.role === "build" && c.by === "swarm")) trail.claim(root, r.ticket, "swarm"); // throws if someone else has it by now
+  const id = "run-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6);
+  const dir = path.join(root, ".zing", "swarm", id);
+  fs.mkdirSync(path.join(dir, "points"), { recursive: true });
+  for (const f of ["agents.json", "base.json", "memory.md"]) fs.copyFileSync(path.join(src, f), path.join(dir, f));
+  // Its own starting point and the ones before it come along, so this version can be tried again too.
+  const made = (n) => fs.statSync(path.join(points, n, "state.json")).mtimeMs;
+  for (const n of fs.readdirSync(points)) {
+    if (!n.endsWith(".partial") && fs.existsSync(path.join(points, n, "state.json")) && made(n) <= made(node)) fs.cpSync(path.join(points, n), path.join(dir, "points", n), { recursive: true, preserveTimestamps: true });
+  }
+  if (r.ticket) fs.writeFileSync(path.join(dir, "ticket.json"), JSON.stringify({ id: r.ticket, settled: "" }));
+  fs.writeFileSync(path.join(dir, "whatif.json"), JSON.stringify({ from, root: family, agent, node, note, model, skill }, null, 1));
+  return { id, child: launch(root, id, ["--runner", r.runner, "--goal=" + r.goal], env) };
+}
+
+// What one agent was told, word for word: the last prompt it was sent in that run.
+function told(root, id, agent) {
+  if (!RUN_ID.test(id)) throw new Error("Bad run id.");
+  const dir = path.join(root, ".zing", "swarm", id, "prompts"), tail = "-" + String(agent).replace(/:/g, "-") + ".txt";
+  let names = [];
+  try { names = fs.readdirSync(dir).filter((f) => /^\d+-/.test(f) && f.slice(f.indexOf("-")) === tail); } catch (_) {}
+  names.sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
+  return names.length ? fs.readFileSync(path.join(dir, names[names.length - 1]), "utf8").slice(0, 120000) : "";
+}
+
 // Hands an open bug, follow-up or plan item from the trail to the swarm. The ticket is claimed first, so no other agent takes it.
 function give(root, ticket, runner, env = {}, opts = {}) {
   const e = trail.get(root, ticket);
@@ -81,6 +130,13 @@ function settle(root) {
   const home = path.join(root, ".zing", "swarm");
   let names = [], changed = false;
   try { names = fs.readdirSync(home).filter((n) => RUN_ID.test(n)).sort(); } catch (_) { return false; }
+  // Once one version of a task has been added, the other versions still waiting for an answer are turned down.
+  const all = list(root), familyOf = (x) => (x.whatif ? x.whatif.root : x.id);
+  const kept = new Set(all.filter((x) => x.status === "deployed").map(familyOf));
+  for (const x of all) {
+    if (x.status !== "waiting" || x.workflow || !kept.has(familyOf(x)) || fs.existsSync(path.join(home, x.id, "decision.json"))) continue;
+    try { decide(root, x.id, "reject"); changed = true; } catch (_) {}
+  }
   for (const run of names) {
     const file = path.join(home, run, "ticket.json");
     let t; try { t = JSON.parse(fs.readFileSync(file, "utf8")); } catch (_) { continue; }
@@ -99,7 +155,8 @@ function settle(root) {
     } else if (["rejected", "gave-up", "finished", "answered"].includes(r.status) || (["failed", "stopped"].includes(r.status) && !r.canRetry)) {
       outcome = r.status;
     } else continue;
-    if (trail.claims(root).some((c) => c.target === e.id && c.role === "build" && c.by === "swarm")) trail.release(root, e.id, "swarm", "agent run " + run + ": " + outcome);
+    const stillOn = list(root).some((x) => x.id !== run && x.ticket === e.id && x.active);
+    if (!stillOn && trail.claims(root).some((c) => c.target === e.id && c.role === "build" && c.by === "swarm")) trail.release(root, e.id, "swarm", "agent run " + run + ": " + outcome);
     fs.writeFileSync(file, JSON.stringify({ id: t.id, settled: outcome }));
     changed = true;
   }
@@ -136,7 +193,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 function read(root, id) {
   if (!RUN_ID.test(id)) throw new Error("Bad run id.");
   const dir = path.join(root, ".zing", "swarm", id);
-  const r = { id, goal: "", runner: "", status: "starting", error: "", errorKind: "", retryable: false, memory: "", ticket: "", agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
+  const r = { id, goal: "", runner: "", status: "starting", error: "", errorKind: "", retryable: false, memory: "", ticket: "", whatif: null, points: [], stats: null, agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
   let raw = "";
   try { raw = fs.readFileSync(path.join(dir, "events.jsonl"), "utf8"); } catch (_) {}
   const open = {};
@@ -174,6 +231,14 @@ function read(root, id) {
   r.canRetry = !r.active && !!r.workDir && fs.existsSync(path.join(r.workDir)) && fs.existsSync(path.join(dir, "graph.db")) && fs.existsSync(path.join(dir, "base.json"))
     && ((r.status === "failed" && r.retryable) || (r.status === "stopped" && !r.agents.some((a) => a.agent === "deployer")));
   try { r.ticket = JSON.parse(fs.readFileSync(path.join(dir, "ticket.json"), "utf8")).id; } catch (_) {}
+  try { r.whatif = JSON.parse(fs.readFileSync(path.join(dir, "whatif.json"), "utf8")); if (r.whatif.skill) r.whatif.skill = { name: r.whatif.skill.name }; } catch (_) {}
+  try { r.points = fs.readdirSync(path.join(dir, "points")).filter((n) => !n.endsWith(".partial")); } catch (_) {}
+  try {
+    const d = fs.readFileSync(path.join(dir, "changes.diff"), "utf8"), lines = d.split("\n");
+    r.stats = { added: lines.filter((l) => l[0] === "+" && !l.startsWith("+++ after/")).length, removed: lines.filter((l) => l[0] === "-" && !l.startsWith("--- before/")).length, diff: d.slice(0, 40000), review: "" };
+    const rv = r.agents.filter((a) => a.agent === "reviewer" && a.status === "done").pop();
+    if (rv) r.stats.review = rv.summary;
+  } catch (_) {}
   r.hasResult = fs.existsSync(r.resultDir);
   r.canUndo = !r.active && r.status !== "undone" && fs.existsSync(path.join(dir, "backup", "manifest.json"));
   if (r.approval) { try { r.diff = fs.readFileSync(path.join(dir, "changes.diff"), "utf8").slice(0, 60000); } catch (_) {} }
@@ -246,4 +311,4 @@ function stop(id) {
 
 function stopAll() { for (const id of [...children.keys()]) { try { stop(id); } catch (_) {} } }
 
-module.exports = { ready, install, draft, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };
+module.exports = { ready, install, draft, whatif, told, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };

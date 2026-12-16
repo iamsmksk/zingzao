@@ -41,9 +41,11 @@ svg .sub{opacity:.65;font-size:10px}
 .node{fill:var(--vscode-button-secondaryBackground,#3a3d41);stroke:var(--vscode-panel-border,#666);stroke-width:1;cursor:pointer}
 .node.sel{stroke:#e6a700;stroke-width:2}
 .node.cur{stroke:var(--vscode-textLink-foreground,#3794ff);stroke-width:3}
-.node.good{fill:#142D24}.node.good:not(.sel):not(.cur){stroke:#39775A}.node.good ~ text{fill:#e6f0ea}.node.fail{fill:#c6282877}
+.node.good{fill:#142D24}.node.good:not(.sel):not(.cur){stroke:#39775A}.node.good ~ text{fill:#e6f0ea}.node.fail{fill:#2D1618}.node.fail:not(.sel):not(.cur){stroke:#7A3B40}.node.fail ~ text{fill:#f0e4e5}
 .edge{stroke:var(--vscode-foreground,#ccc);opacity:.55;fill:none;stroke-width:1.5}
 .chip{padding:3px 9px;font-size:12px}
+.versions{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}.versions .card{margin:6px 0;border-color:var(--vscode-panel-border,#555)}.versions .card.here{border-color:#39775A}.versions .big{font-size:15px}
+.try{border-color:#39775A}.try select{margin:4px 6px 0 0}
 .node.missing{stroke-dasharray:4 3;opacity:.75}
 .warn{color:#e6a700}.row.bad{color:#f44336}
 .edge.dyn{stroke-dasharray:5 4}
@@ -279,6 +281,68 @@ function swClass(run, id) {
   if (a.status === "working") return "node work";
   if (a.status !== "done" || a.summary.indexOf("Tests fail") === 0 || a.summary.indexOf("Changes requested") === 0) return "node fail";
   return "node good";
+}
+let swTry = { note: "", model: "", skill: "", adv: false }, swTold = { key: "", text: "" }, swToldOpen = "";
+const SW_AGAIN = { "brainstorm-simple": "brainstorm", "brainstorm-user": "brainstorm", "brainstorm-risk": "brainstorm", planner: "planner", builder: "builder", bugfixer: "bugfixer", reviewer: "reviewer" };
+const SW_AFTER = { brainstorm: "All three brainstormers and everyone after them run again.", planner: "The brainstormers keep their ideas. The planner and everyone after it run again.", builder: "The plan stays the same. The builder and everyone after it run again.", bugfixer: "The builder's code stays as it was. The bug fixer and everyone after it run again.", reviewer: "The code stays exactly the same. Only the reviewer runs again." };
+function swTryPanel(run) {
+  const node = SW_NODES.find((n) => n[0] === swAgent), name = node ? node[1] + " (" + node[2] + ")" : swAgent;
+  const key = run.id + " " + swAgent, box = el("div", { className: "card try" }, el("b", { textContent: name }));
+  if (!SW_AGAIN[swAgent]) {
+    box.append(el("div", { className: "hstat", textContent: swAgent === "tester" ? "The tester is not an AI: it only runs your test command, so there is nothing to tell it. To change what gets tested, try the builder again." : "The deployer is not an AI: it only copies approved files into your project." }));
+    return box;
+  }
+  if (swLast(run, swAgent)) {
+    const d = el("details", {}, el("summary", { textContent: "What it was told, word for word" }), el("pre", { className: "diff", textContent: swTold.key === key ? swTold.text || "Nothing was saved for this agent." : "Reading…" }));
+    d.open = swToldOpen === key;
+    d.ontoggle = () => {
+      if (d.open) { swToldOpen = key; if (swTold.key !== key) send({ type: "s-told", id: run.id, agent: swAgent }); }
+      else if (swToldOpen === key) swToldOpen = "";
+    };
+    box.append(d);
+  }
+  const why = ["starting", "running"].indexOf(run.status) >= 0 ? "You can try this agent again as soon as the agents have finished."
+    : run.status === "deployed" ? "This version is already in your project. Press Undo this run first, then you can try this agent again."
+    : run.points.indexOf(SW_AGAIN[swAgent]) < 0 ? (swAgent === "bugfixer" ? "The bug fixer was not needed in this run, so there is nothing to try again here." : "This run has no saved starting point for this agent (it may be from before this update). Run the task once more and you can try it from here.") : "";
+  if (why) { box.append(el("div", { className: "hstat", textContent: why })); return box; }
+  const note = el("textarea", { value: swTry.note, placeholder: "What should be different? For example: keep it simple, I am a beginner" });
+  note.oninput = () => { swTry.note = note.value; };
+  const model = el("select", {}, ...[["", "Same model"], ["haiku", "Haiku: fastest"], ["sonnet", "Sonnet: balanced"], ["opus", "Opus: strongest"]].map(([v, t]) => el("option", { value: v, textContent: t })));
+  model.value = swTry.model; model.onchange = () => { swTry.model = model.value; };
+  const names = ((data && data.skills) || []).map((x) => x.name);
+  const skill = el("select", {}, el("option", { value: "", textContent: "No extra skill" }), ...names.map((x) => el("option", { value: x, textContent: x })));
+  skill.value = swTry.skill; skill.onchange = () => { swTry.skill = skill.value; };
+  const adv = el("details", {}, el("summary", { textContent: "Advanced: model and skill for this agent" }), el("div", {}, model, skill));
+  adv.open = swTry.adv; adv.ontoggle = () => { swTry.adv = adv.open; };
+  box.append(el("div", { className: "hstat", textContent: "Try this step again differently. " + SW_AFTER[SW_AGAIN[swAgent]] + " This version is kept, so you can compare the two." }), note, adv,
+    el("div", { className: "bar" },
+      el("button", { className: "on", textContent: "Try again", onclick: () => send({ type: "s-whatif", id: run.id, agent: swAgent, note: swTry.note, model: swTry.model, skill: swTry.skill }) }),
+      el("button", { textContent: "Run it again unchanged", title: "AI answers a little differently every time. This shows you how much changes by luck alone.", onclick: () => send({ type: "s-whatif", id: run.id, agent: swAgent, again: true }) })));
+  return box;
+}
+function swVersions(run) {
+  const of = (x) => (x.whatif ? x.whatif.root : x.id);
+  const all = sw.runs.filter((x) => of(x) === of(run)).sort((a, b) => (a.started || 9e12) - (b.started || 9e12));
+  if (all.length < 2) return "";
+  return el("div", {}, el("h3", { textContent: "Compare the versions" }),
+    el("div", { className: "versions" }, ...all.map((x, i) => {
+      const w = x.whatif, t = x.agents.filter((a) => a.agent === "tester").pop();
+      const what = !w ? "What the agents made first" : (w.note ? '"' + w.note + '"' : w.model || w.skill ? "" : "nothing changed, run again") + (w.model ? "  · model: " + w.model : "") + (w.skill ? "  · skill: " + w.skill.name : "");
+      const c = el("div", { className: "card" + (x.id === run.id ? " here" : "") },
+        el("b", { textContent: i ? "Try " + i + ": " + ((SW_NODES.find((n) => n[0] === w.agent) || [0, w.agent])[1]) : "Original" }),
+        el("div", { className: "hstat", textContent: what }),
+        el("div", { className: "hstat" + (x.status === "waiting" ? " warn" : x.status === "deployed" ? " ok" : ""), textContent: x.status === "waiting" ? "Ready for you to decide" : SW_STATUS[x.status] || x.status }));
+      if (x.stats) c.append(el("div", { className: "hstat big", textContent: "+" + x.stats.added + " lines,  -" + x.stats.removed + " lines" }));
+      if (t && t.summary) c.append(el("div", { className: "hstat", textContent: t.summary }));
+      if (x.stats && x.stats.review) c.append(el("div", { className: "hstat", textContent: "Reviewer: " + x.stats.review }));
+      if (x.stats) c.append(el("details", {}, el("summary", { textContent: "See the code" }), el("pre", { className: "diff", textContent: x.stats.diff || "(no changes)" })));
+      const bar = el("div", { className: "bar" });
+      if (x.status === "waiting" && x.approval && x.approval.kind === "final") bar.append(el("button", { className: "on", textContent: "Keep this", title: "Adds this version to your project and turns the others down", onclick: () => send({ type: "s-decide", id: x.id, action: "approve" }) }));
+      if (x.id !== run.id) bar.append(el("button", { textContent: "Look", onclick: () => { swNew = false; swRun = x.id; draw(); } }));
+      c.append(bar);
+      return c;
+    })),
+    el("small", { textContent: "Keep one and the others are turned down by themselves. One try can look better by luck, so if it is close, use Run it again unchanged." }));
 }
 function swGraph(run) {
   const g = sv("svg", { viewBox: "0 0 990 395", width: "100%" });
@@ -539,7 +603,8 @@ function drawSwarm(rows) {
     return;
   }
   const active = sw.runs.find((r) => r.active);
-  const run = active || (swNew ? null : sw.runs.find((r) => r.id === swRun) || sw.runs[0]);
+  const working = sw.runs.find((r) => ["starting", "running"].indexOf(r.status) >= 0);
+  const run = working || (swRun && sw.runs.find((r) => r.id === swRun)) || active || (swNew ? null : sw.runs[0]);
   if (!active) {
     if (swSolo && !sw.agents.some((a) => a.name === swSolo)) swSolo = "";
     if (swFlow && !sw.workflows.some((w) => w.name === swFlow)) swFlow = "";
@@ -592,8 +657,9 @@ function drawSwarm(rows) {
         el("div", { className: "bar" }, el("button", { className: "on", textContent: "Approve and deploy", onclick: () => send({ type: "s-decide", id: run.id, action: "approve" }) }), el("button", { textContent: "Ask for changes", onclick: () => { send({ type: "s-decide", id: run.id, action: "revise", note: swNote }); if (swNote.trim()) swNote = ""; } }), el("button", { textContent: "Reject", onclick: () => send({ type: "s-decide", id: run.id, action: "reject" }) }))));
     }
     if (run.answer) rows.push(el("pre", { textContent: run.answer }));
+    if (!run.workflow && !run.solo) rows.push(swVersions(run));
     if (run.workflow) rows.push(swFlowGraph(run.workflow.steps, run));
-    else if (!run.solo) rows.push(swGraph(run));
+    else if (!run.solo) rows.push(swGraph(run), swAgent && swAgent !== "you" ? swTryPanel(run) : el("div", { className: "empty", textContent: "Click an agent to see what it was told, or to have it try its step again differently." }));
     const shown = run.agents.filter((a) => run.workflow || !swAgent || swAgent === "you" || a.agent === swAgent);
     if (swAgent && swAgent !== "you") rows.push(el("div", { className: "bar" }, el("button", { textContent: "Show all agents", onclick: () => { swAgent = ""; draw(); } })));
     shown.forEach((a) => {
@@ -674,6 +740,8 @@ $("search").onclick = () => { data = null; draw(); send({ type: "load", query: $
 $("connect").onclick = () => send({ type: "connect" });
 $("viewer").onclick = () => send({ type: "viewer" });
 window.addEventListener("message", (e) => {
+  if (e.data.kind === "swarm-told") { swTold = { key: e.data.key, text: e.data.text }; return draw(); }
+  if (e.data.kind === "whatif-started") { swTry = { note: "", model: "", skill: "", adv: false }; swAgent = ""; swNew = false; swRun = e.data.run; return draw(); }
   if (e.data.kind === "goto") { tab = e.data.tab; swNew = false; swRun = e.data.run || ""; return draw(); }
   if (e.data.kind === "swarm-form-done") { swForm = null; swEdit = null; swBusy = false; return draw(); }
   if (e.data.kind === "swarm-draft") { swBusy = false; if (swEdit && e.data.workflow) { swEdit.steps = e.data.workflow.steps; swEdit.name = swEdit.name || e.data.workflow.name; } return draw(); }
@@ -774,6 +842,17 @@ function open(context, deps) {
         return postSwarm();
       }
       if (m.type === "s-decide" && cwd && typeof m.id === "string") { swarm.decide(cwd, m.id, String(m.action), typeof m.note === "string" ? m.note : "", {}, Number.isInteger(m.pick) ? m.pick : null); return postSwarm(); }
+      if (m.type === "s-told" && cwd && typeof m.id === "string" && typeof m.agent === "string") return panel.webview.postMessage({ kind: "swarm-told", key: m.id + " " + m.agent, text: swarm.told(cwd, m.id, m.agent) });
+      if (m.type === "s-whatif" && cwd && typeof m.id === "string" && typeof m.agent === "string") {
+        if (vscode.workspace.isTrusted === false) return vscode.window.showInformationMessage("ZingZao: trust this folder first. The swarm runs agents and this folder's test command.");
+        const real = swarm.read(cwd, m.id).runner === "claude";
+        const ask = m.again === true ? { agent: m.agent, again: true } : { agent: m.agent, note: typeof m.note === "string" ? m.note : "", model: typeof m.model === "string" ? m.model : "", skill: typeof m.skill === "string" ? m.skill : "" };
+        if (!ask.again && !ask.note.trim() && !ask.model && !ask.skill) return vscode.window.showInformationMessage("ZingZao: write what should be different first, or press Run it again unchanged.");
+        if (!(await confirm(ask.again ? "Run this step again, unchanged?" : "Try this step again differently?", (real ? "Claude Code agents will run again from this step, using your plan." : "Free, scripted practice agents will run again from this step.") + " They work in a copy. The version you have now is kept, and your files do not change until you press Keep this or Approve.", ask.again ? "Run again" : "Try again"))) return;
+        const s = swarm.whatif(cwd, m.id, ask, {}, home);
+        postSwarm();
+        return panel.webview.postMessage({ kind: "whatif-started", run: s.id });
+      }
       if (m.type === "s-retry" && cwd && typeof m.id === "string") { swarm.retry(cwd, m.id); return postSwarm(); }
       if (m.type === "s-undo" && cwd && typeof m.id === "string") {
         if (!(await confirm("Undo this run?", "The files these agents changed go back to how they were before you approved. If you have edited any of them since, nothing is touched. The agents' version stays saved.", "Undo"))) return;
