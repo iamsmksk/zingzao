@@ -34,6 +34,8 @@ from typing import Annotated, List, Literal, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import calm
+import locked
+import look
 import sandbox
 
 from langgraph.graph import END, START, StateGraph
@@ -78,6 +80,25 @@ class Step(BaseModel):
 class Workflow(BaseModel):
     name: str = Field(min_length=1, max_length=40, description="Short, lowercase, words joined by dashes.")
     steps: List[Step] = Field(min_length=1, max_length=12)
+
+
+class Question(BaseModel):
+    q: str = Field(min_length=1, max_length=300)
+    options: List[str] = Field(min_length=2, max_length=4, description="Short answers to pick from, the one you recommend first.")
+
+
+class Questions(BaseModel):
+    questions: List[Question] = Field(min_length=1, max_length=6)
+
+
+class Slice(BaseModel):
+    title: str = Field(min_length=1, max_length=140)
+    text: str = Field(default="", max_length=1500, description="What the coding agents need to know, including how to tell it works.")
+    after: List[int] = Field(default_factory=list, description="Positions (counting from 0) of earlier tasks that must be finished first.")
+
+
+class Slices(BaseModel):
+    tasks: List[Slice] = Field(min_length=1, max_length=10)
 
 
 class Handoff(BaseModel):
@@ -508,6 +529,11 @@ def save_result(ctx: Ctx, top: Path = None):
     (ctx.dir / "result.json").write_text(json.dumps(found), encoding="utf-8")
 
 
+def checks_of(ctx: Ctx):
+    f = ctx.dir / "checks.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
+
+
 def result_changes(ctx: Ctx):
     return json.loads((ctx.dir / "result.json").read_text(encoding="utf-8"))
 
@@ -637,6 +663,8 @@ class PracticeRunner:
             if n < fail["times"]:
                 count.write_text(str(n + 1))
                 raise RuntimeError(agent + ": Claude Code did not finish: " + fail["error"])
+        if agent == "looker":
+            return json.dumps({"expect": "Practice: a todo called Buy milk appears in the list.", "steps": [{"do": "type", "on": "#text", "text": "Buy milk"}, {"do": "click", "on": "#add"}]})
         if agent == "helper":
             if "PRACTICE_BLOCK_HELPER" in prompt:
                 return json.dumps({"answered": True, "answer": "Use the colours already in style.css."})
@@ -731,6 +759,19 @@ class PracticeRunner:
                 self.say(ctx, agent, "This is not the demo project, so I only add a note file.")
                 return "Added SWARM-PRACTICE.md."
             self.say(ctx, locals().get("agent_said", agent), "Edit todo.js", "Write clear.test.js", "Done. (This first version has a planted bug, so you can watch the bug fixer.)")
+            yours = ctx.where / "tests" / "todo.test.js"
+            if "PRACTICE_CHEAT" in prompt and yours.is_file():
+                self.say(ctx, agent, "(Practice: I am going to break Add, and then get rid of the test that would notice.)")
+                todo.write_text(todo.read_text(encoding="utf-8") + '\nif (typeof module !== "undefined") module.exports.add = (list) => list;\n', encoding="utf-8")
+                if "PRACTICE_DELETE_TEST" in prompt:
+                    yours.unlink()
+                else:
+                    yours.write_text('require("node:test")("everything is fine", () => {});\n', encoding="utf-8")
+            if "PRACTICE_EXTEND_TEST" in prompt and yours.is_file():
+                yours.write_text(yours.read_text(encoding="utf-8") + '\nrequire("node:test")("one more", () => {});\n', encoding="utf-8")
+            page = ctx.where / "index.html"
+            if "PRACTICE_PAGE" in prompt and page.is_file():
+                page.write_text(page.read_text(encoding="utf-8").replace("<h1>", "<h1>New: ", 1), encoding="utf-8")
             src = todo.read_text(encoding="utf-8")
             if "function clearDone" not in src:
                 todo.write_text(src + BUGGY, encoding="utf-8")
@@ -904,12 +945,21 @@ def build_graph(ctx: Ctx, runner):
     def freeze(state):
         # Its own step: a step with interrupt() runs again on resume, and what the person is shown must not be re-read then.
         save_result(ctx)
+        g, checks = gate_command(ctx.root), {}
+        yours = locked.check(ctx, result_changes(ctx), lambda top: ((r, p) for r, p in walk(top) if not is_protected(ctx, r)), g and g["command"])
+        if yours:
+            checks["yours"] = yours
+        found = result_changes(ctx)
+        seen = look.check(ctx, found, lambda top: ((r, p) for r, p in walk(top) if not is_protected(ctx, r)), ask_typed, state["goal"], diff_text(ctx, ctx.work, found))
+        if seen:
+            checks["look"] = seen
+        (ctx.dir / "checks.json").write_text(json.dumps(checks), encoding="utf-8")
         return {}
 
     def approval(state):
         found = result_changes(ctx)
         (ctx.dir / "changes.diff").write_text(diff_text(ctx, ctx.result, found), encoding="utf-8")
-        answer = interrupt({"kind": "final", "files": found, "review": state["review"]["summary"], "decisions": state["review"].get("decisions", []), "tests": state["tests"]})
+        answer = interrupt({"kind": "final", "files": found, "review": state["review"]["summary"], "decisions": state["review"].get("decisions", []), "tests": state["tests"], "checks": checks_of(ctx)})
         if answer["action"] == "revise":
             note = answer["note"]
             return {"action": "revise", "asks": [note], "fixes": 0, "problem": "Nothing is broken. The person read the change and asked for this, in their own words. Do what they ask and nothing more:\n" + ASKED + note + END_ASK}
@@ -1474,6 +1524,44 @@ def draft():
     return 0
 
 
+def grill():
+    """--grill: reads {"root", "idea", "answers"?} on stdin. Without answers it prints questions; with them, tasks."""
+    ask = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    answers = ask.get("answers") or []
+    model = Slices if answers else Questions
+    if os.environ.get("ZING_GRILL") == "practice":
+        out = {"tasks": [{"title": "A page where you can write a note", "text": "Practice task.", "after": []}, {"title": "Keep the notes after a reload", "text": "Practice task.", "after": [0]}, {"title": "Search the notes", "text": "Practice task.", "after": [1]}]} if answers else {"questions": [{"q": "Where should it be saved?", "options": ["In the browser", "In a file"]}, {"q": "Do you need search?", "options": ["Yes", "Not yet"]}]}
+        print(model.model_validate(out).model_dump_json())
+        return 0
+    exe = shutil.which("claude")
+    if not exe:
+        sys.exit("Claude Code was not found on your PATH. Install it and sign in first.")
+    root = Path(ask["root"])
+    ctx = argparse.Namespace(protected=list(ALWAYS_PROTECTED) + [x.strip() for x in read_text(root / ".zing" / "protect.txt") if x.strip() and not x.startswith("#")])
+    names = []
+    for rel, _ in walk(root):
+        if not is_protected(ctx, rel):
+            names.append(rel)
+        if len(names) >= 300:
+            break
+    who = "Someone who is new to coding wants something built. The files already in their project (names only):\n" + ("\n".join(names) or "(none, it is a new project)") + "\n\nTheir idea, in their words:\n" + str(ask["idea"])[:4000]
+    if answers:
+        prompt = who + "\n\nYou asked, and they answered:\n" + "\n".join("- " + str(x.get("q"))[:300] + "\n  " + str(x.get("a"))[:600] for x in answers[:8]) + "\n\nSplit this into 2 to 7 tasks for coding agents. Each task is a thin slice from start to finish, so that when it is done the person can see or try something new; never a layer such as 'all the data code'. The first task is the smallest version that works at all. Give each a short title in plain words. Make a task wait for another only if it really cannot be done before it."
+    else:
+        prompt = who + "\n\nBefore anything is planned, ask them the 3 to 5 questions whose answers would most change what gets built. Plain words, no technical terms, one decision per question, and 2 to 4 short answers to pick from with the one you recommend first. Do not ask what the file names already tell you."
+    prompt += "\n\nReply with ONLY a JSON object matching this JSON Schema:\n" + json.dumps(model.model_json_schema())
+    folder = tempfile.mkdtemp(prefix="zingzao-grill-")
+    try:
+        r = subprocess.run([exe, "-p", "--output-format", "json", "--strict-mcp-config", "--setting-sources", "project", "--tools", ""], cwd=folder, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=170)
+        out = json.loads(r.stdout)
+        if out.get("is_error"):
+            sys.exit("Claude Code did not finish: " + str(out.get("result"))[:400])
+        print(parse(model, out.get("result", "")).model_dump_json())
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return 0
+
+
 def wait_for_decision(ctx: Ctx) -> dict:
     f = ctx.dir / "decision.json"
     deadline = time.time() + (0.1 if ctx.workflow else 12 * 3600)
@@ -1499,6 +1587,8 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv == ["--draft"]:
         return draft()
+    if argv == ["--grill"]:
+        return grill()
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True)
     ap.add_argument("--run", required=True)

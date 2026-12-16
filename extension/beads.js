@@ -71,4 +71,14 @@ function reopen(root, id, by) {
   if ((list(root).find((b) => b.id === id) || {}).holder) bd(root, ["update", id, "--assignee=", "--force"], by);
 }
 
-module.exports = { installed, enabled, setup, raw, list, create, claim, unclaim, close, reopen };
+// Several tasks at once, where `after` holds positions of earlier tasks in the same list.
+function plan(root, tasks) {
+  const ids = [];
+  for (const t of tasks) {
+    const after = [...new Set(Array.isArray(t.after) ? t.after : [])].filter((n) => Number.isInteger(n) && n >= 0 && n < ids.length).map((n) => ids[n]);
+    ids.push(create(root, { title: t.title, text: t.text || "", after }));
+  }
+  return ids;
+}
+
+module.exports = { installed, enabled, setup, raw, list, create, plan, claim, unclaim, close, reopen };

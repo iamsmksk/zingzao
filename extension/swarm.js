@@ -227,6 +227,19 @@ function draft(description, agents) {
   });
 }
 
+function grill(root, ask, env = {}) {
+  const idea = String(ask.idea || "").trim().slice(0, 4000);
+  if (!idea) return Promise.reject(new Error("Write your idea first."));
+  const answers = (Array.isArray(ask.answers) ? ask.answers : []).slice(0, 8).map((x) => ({ q: String((x && x.q) || "").slice(0, 300), a: String((x && x.a) || "").slice(0, 600) }));
+  return new Promise((resolve, reject) => {
+    const child = cp.execFile(venvPython(), ["-I", SCRIPT, "--grill"], { timeout: 180000, windowsHide: true, encoding: "utf8", env: { ...process.env, ...env } }, (e, out, err) => {
+      if (e) return reject(new Error((err || e.message).trim().slice(-500)));
+      try { resolve(JSON.parse(out)); } catch (x) { reject(new Error("Claude's answer was not usable: " + x.message)); }
+    });
+    child.stdin.end(JSON.stringify({ root, idea, answers }));
+  });
+}
+
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
 
 // Folds a run's events into what the UI draws.
@@ -252,9 +265,14 @@ function read(root, id) {
     else if (e.type === "tests" && open.tester && e.tail) open.tester.log.push(e.tail.slice(-600));
     else if (e.type === "agent-end" && open[e.agent]) Object.assign(open[e.agent], { status: e.status, summary: e.summary, end: e.t });
     else if (e.type === "answer") r.answer = e.text;
-    else if (e.type === "approval") { r.status = "waiting"; r.approval = { kind: e.kind || "final", question: e.question || "", tryout: !!e.tryout, step: e.step, title: e.title || "", folder: e.folder || "", options: e.options || null, files: e.files, review: e.review, decisions: e.decisions || [], tests: e.tests || { ran: false, command: "", output: "" } }; }
+    else if (e.type === "approval") { r.status = "waiting"; r.approval = { kind: e.kind || "final", question: e.question || "", tryout: !!e.tryout, step: e.step, title: e.title || "", folder: e.folder || "", options: e.options || null, files: e.files, review: e.review, decisions: e.decisions || [], tests: e.tests || { ran: false, command: "", output: "" }, checks: e.checks || {} }; }
     else if (e.type === "decision") { r.status = "running"; r.approval = null; }
     else if (e.type === "run-end") Object.assign(r, { status: e.status, error: e.error || "", errorKind: e.kind || "", retryable: !!e.retry });
+  }
+  const seen = r.approval && r.approval.checks && r.approval.checks.look;
+  if (seen && seen.status === "ok") {
+    seen.images = {};
+    for (const k of ["before", "after"]) try { seen.images[k] = "data:image/png;base64," + fs.readFileSync(path.join(dir, "look-" + k + ".png")).toString("base64"); } catch (_) {}
   }
   // A workflow that is waiting for the person has saved itself to disk and has no process. It can wait for days.
   r.parked = !!r.workflow && r.status === "waiting" && !children.has(id);
@@ -351,4 +369,4 @@ function stop(id) {
 
 function stopAll() { for (const id of [...children.keys()]) { try { stop(id); } catch (_) {} } }
 
-module.exports = { ready, install, draft, whatif, told, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };
+module.exports = { ready, install, grill, draft, whatif, told, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };

@@ -19,7 +19,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 
 function page(nonce) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
 <style nonce="${nonce}">
 body{font-family:var(--vscode-font-family);color:var(--vscode-foreground);margin:0;padding:0 20px 40px}
 header{position:sticky;top:0;background:var(--vscode-editor-background);padding:14px 0 8px;z-index:2}
@@ -48,6 +48,9 @@ svg .sub{opacity:.65;font-size:10px}
 .chip{padding:3px 9px;font-size:12px}
 .kan{display:grid;grid-template-columns:repeat(5,minmax(165px,1fr));gap:8px;overflow-x:auto;margin:10px 0}.kan .col{background:rgba(127,127,127,.07);border-radius:8px;padding:6px;min-height:90px}.kan .col>b{display:block;font-size:12px;opacity:.8;margin:2px 4px 6px}
 .kan .tk{border:1px solid var(--vscode-panel-border,#555);border-radius:6px;padding:7px 8px;margin-top:6px;background:var(--vscode-editor-background,#1e1e1e)}.kan .tk small{display:block;opacity:.65;margin-top:3px}.kan .tk button{margin:6px 4px 0 0;padding:3px 8px;font-size:12px}
+.shots{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}.shots figure{margin:0;flex:1 1 240px}.shots img{width:100%;border:1px solid #8884;border-radius:6px;background:#fff}.shots figcaption{opacity:.8;margin-bottom:3px}
+.alarm{border:1px solid #7A3B40;background:#2D1618;color:#f0e6e6;border-radius:8px;padding:8px 10px;margin:6px 0}
+.idea{border:1px solid #8883;border-radius:8px;padding:10px;margin:8px 0}.idea textarea,.idea input{width:100%;box-sizing:border-box;margin:6px 0}.idea .q{margin-top:10px}.idea .t{display:flex;gap:6px;align-items:center}
 .kan .col.waiting .tk{border-color:#e6a700}.kan .col.doing .tk{border-color:#3794ff}.kan .col.done .tk{background:#142D24;border-color:#39775A;color:#e6f0ea}.kan .col.blocked .tk{border-style:dashed;opacity:.8}
 .versions{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}.versions .card{margin:6px 0;border-color:var(--vscode-panel-border,#555)}.versions .card.here{border-color:#39775A}.versions .big{font-size:15px}
 .try{border-color:#39775A}.try select{margin:4px 6px 0 0}
@@ -350,6 +353,44 @@ function swVersions(run) {
     el("small", { textContent: "Keep one and the others are turned down by themselves. One try can look better by luck, so if it is close, use Run it again unchanged." }));
 }
 let bdata = null, bdJson = "", bdForm = { title: "", text: "", after: "" };
+let gr = { step: "", idea: "", qs: [], ans: [], tasks: [], error: "" };
+function drawIdea() {
+  const box = el("div", { className: "idea" });
+  const add = (...x) => box.append(...x);
+  const cancel = el("button", { textContent: "Start over", onclick: () => { gr = { step: "", idea: gr.idea, qs: [], ans: [], tasks: [], error: "" }; draw(); } });
+  if (gr.error) add(el("div", { className: "hstat warn", textContent: gr.error }));
+  if (gr.step === "") {
+    const t = el("textarea", { value: gr.idea, rows: 2, placeholder: "For example: I want a notes app" });
+    t.oninput = () => { gr.idea = t.value; };
+    add(el("b", { textContent: "Have an idea, but not the tasks?" }), el("div", { className: "tag", textContent: "Say it in your own words. Claude asks you a few questions, then splits it into small tasks for this board." }), t,
+      el("div", { className: "bar" }, el("button", { className: "on", textContent: "Ask me questions", onclick: () => { if (!gr.idea.trim()) return; gr.step = "asking"; gr.error = ""; send({ type: "b-grill", idea: gr.idea }); draw(); } })));
+  } else if (gr.step === "asking" || gr.step === "splitting" || gr.step === "putting") {
+    add(el("b", { textContent: { asking: "Thinking of what to ask you…", splitting: "Splitting it into tasks…", putting: "Putting them on the board…" }[gr.step] }), el("div", { className: "tag", textContent: "This takes about half a minute." }));
+  } else if (gr.step === "answer") {
+    add(el("b", { textContent: "A few questions first. Pick an answer, or write your own." }));
+    gr.qs.forEach((q, i) => {
+      const own = el("input", { value: gr.ans[i] || "", placeholder: "Your answer" });
+      own.oninput = () => { gr.ans[i] = own.value; };
+      add(el("div", { className: "q" }, el("div", { textContent: (i + 1) + ". " + q.q }),
+        el("div", { className: "bar" }, ...q.options.map((o) => el("button", { textContent: o, className: gr.ans[i] === o ? "on" : "", onclick: () => { gr.ans[i] = o; draw(); } }))), own));
+    });
+    add(el("div", { className: "bar" }, el("button", { className: "on", textContent: "Make the tasks", onclick: () => { gr.step = "splitting"; gr.error = ""; send({ type: "b-grill", idea: gr.idea, answers: gr.qs.map((q, i) => ({ q: q.q, a: (gr.ans[i] || "").trim() || "You decide." })) }); draw(); } }), cancel));
+  } else {
+    add(el("b", { textContent: "Here are the tasks. Change any wording, or remove what you don't want." }));
+    gr.tasks.forEach((task, i) => {
+      const name = el("input", { value: task.title });
+      name.oninput = () => { task.title = name.value; };
+      const waits = task.after.map((n) => gr.tasks[n]).filter(Boolean).map((x) => x.title);
+      add(el("div", { className: "q" }, el("div", { className: "t" }, name, el("button", { textContent: "Remove", onclick: () => {
+        gr.tasks.splice(i, 1);
+        gr.tasks.forEach((x) => { x.after = x.after.filter((n) => n !== i).map((n) => n > i ? n - 1 : n); });
+        draw();
+      } })), el("small", { textContent: (waits.length ? "Waits for: " + waits.join(", ") + ". " : "Can start right away. ") + (task.text || "") })));
+    });
+    add(el("div", { className: "bar" }, el("button", { className: "on", textContent: "Put these on the board", onclick: () => { if (!gr.tasks.length || gr.tasks.some((x) => !x.title.trim())) return; gr.step = "putting"; gr.error = ""; send({ type: "b-grill-put", tasks: gr.tasks }); draw(); } }), cancel));
+  }
+  return box;
+}
 function drawBoard(rows) {
   if (!bdata) { rows.push(el("div", { className: "empty", textContent: "Reading your tasks…" })); return; }
   if (!bdata.folder) { rows.push(el("div", { className: "empty", textContent: "Open a folder first (File > Open Folder)." })); return; }
@@ -358,6 +399,7 @@ function drawBoard(rows) {
   if (!bdata.beads) rows.push(el("div", { className: "bar" }, bdata.installed
     ? el("button", { textContent: "Set up beads in this folder", onclick: () => send({ type: "b-setup" }) })
     : el("span", { className: "tag", textContent: "Beads is not installed on this computer. In a terminal: npm install -g @beads/bd" })));
+  rows.push(drawIdea());
   const title = el("input", { value: bdForm.title, placeholder: bdata.beads ? "New task, for example: add a dark mode switch" : "Something to fix, for example: the Add button does nothing" });
   title.oninput = () => { bdForm.title = title.value; };
   const text = el("input", { value: bdForm.text, placeholder: "Details for the agents (optional)" });
@@ -390,6 +432,26 @@ function drawBoard(rows) {
   rows.push(el("details", {}, el("summary", { textContent: "If your laptop struggles when agents run" }),
     flip("waitWhenBusy", "Wait for a quiet moment", "An agent does not start while memory or the processor is nearly full. It waits 5 minutes at most."),
     flip("testsOneAtATime", "Run tests one at a time", "If agents in several folders want to run tests together, they take turns.")));
+}
+function swChecks(run) {
+  const out = [], c = run.approval.checks || {}, y = c.yours, l = c.look;
+  if (y && y.status === "fail") out.push(el("div", { className: "alarm" },
+    el("b", { textContent: "Careful: the agents changed your tests, and your tests as they were FAIL on their work." }),
+    ...((y.broke || []).length ? [el("div", { textContent: "No longer working:" }), el("ul", {}, ...y.broke.map((n) => el("li", { textContent: n })))] : []),
+    el("div", { textContent: "Changed: " + y.files.join(", ") }),
+    el("div", { textContent: "If you asked for that behaviour to change, this can be fine. If not, press Ask for changes and tell them to keep it working." }),
+    el("details", {}, el("summary", { textContent: "Show the test output" }), el("pre", { className: "log", textContent: y.output }))));
+  else if (y && y.status === "pass") out.push(el("div", { className: "hstat ok", textContent: "The agents edited " + y.files.join(", ") + ". Your tests as they were still pass on their work." }));
+  else if (y) out.push(el("div", { className: "hstat warn", textContent: "The agents changed " + y.files.join(", ") + ", and your own version could not be run against their work. " + y.output }));
+  if (l && l.status === "ok" && l.images) {
+    const shot = (key, label) => l.images[key] ? el("figure", {}, el("figcaption", { textContent: label }), el("img", { src: l.images[key], alt: label + ": " + l.page })) : "";
+    out.push(el("b", { textContent: "What it looks like" }),
+      el("div", { className: "shots" }, shot("before", "When the page opens"), shot("after", (l.did || []).length ? "After trying it" : "A moment later")),
+      el("div", { className: "hstat", textContent: ((l.did || []).length ? "It " + l.did.join(", then ") + ". " : "") + "You should see: " + l.expect }));
+    if ((l.missed || []).length) out.push(el("div", { className: "hstat warn", textContent: "These were not found on the page, so they could not be tried: " + l.missed.join(", ") }));
+    if ((l.errors || []).length) out.push(el("div", { className: "hstat bad", textContent: "The page showed an error: " + l.errors.join(" | ") }));
+  } else if (l && l.status !== "ok") out.push(el("div", { className: "hstat warn", textContent: "No picture of the page. " + (l.why || "") }));
+  return out;
 }
 function swGraph(run) {
   const g = sv("svg", { viewBox: "0 0 990 395", width: "100%" });
@@ -697,11 +759,12 @@ function drawSwarm(rows) {
         el("div", { className: "hstat", textContent: run.approval.files.map((f) => f.change + "  " + f.file).join("   ·   ") }),
         el("div", { className: "hstat", textContent: "Reviewer: " + run.approval.review }),
         t.ran ? el("details", {}, el("summary", { className: "ok", textContent: "Tests passed" + (t.sandboxed ? ", in a sandbox" : "") + ": " + t.command + "  (click to see the output)" }), el("pre", { className: "log", textContent: t.output })) : el("div", { className: "hstat warn", textContent: "Not tested. " + (t.output || "This folder has no test command.") + " Nothing was run to check this work. Read the changes carefully." }),
+        ...swChecks(run),
         ...(run.approval.files.some((f) => f.change === "deleted") ? [el("div", { className: "hstat bad", textContent: "This will DELETE: " + run.approval.files.filter((f) => f.change === "deleted").map((f) => f.file).join(", ") })] : []),
         ...(run.approval.decisions.length ? [el("div", { className: "hstat" }, el("b", { textContent: "Decisions for you" }), el("ul", {}, ...run.approval.decisions.map((d) => el("li", { textContent: d }))))] : []),
         el("pre", { className: "diff", textContent: run.diff || "(no changes)" }),
         note,
-        el("div", { className: "bar" }, el("button", { className: "on", textContent: "Approve and deploy", onclick: () => send({ type: "s-decide", id: run.id, action: "approve" }) }), el("button", { textContent: "Ask for changes", onclick: () => { send({ type: "s-decide", id: run.id, action: "revise", note: swNote }); if (swNote.trim()) swNote = ""; } }), el("button", { textContent: "Reject", onclick: () => send({ type: "s-decide", id: run.id, action: "reject" }) }))));
+        el("div", { className: "bar" }, el("button", { className: "on", textContent: ((run.approval.checks || {}).yours || {}).status === "fail" ? "Approve anyway" : "Approve and deploy", onclick: () => send({ type: "s-decide", id: run.id, action: "approve" }) }), el("button", { textContent: "Ask for changes", onclick: () => { send({ type: "s-decide", id: run.id, action: "revise", note: swNote }); if (swNote.trim()) swNote = ""; } }), el("button", { textContent: "Reject", onclick: () => send({ type: "s-decide", id: run.id, action: "reject" }) }))));
     }
     if (run.answer) rows.push(el("pre", { textContent: run.answer }));
     if (!run.workflow && !run.solo) rows.push(swVersions(run));
@@ -727,7 +790,7 @@ function drawSwarm(rows) {
   }
 }
 setInterval(() => { if (tab === "swarm" || tab === "board") send({ type: "s-poll" }); }, 1200);
-setInterval(() => { if (tab === "board" && !(document.activeElement && ["INPUT", "SELECT"].indexOf(document.activeElement.tagName) >= 0)) send({ type: "b-load" }); }, 6000);
+setInterval(() => { if (tab === "board" && !(document.activeElement && ["INPUT", "SELECT", "TEXTAREA"].indexOf(document.activeElement.tagName) >= 0)) send({ type: "b-load" }); }, 6000);
 function draw() {
   $("tabs").replaceChildren(...TABS.map(([id, name]) => el("button", { textContent: name + (data && data.counts && data.counts[id] !== undefined ? " (" + data.counts[id] + ")" : ""), className: id === tab ? "on" : "", onclick: () => { tab = id; if (id === "find" && !catalog) send({ type: "catalog" }); if (id === "board") send({ type: "b-load" }); draw(); } })));
   $("agents").replaceChildren(...(data ? [el("span", { textContent: "Sending to: " }), ...[["claude", "Claude Code"], ["codex", "Codex"], ["gemini", "Gemini"], ["cline", "Cline"]].map(([id, name]) => el("button", { textContent: name, className: id === data.agent ? "on" : "", title: "Send skills, notes and tasks to " + name, onclick: () => { data = null; catalog = null; draw(); send({ type: "agent", id }); if (tab === "find") send({ type: "catalog" }); } }))] : []));
@@ -792,6 +855,15 @@ $("viewer").onclick = () => send({ type: "viewer" });
 window.addEventListener("message", (e) => {
   if (e.data.kind === "board") { const j = JSON.stringify(e.data); if (j === bdJson) return; bdJson = j; bdata = e.data; if (tab !== "board") return; return draw(); }
   if (e.data.kind === "board-added") { bdForm = { title: "", text: "", after: "" }; return; }
+  if (e.data.kind === "grill") {
+    const d = e.data;
+    if (d.error) { gr.error = d.error; gr.step = d.back; }
+    else if (d.questions) { gr.qs = d.questions; gr.ans = []; gr.step = "answer"; }
+    else if (d.tasks) { gr.tasks = d.tasks; gr.step = "tasks"; }
+    else if (d.done) gr = { step: "", idea: "", qs: [], ans: [], tasks: [], error: "" };
+    if (tab === "board") draw();
+    return;
+  }
   if (e.data.kind === "swarm-told") { swTold = { key: e.data.key, text: e.data.text }; return draw(); }
   if (e.data.kind === "whatif-started") { swTry = { note: "", model: "", skill: "", adv: false }; swAgent = ""; swNew = false; swRun = e.data.run; return draw(); }
   if (e.data.kind === "goto") { tab = e.data.tab; swNew = false; swRun = e.data.run || ""; return draw(); }
@@ -904,6 +976,26 @@ function open(context, deps) {
         else return vscode.window.showInformationMessage("ZingZao: set up beads here, or set up the harness in the Harness tab first. One of them keeps the list.");
         panel.webview.postMessage({ kind: "board-added" });
         return postBoard();
+      }
+      if (m.type === "b-grill" && cwd) {
+        const has = Array.isArray(m.answers) && m.answers.length;
+        try { panel.webview.postMessage({ kind: "grill", ...(await swarm.grill(cwd, { idea: m.idea, answers: m.answers })) }); }
+        catch (e) { panel.webview.postMessage({ kind: "grill", error: e.message, back: has ? "answer" : "" }); }
+        return;
+      }
+      if (m.type === "b-grill-put" && cwd && Array.isArray(m.tasks) && m.tasks.length) {
+        const no = (why) => panel.webview.postMessage({ kind: "grill", error: why, back: "tasks" });
+        if (!beads.installed()) return no("These tasks are kept by beads, which is not installed yet. In a terminal: npm install -g @beads/bd, then press the button again.");
+        if (!beads.enabled(cwd)) {
+          if (!(await confirm("Set up beads in this folder?", "Your tasks are kept in a .beads folder, in beads' local-only mode: it stays on this computer and is not pushed to GitHub." + (fs.existsSync(path.join(cwd, ".git")) ? "" : " This folder is not a git repository yet, and beads will make it one (git init)."), "Set up"))) return no("Nothing was added.");
+          beads.setup(cwd);
+          try { trail.render(cwd); } catch (_) {}
+        }
+        try { beads.plan(cwd, m.tasks.slice(0, 10).map((t) => ({ title: String(t.title || ""), text: String(t.text || ""), after: t.after }))); }
+        catch (e) { postBoard(); return no(e.message); }
+        panel.webview.postMessage({ kind: "grill", done: true });
+        postBoard();
+        return await load("");
       }
       if (m.type === "b-done" && cwd && typeof m.id === "string") {
         if (m.kind === "beads") beads.close(cwd, m.id, "you", "done by hand, from the board");

@@ -104,6 +104,12 @@ Start typing a task in the **Agent swarm** tab and a line appears under the box 
 2. Add a task `count the todos left`. Add another, `show the count on the page`, and pick **Only after: count the todos left**. It lands in Blocked.
 3. Press **Give to agents** on the first one (real agents) and approve their work. Watch the second one move to To do.
 
+### Try an idea, and watch your tests catch a change
+
+1. **Board** tab: write `I want to be able to give a todo a due date` and press **Ask me questions**. Answer them, press **Make the tasks**, then **Put these on the board**.
+2. **Agent swarm** tab: give the real agents `New todos should appear at the top of the list instead of the bottom. Update the tests to match.`
+3. After a minute or two, look at the Approve card. It tells you one of your old tests no longer passes, and shows a picture of the list with the newest todo on top.
+
 ### Try a race
 
 In **New workflow** choose **race two ideas**, save it and run it with **Practice agents**. Two prototypes are made at the same time and you pick one. At the end the tests and two checks run at the same time.

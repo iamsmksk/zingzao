@@ -670,6 +670,12 @@ A step with `"together": true` joins the group of the step above it (max 3). `wo
 - **Board.** `extension/kanban.js` derives the five columns from the trail, beads and swarm runs on each load. It stores nothing.
 - **Switches.** `extension/swarm/calm.py`, settings in `~/.zingzao/settings.json`, both off by default: wait for memory and CPU headroom before an agent starts, and serialise sandboxed test runs across processes. Idea from cniska/agent-task.
 
+### 10.2n Locked tests, page pictures, and idea to tasks (0.47.0)
+
+- **Locked tests.** `extension/swarm/locked.py`, run in the `freeze` step that every run passes through before approval. If the result modifies or deletes an existing test file, test-runner config or `package.json` scripts, the gate command is run again in the sandbox on a copy of the result with those put back. The outcome (`checks.yours`) is part of the approval event. It informs the person and does not fail the run, because some requested changes need a test to change.
+- **Page pictures.** `extension/swarm/look.py` + `look.js`, same step. A read-only call returns up to 10 `type`/`click` steps as data; headless Edge serves a copy of the work from 127.0.0.1, with a dead proxy for every other host and port, and saves two screenshots into the run folder. Any failure is reported on the card and never stops the run. `ZING_SWARM_LOOK=0` turns it off.
+- **Idea to tasks.** `swarm.py --grill`: tool-less Claude calls that get the idea and the project's file names (protected files left out) and return questions, then tasks with `after` edges. `beads.plan` creates them in order. Idea from mattpocock/skills (`grill-me`, `to-tickets`).
+
 ### 10.3 Ideas considered and left out
 
 | Idea | Why left out |

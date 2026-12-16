@@ -225,6 +225,19 @@ Any think, prototype, build or check step can be given to one of your agents, wi
 - **Team build** is a workflow step for big jobs. It splits the work into up to four parts and runs a builder for each at the same time, every one in its own copy. Their work is then put together for the usual tests and your approval. If two builders changed the same file, the second does its part again on top of the first. If one builder fails, Retry reruns only that one. Start from the *big job* template. It uses more of your plan than a single builder.
 - **Memory between runs.** Agents are told, in a few lines, what happened in earlier runs in this project: what you asked to have changed, what you rejected or undid, your answers to their questions, what a try-out found, and tests that failed. You can read exactly what they were told under *What the agents were told about earlier runs*. It comes from the run history in `.zing/swarm/`, stays on your computer, and practice runs and real runs do not share it.
 
+**Before you approve: your tests, and a picture** (added in 0.47.0).
+
+- **Your tests are the judge.** Agents are allowed to edit test files, because they need to add tests. But if they changed or deleted a test you already had, ZingZao runs your tests *as they were* against their work. If one fails, the Approve card turns red, names the test, and the button says **Approve anyway**. That can be fine (you asked for the behaviour to change) or not (they made a failing test go away). You decide.
+- **You see the page.** If the work changes a web page, ZingZao opens their version in Edge, tries it (types something, clicks a button) and shows you two pictures on the Approve card: when the page opens, and after trying it. The page is opened with no internet access. This needs Microsoft Edge and Node, and adds a short agent call and about 15 seconds.
+
+**Have an idea, but not the tasks?** (added in 0.47.0).
+
+1. Open the Agent hub, click **Board**, and write the idea in your own words: `I want to give a todo a due date`. Press **Ask me questions**.
+2. Claude asks three to five questions. Click an answer or write your own, then **Make the tasks**.
+3. You get a few small tasks, each one something you can see working. Change the wording or remove some, then **Put these on the board**. Tasks that need another one first arrive under Blocked.
+
+This uses Claude Code (two short calls), and keeps the tasks in beads.
+
 **The Board, and tasks with beads** (added in 0.46.0).
 
 Open the Agent hub and click **Board**. It shows everything the project has to do in five columns: To do, Blocked, Being worked on, Waiting for you and Done. Bugs, follow-ups and plan items from the Harness are on it straight away.
