@@ -98,6 +98,12 @@ Start typing a task in the **Agent swarm** tab and a line appears under the box 
 2. When it waits for you, click **Builder** in the graph. Write what should be different and press **Try again**.
 3. Compare the two versions and press **Keep this** on one. (Practice agents are scripted, so both versions will look alike. Use real agents to see your sentence change the code.)
 
+### Try tasks that wait for each other
+
+1. Open the Agent hub, click **Board** and press **Set up beads in this folder** (needs beads: `npm install -g @beads/bd`).
+2. Add a task `count the todos left`. Add another, `show the count on the page`, and pick **Only after: count the todos left**. It lands in Blocked.
+3. Press **Give to agents** on the first one (real agents) and approve their work. Watch the second one move to To do.
+
 ### Try a race
 
 In **New workflow** choose **race two ideas**, save it and run it with **Practice agents**. Two prototypes are made at the same time and you pick one. At the end the tests and two checks run at the same time.

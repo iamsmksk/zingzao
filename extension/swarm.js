@@ -8,6 +8,9 @@ const crypto = require("crypto");
 const myagents = require("./myagents");
 const workflows = require("./workflows");
 const trail = require("./trail");
+const beads = require("./beads");
+// A ticket is a harness entry (BUG-0001, FUP-0002, SPC-0003) or, in a folder that uses beads, a beads task.
+const isBead = (root, id) => !/^[A-Z]+-\d{4,}$/.test(String(id)) && beads.enabled(root);
 
 const SCRIPT = path.join(__dirname, "swarm", "swarm.py");
 const RUN_ID = /^run-[0-9a-z-]{6,40}$/;
@@ -84,7 +87,9 @@ function whatif(root, from, ask, env = {}, home = os.homedir()) {
   }
   if (!ask.again && !note && !model && !skill) throw new Error("Write what should be different first.");
   if (!ready()) throw new Error("LangGraph is not set up yet. Press Set up LangGraph first.");
-  if (r.ticket && !trail.claims(root).some((c) => c.target === r.ticket && c.role === "build" && c.by === "swarm")) trail.claim(root, r.ticket, "swarm"); // throws if someone else has it by now
+  // Its ticket has to still be the agents' to work on. Claiming throws if someone else has taken it by now.
+  if (r.ticket && isBead(root, r.ticket)) beads.claim(root, r.ticket, "swarm");
+  else if (r.ticket && !trail.claims(root).some((c) => c.target === r.ticket && c.role === "build" && c.by === "swarm")) trail.claim(root, r.ticket, "swarm");
   const id = "run-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6);
   const dir = path.join(root, ".zing", "swarm", id);
   fs.mkdirSync(path.join(dir, "points"), { recursive: true });
@@ -111,6 +116,7 @@ function told(root, id, agent) {
 
 // Hands an open bug, follow-up or plan item from the trail to the swarm. The ticket is claimed first, so no other agent takes it.
 function give(root, ticket, runner, env = {}, opts = {}) {
+  if (isBead(root, ticket)) return giveBead(root, ticket, runner, env, opts);
   const e = trail.get(root, ticket);
   if (!e || !["bug", "followup", "spec"].includes(e.kind)) throw new Error("Only a bug, a follow-up or a plan item can be given to the agents.");
   const state = trail.states(root)[e.id];
@@ -122,6 +128,39 @@ function give(root, ticket, runner, env = {}, opts = {}) {
   if (e.contract) goal += "\n\nIt is done when:\n" + e.contract.acceptance.map((x) => "- " + x).join("\n") + (e.contract.files ? "\nOnly change these files: " + e.contract.files.join(", ") : "");
   try { return start(root, goal.slice(0, 4000), runner, env, { ...opts, ticket: e.id }); }
   catch (err) { try { trail.release(root, e.id, "swarm", "the agents could not start"); } catch (_) {} throw err; }
+}
+
+function giveBead(root, id, runner, env, opts) {
+  const all = beads.list(root), b = all.find((x) => x.id === id);
+  if (!b) throw new Error("There is no task " + String(id).slice(0, 40) + " in this folder.");
+  if (b.status === "closed") throw new Error(id + " is not open (it is closed).");
+  if (b.blockedBy.length) throw new Error(id + " can't start yet. It is waiting for: " + b.blockedBy.map((d) => (all.find((x) => x.id === d) || { title: d }).title).join(", "));
+  if (b.holder) throw new Error(b.holder === "swarm" ? id + " is already with the agents." : id + " is already claimed by " + b.holder + ".");
+  beads.claim(root, id, "swarm");
+  const goal = "Do this task from the project's task list (" + id + "): " + b.title + (b.text ? "\n\n" + b.text : "");
+  try { return start(root, goal.slice(0, 4000), runner, env, { ...opts, ticket: id }); }
+  catch (err) { try { beads.unclaim(root, id, "swarm"); } catch (_) {} throw err; }
+}
+
+function settleBead(root, run, file, t) {
+  const r = read(root, run);
+  if (r.status === t.settled) return false;
+  const b = beads.list(root).find((x) => x.id === t.id);
+  let outcome = "";
+  if (r.status === "deployed") {
+    if (b && b.status !== "closed") beads.close(root, t.id, "swarm", "agent run " + run + ", approved by you");
+    if (b && trail.config(root)) trail.add(root, { kind: "impl", title: ("Agents finished task " + t.id + ": " + b.title).slice(0, 140), text: "agent run " + run + ", approved by you", by: "swarm", refs: ["bead:" + t.id, "run:" + run] });
+    outcome = "deployed";
+  } else if (r.status === "undone") {
+    if (b && t.settled === "deployed" && b.status === "closed") beads.reopen(root, t.id, "swarm");
+    outcome = "undone";
+  } else if (["rejected", "gave-up", "finished", "answered"].includes(r.status) || (["failed", "stopped"].includes(r.status) && !r.canRetry)) {
+    outcome = r.status;
+    const stillOn = list(root).some((x) => x.id !== run && x.ticket === t.id && (x.active || x.status === "deployed"));
+    if (b && !stillOn && b.status === "in_progress" && b.holder === "swarm") beads.unclaim(root, t.id, "swarm");
+  } else return false;
+  fs.writeFileSync(file, JSON.stringify({ id: t.id, settled: outcome }));
+  return true;
 }
 
 // Brings tickets in line with how their runs ended: closed when the work was approved, back in the queue when it was not.
@@ -141,6 +180,7 @@ function settle(root) {
     const file = path.join(home, run, "ticket.json");
     let t; try { t = JSON.parse(fs.readFileSync(file, "utf8")); } catch (_) { continue; }
     if (t.settled && !(t.settled === "deployed")) continue;
+    if (isBead(root, t.id)) { try { changed = settleBead(root, run, file, t) || changed; } catch (_) {} continue; }
     const r = read(root, run), e = trail.get(root, t.id);
     if (!e || r.status === t.settled) continue;
     let outcome = "";

@@ -663,6 +663,13 @@ A step with `"together": true` joins the group of the step above it (max 3). `wo
 - **Who is told what.** Only the chosen agent gets the instruction, model and skill. Agents after it are told what was asked, as context, so a reviewer does not fail work for following it.
 - **Keeping.** Approval, the changed-since check, backup and undo are unchanged. Once one run of a family is deployed, `settle` rejects its waiting siblings. A ticket stays claimed while any version of it is active.
 
+### 10.2m Board, beads, and switches for a busy machine (0.46.0)
+
+- **Beads.** `extension/beads.js` runs the `bd` program with an argument list and no shell, and gives it a neutral git identity so no personal email is stamped on tasks. Setup uses `bd init --stealth`. `.beads` and `.dolt` are excluded from the agents' copy of a project.
+- **Tickets.** `swarm.give` and `settle` accept a beads id wherever they accept a trail id: claim on give (refused while blocked), close on deploy plus an `impl` trail entry with `bead:<id>`, unclaim on reject, reopen on undo.
+- **Board.** `extension/kanban.js` derives the five columns from the trail, beads and swarm runs on each load. It stores nothing.
+- **Switches.** `extension/swarm/calm.py`, settings in `~/.zingzao/settings.json`, both off by default: wait for memory and CPU headroom before an agent starts, and serialise sandboxed test runs across processes. Idea from cniska/agent-task.
+
 ### 10.3 Ideas considered and left out
 
 | Idea | Why left out |

@@ -225,6 +225,20 @@ Any think, prototype, build or check step can be given to one of your agents, wi
 - **Team build** is a workflow step for big jobs. It splits the work into up to four parts and runs a builder for each at the same time, every one in its own copy. Their work is then put together for the usual tests and your approval. If two builders changed the same file, the second does its part again on top of the first. If one builder fails, Retry reruns only that one. Start from the *big job* template. It uses more of your plan than a single builder.
 - **Memory between runs.** Agents are told, in a few lines, what happened in earlier runs in this project: what you asked to have changed, what you rejected or undid, your answers to their questions, what a try-out found, and tests that failed. You can read exactly what they were told under *What the agents were told about earlier runs*. It comes from the run history in `.zing/swarm/`, stays on your computer, and practice runs and real runs do not share it.
 
+**The Board, and tasks with beads** (added in 0.46.0).
+
+Open the Agent hub and click **Board**. It shows everything the project has to do in five columns: To do, Blocked, Being worked on, Waiting for you and Done. Bugs, follow-ups and plan items from the Harness are on it straight away.
+
+To also have tasks that wait for each other, install [beads](https://github.com/gastownhall/beads) (`npm install -g @beads/bd`) and press **Set up beads in this folder**. It is set up in beads' local-only mode, so your tasks stay on this computer and are not pushed to GitHub. In a folder without git, beads runs `git init`.
+
+1. Type a task and press **Add task**. To make it wait for another one, pick **Only after: …** first. It appears under Blocked.
+2. Press **Give to agents** on a task in To do. The agents claim it, work on it, and it moves to **Waiting for you**.
+3. Press **Look and decide** and approve. The task is closed, moves to Done, and anything that was waiting for it moves to To do. If you reject, it goes back to To do. If you undo later, it opens again.
+
+Chat agents are told about beads too (through `.zing/ACTIVE.md`), and a finished task is logged in the Harness trail.
+
+**If your laptop struggles**: at the bottom of the Board are two switches, both off to begin with. *Wait for a quiet moment* holds an agent back while memory or the processor is nearly full (5 minutes at most). *Run tests one at a time* makes agents in different folders take turns at running tests.
+
 **Trying one agent again, differently** (added in 0.45.0).
 
 When the agents have finished, click any agent in the graph in the Agent swarm tab.

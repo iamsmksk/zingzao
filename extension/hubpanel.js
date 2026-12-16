@@ -4,6 +4,8 @@ const vscode = require("vscode");
 const os = require("os");
 const hub = require("./hub");
 const suggest = require("./whereto");
+const beads = require("./beads");
+const kanban = require("./kanban");
 const trail = require("./trail");
 const demo = require("./demo");
 const fs = require("fs");
@@ -44,6 +46,9 @@ svg .sub{opacity:.65;font-size:10px}
 .node.good{fill:#142D24}.node.good:not(.sel):not(.cur){stroke:#39775A}.node.good ~ text{fill:#e6f0ea}.node.fail{fill:#2D1618}.node.fail:not(.sel):not(.cur){stroke:#7A3B40}.node.fail ~ text{fill:#f0e4e5}
 .edge{stroke:var(--vscode-foreground,#ccc);opacity:.55;fill:none;stroke-width:1.5}
 .chip{padding:3px 9px;font-size:12px}
+.kan{display:grid;grid-template-columns:repeat(5,minmax(165px,1fr));gap:8px;overflow-x:auto;margin:10px 0}.kan .col{background:rgba(127,127,127,.07);border-radius:8px;padding:6px;min-height:90px}.kan .col>b{display:block;font-size:12px;opacity:.8;margin:2px 4px 6px}
+.kan .tk{border:1px solid var(--vscode-panel-border,#555);border-radius:6px;padding:7px 8px;margin-top:6px;background:var(--vscode-editor-background,#1e1e1e)}.kan .tk small{display:block;opacity:.65;margin-top:3px}.kan .tk button{margin:6px 4px 0 0;padding:3px 8px;font-size:12px}
+.kan .col.waiting .tk{border-color:#e6a700}.kan .col.doing .tk{border-color:#3794ff}.kan .col.done .tk{background:#142D24;border-color:#39775A;color:#e6f0ea}.kan .col.blocked .tk{border-style:dashed;opacity:.8}
 .versions{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}.versions .card{margin:6px 0;border-color:var(--vscode-panel-border,#555)}.versions .card.here{border-color:#39775A}.versions .big{font-size:15px}
 .try{border-color:#39775A}.try select{margin:4px 6px 0 0}
 .node.missing{stroke-dasharray:4 3;opacity:.75}
@@ -78,7 +83,7 @@ h3{font-size:14px;margin:22px 0 4px}
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
 let data = null, catalog = null, tab = "memory", loadError = "";
-const TABS = [["swarm","Agent swarm"],["harness","Harness"],["how","How it works"],["memory","Memory"],["skills","Skills"],["chats","Chats"],["mcp","MCP"],["beads","Beads"],["find","Find skills"]];
+const TABS = [["swarm","Agent swarm"],["board","Board"],["harness","Harness"],["how","How it works"],["memory","Memory"],["skills","Skills"],["chats","Chats"],["mcp","MCP"],["beads","Beads"],["find","Find skills"]];
 const $ = (id) => document.getElementById(id);
 const el = (tag, props, ...kids) => { const e = document.createElement(tag); Object.assign(e, props || {}); kids.forEach((k) => e.append(k)); return e; };
 const when = (ms) => ms ? new Date(Number(ms)).toLocaleString() : "";
@@ -343,6 +348,48 @@ function swVersions(run) {
       return c;
     })),
     el("small", { textContent: "Keep one and the others are turned down by themselves. One try can look better by luck, so if it is close, use Run it again unchanged." }));
+}
+let bdata = null, bdJson = "", bdForm = { title: "", text: "", after: "" };
+function drawBoard(rows) {
+  if (!bdata) { rows.push(el("div", { className: "empty", textContent: "Reading your tasks…" })); return; }
+  if (!bdata.folder) { rows.push(el("div", { className: "empty", textContent: "Open a folder first (File > Open Folder)." })); return; }
+  if (bdata.error) rows.push(el("div", { className: "hstat warn", textContent: bdata.error }));
+  rows.push(el("div", { className: "empty", textContent: bdata.beads ? "Everything this project has to do, in one place: bugs and follow-ups from the Harness, and your beads tasks. A task can wait for another one, and unlocks when that one is done." : "Everything this project has to do, in one place. These come from the Harness tab. Switch on beads to also have tasks that wait for each other." }));
+  if (!bdata.beads) rows.push(el("div", { className: "bar" }, bdata.installed
+    ? el("button", { textContent: "Set up beads in this folder", onclick: () => send({ type: "b-setup" }) })
+    : el("span", { className: "tag", textContent: "Beads is not installed on this computer. In a terminal: npm install -g @beads/bd" })));
+  const title = el("input", { value: bdForm.title, placeholder: bdata.beads ? "New task, for example: add a dark mode switch" : "Something to fix, for example: the Add button does nothing" });
+  title.oninput = () => { bdForm.title = title.value; };
+  const text = el("input", { value: bdForm.text, placeholder: "Details for the agents (optional)" });
+  text.oninput = () => { bdForm.text = text.value; };
+  let after = "";
+  if (bdata.beads) {
+    const open = [].concat(...bdata.columns.filter((c) => c.id !== "done").map((c) => c.cards)).filter((c) => c.kind === "beads");
+    after = el("select", {}, el("option", { value: "", textContent: "Can start right away" }), ...open.map((c) => el("option", { value: c.id, textContent: "Only after: " + c.title.slice(0, 50) })));
+    after.value = open.some((c) => c.id === bdForm.after) ? bdForm.after : "";
+    after.onchange = () => { bdForm.after = after.value; };
+  }
+  rows.push(el("div", { className: "bar" }, title, text, after, el("button", { className: "on", textContent: bdata.beads ? "Add task" : "Add bug", onclick: () => { if (bdForm.title.trim()) send({ type: "b-add", title: bdForm.title, text: bdForm.text, after: bdata.beads ? bdForm.after : "" }); } })));
+  const q = $("q").value.trim().toLowerCase();
+  rows.push(el("div", { className: "kan" }, ...bdata.columns.map((c) => {
+    const cards = c.cards.filter((x) => !q || (x.id + " " + x.title + " " + x.kind).toLowerCase().includes(q));
+    return el("div", { className: "col " + c.id }, el("b", { textContent: c.title + (cards.length ? "  " + cards.length : "") }),
+      ...cards.map((x) => {
+        const t = el("div", { className: "tk" }, el("span", { textContent: x.title }), el("small", { textContent: x.kind + " · " + x.id + (x.note ? " · " + x.note : "") }));
+        if (x.give) t.append(el("button", { className: "on", textContent: "Give to agents", onclick: () => send({ type: "h-give", id: x.id }) }));
+        if (x.run) t.append(el("button", { className: c.id === "waiting" ? "on" : "", textContent: c.id === "waiting" ? "Look and decide" : "Watch", onclick: () => { tab = "swarm"; swNew = false; swRun = x.run; draw(); } }));
+        if (x.give && x.kind !== "plan") t.append(el("button", { textContent: "I did it", onclick: () => send({ type: "b-done", id: x.id, kind: x.kind }) }));
+        return t;
+      }));
+  })));
+  const flip = (key, label, about) => {
+    const box = el("input", { type: "checkbox", checked: bdata.settings[key] === true });
+    box.onchange = () => send({ type: "b-setting", key, value: box.checked });
+    return el("label", { className: "steprow", title: about }, box, el("span", { textContent: label }), el("small", { textContent: "  " + about }));
+  };
+  rows.push(el("details", {}, el("summary", { textContent: "If your laptop struggles when agents run" }),
+    flip("waitWhenBusy", "Wait for a quiet moment", "An agent does not start while memory or the processor is nearly full. It waits 5 minutes at most."),
+    flip("testsOneAtATime", "Run tests one at a time", "If agents in several folders want to run tests together, they take turns.")));
 }
 function swGraph(run) {
   const g = sv("svg", { viewBox: "0 0 990 395", width: "100%" });
@@ -679,9 +726,10 @@ function drawSwarm(rows) {
     sw.runs.forEach((r) => rows.push(row(r.goal || r.id, (SW_STATUS[r.status] || r.status), r.runner, "Look", () => { swNew = false; swRun = r.id; swAgent = ""; draw(); })));
   }
 }
-setInterval(() => { if (tab === "swarm") send({ type: "s-poll" }); }, 1200);
+setInterval(() => { if (tab === "swarm" || tab === "board") send({ type: "s-poll" }); }, 1200);
+setInterval(() => { if (tab === "board" && !(document.activeElement && ["INPUT", "SELECT"].indexOf(document.activeElement.tagName) >= 0)) send({ type: "b-load" }); }, 6000);
 function draw() {
-  $("tabs").replaceChildren(...TABS.map(([id, name]) => el("button", { textContent: name + (data && data.counts && data.counts[id] !== undefined ? " (" + data.counts[id] + ")" : ""), className: id === tab ? "on" : "", onclick: () => { tab = id; if (id === "find" && !catalog) send({ type: "catalog" }); draw(); } })));
+  $("tabs").replaceChildren(...TABS.map(([id, name]) => el("button", { textContent: name + (data && data.counts && data.counts[id] !== undefined ? " (" + data.counts[id] + ")" : ""), className: id === tab ? "on" : "", onclick: () => { tab = id; if (id === "find" && !catalog) send({ type: "catalog" }); if (id === "board") send({ type: "b-load" }); draw(); } })));
   $("agents").replaceChildren(...(data ? [el("span", { textContent: "Sending to: " }), ...[["claude", "Claude Code"], ["codex", "Codex"], ["gemini", "Gemini"], ["cline", "Cline"]].map(([id, name]) => el("button", { textContent: name, className: id === data.agent ? "on" : "", title: "Send skills, notes and tasks to " + name, onclick: () => { data = null; catalog = null; draw(); send({ type: "agent", id }); if (tab === "find") send({ type: "catalog" }); } }))] : []));
   const codex = data && data.agent === "codex";
   const gemini = data && data.agent === "gemini";
@@ -689,6 +737,7 @@ function draw() {
   const skills = data ? (codex ? data.codexSkills : gemini ? data.geminiSkills : cline ? [] : data.skills) : [];
   const list = $("list"); list.replaceChildren();
   if (tab === "swarm") { const sr = []; drawSwarm(sr); return list.append(...sr); }
+  if (tab === "board") { if (!bdata) send({ type: "b-load" }); const br = []; drawBoard(br); return list.append(...br); }
   if (loadError && !data) return list.append(el("div", { className: "empty", textContent: "The hub could not read your setup: " + loadError }), el("div", { className: "bar" }, el("button", { textContent: "Try again", onclick: () => { loadError = ""; draw(); send({ type: "load" }); } })));
   if (!data) return list.append(el("div", { className: "empty", textContent: "Reading your agent setup…" }));
   const q = $("q").value.trim().toLowerCase();
@@ -714,7 +763,8 @@ function draw() {
   if (tab === "chats") data.chats.filter((c) => keep(c.title)).forEach((c) => rows.push(row(c.title, when(c.when), c.agent, "Open", () => send({ type: "chat", agent: c.agent, id: c.id }))));
   if (tab === "mcp") data.mcp.filter((m) => keep(m.name, m.where, m.runs)).forEach((m) => rows.push(row(m.name, m.runs ? "runs: " + m.runs : "", m.where, "Open config", () => send({ type: "file", file: m.file }))));
   if (tab === "beads") {
-    if (data.beads === null) rows.push(el("div", { className: "empty", textContent: "No .beads folder in this project." }));
+    if (data.beads === null) rows.push(el("div", { className: "empty", textContent: "Beads is a task list where one task can wait for another. It is not switched on in this folder yet." }), el("div", { className: "bar" }, el("button", { className: "on", textContent: "Set up beads in this folder", onclick: () => send({ type: "b-setup" }) })));
+    else rows.push(el("div", { className: "empty", textContent: data.beads.length ? "Tasks you can start now. Tasks that are waiting for another one are on the Board." : "No task is ready to start. Add tasks on the Board, or finish the ones that others are waiting for." }), el("div", { className: "bar" }, el("button", { textContent: "Open the Board", onclick: () => { tab = "board"; send({ type: "b-load" }); draw(); } })));
     (data.beads || []).filter((b) => keep(b.id, b.title)).forEach((b) => rows.push(row(b.id + "  " + b.title, "", b.status, "Work on it", () => send({ type: "send", text: "Work on bead " + b.id + ": " + b.title + ". Run \`bd show " + b.id + "\` first for the details." }))));
   }
   if (tab === "find") {
@@ -740,6 +790,8 @@ $("search").onclick = () => { data = null; draw(); send({ type: "load", query: $
 $("connect").onclick = () => send({ type: "connect" });
 $("viewer").onclick = () => send({ type: "viewer" });
 window.addEventListener("message", (e) => {
+  if (e.data.kind === "board") { const j = JSON.stringify(e.data); if (j === bdJson) return; bdJson = j; bdata = e.data; if (tab !== "board") return; return draw(); }
+  if (e.data.kind === "board-added") { bdForm = { title: "", text: "", after: "" }; return; }
   if (e.data.kind === "swarm-told") { swTold = { key: e.data.key, text: e.data.text }; return draw(); }
   if (e.data.kind === "whatif-started") { swTry = { note: "", model: "", skill: "", adv: false }; swAgent = ""; swNew = false; swRun = e.data.run; return draw(); }
   if (e.data.kind === "goto") { tab = e.data.tab; swNew = false; swRun = e.data.run || ""; return draw(); }
@@ -807,8 +859,24 @@ function open(context, deps) {
   const confirm = (what, detail, label = "Install") => vscode.window.showWarningMessage(what, { modal: true, detail }, label).then((a) => a === label);
   const work = (title, fn) => vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, fn);
 
+  const settingsFile = path.join(home, ".zingzao", "settings.json");
+  const settings = () => { try { return JSON.parse(fs.readFileSync(settingsFile, "utf8")) || {}; } catch (_) { return {}; } };
+  const postBoard = () => {
+    const m = { kind: "board", folder: !!cwd, installed: beads.installed(), beads: beads.enabled(cwd), error: "", columns: [], settings: settings() };
+    if (cwd) {
+      try { swarm.settle(cwd); } catch (_) {}
+      let tasks = [];
+      if (m.beads) { try { tasks = beads.list(cwd); } catch (e) { m.error = e.message; } }
+      let h = {}; try { if (trail.config(cwd)) h = trail.snapshot(cwd, home); } catch (_) {}
+      m.columns = kanban.columns({ work: h.work, plan: h.plan, claims: h.claims, runs: swarm.list(cwd), beads: tasks });
+    }
+    panel.webview.postMessage(m);
+  };
+  let runsWere = "";
   const postSwarm = () => {
     if (cwd) { try { swarm.settle(cwd); } catch (_) {} }
+    const now = cwd ? JSON.stringify(swarm.list(cwd).map((r) => [r.id, r.status, r.ticket])) : "";
+    if (now !== runsWere) { runsWere = now; postBoard(); }
     const demoPath = demo.defaultDir(home);
     panel.webview.postMessage({ kind: "swarm", folder: !!cwd, ready: swarm.ready(), runs: cwd ? swarm.list(cwd) : [], agents: cwd ? myagents.list(cwd) : [], workflows: cwd ? workflows.list(cwd) : [], templates: workflows.TEMPLATES, isDemo: !!cwd && path.resolve(cwd).toLowerCase() === path.resolve(demoPath).toLowerCase() });
   };
@@ -816,6 +884,32 @@ function open(context, deps) {
   panel.webview.onDidReceiveMessage(async (m) => {
     try {
       if (m.type === "s-poll") return postSwarm();
+      if (m.type === "b-load") return postBoard();
+      if (m.type === "b-setting" && ["waitWhenBusy", "testsOneAtATime"].includes(m.key)) {
+        fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+        fs.writeFileSync(settingsFile, JSON.stringify({ ...settings(), [m.key]: m.value === true }, null, 1));
+        return postBoard();
+      }
+      if (m.type === "b-setup" && cwd) {
+        if (!(await confirm("Set up beads in this folder?", "This adds a .beads folder for your tasks, in beads' local-only mode: it stays on this computer and is kept out of git, so it is not pushed to GitHub." + (fs.existsSync(path.join(cwd, ".git")) ? "" : " This folder is not a git repository yet, and beads will make it one (git init)."), "Set up"))) return;
+        await work("Setting up beads…", async () => beads.setup(cwd));
+        try { trail.render(cwd); } catch (_) {}
+        postBoard();
+        return await load("");
+      }
+      if (m.type === "b-add" && cwd && typeof m.title === "string" && m.title.trim()) {
+        const text = typeof m.text === "string" ? m.text : "";
+        if (beads.enabled(cwd)) beads.create(cwd, { title: m.title, text, after: typeof m.after === "string" && m.after ? [m.after] : [] });
+        else if (trail.config(cwd)) trail.add(cwd, { kind: "bug", title: m.title, text, by: "you" });
+        else return vscode.window.showInformationMessage("ZingZao: set up beads here, or set up the harness in the Harness tab first. One of them keeps the list.");
+        panel.webview.postMessage({ kind: "board-added" });
+        return postBoard();
+      }
+      if (m.type === "b-done" && cwd && typeof m.id === "string") {
+        if (m.kind === "beads") beads.close(cwd, m.id, "you", "done by hand, from the board");
+        else if (/^(BUG|FUP)-[0-9]+$/.test(m.id)) trail.setStatus(cwd, m.id, m.id[0] === "B" ? "fixed" : "done", "from the board", "you");
+        return postBoard();
+      }
       if (m.type === "s-setup") {
         if (!(await confirm("Set up LangGraph?", "This creates a private Python environment in .zingzao/swarm-venv in your home folder and downloads langgraph and pydantic into it with pip. Nothing else on your computer is changed.", "Set up"))) return;
         await work("Setting up LangGraph (about a minute)…", () => swarm.install());
@@ -992,7 +1086,8 @@ function open(context, deps) {
       if (m.type === "h-give" && cwd && typeof m.id === "string") {
         if (vscode.workspace.isTrusted === false) return vscode.window.showInformationMessage("ZingZao: trust this folder first. The swarm runs agents and this folder's test command.");
         if (!swarm.ready()) return vscode.window.showInformationMessage("ZingZao: open the Agent swarm tab and press Set up LangGraph first.");
-        const e = trail.get(cwd, m.id);
+        let e = trail.get(cwd, m.id);
+        if (!e && beads.enabled(cwd)) e = beads.list(cwd).find((b) => b.id === m.id) || null;
         if (!e) return;
         const pick = await vscode.window.showWarningMessage("Give " + e.id + " to the agents?", { modal: true, detail: e.title + "\n\nThey claim it, work on it in a copy of this folder, and ask you before anything changes. If you approve, it is marked done. If you reject, it goes back in the list.\n\nReal agents are Claude Code and use your plan. Practice agents are free and scripted." }, "Real agents", "Practice agents");
         if (pick !== "Real agents" && pick !== "Practice agents") return;

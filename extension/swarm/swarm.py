@@ -33,17 +33,18 @@ from pathlib import Path
 from typing import Annotated, List, Literal, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import calm
 import sandbox
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, Send, interrupt
 from pydantic import BaseModel, Field, ValidationError
 
-SKIP_DIRS = {".git", ".zing", ".claude", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", "dist", "build"}
+SKIP_DIRS = {".git", ".beads", ".dolt", ".zing", ".claude", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", "dist", "build"}
 MAX_FILES, MAX_BYTES = 4000, 100 * 1024 * 1024
 MAX_FIXES = 2
 # Never handed to agents, on top of whatever the person lists in .zing/protect.txt.
-ALWAYS_PROTECTED = [".env*", "*.pem", "*.key", "*.pfx", "*.p12", "id_rsa*", "*.db", "*.sqlite", "*.sqlite3"]
+ALWAYS_PROTECTED = [".env*", "*.pem", "*.key", "*.pfx", "*.p12", "id_rsa*", "*.db", "*.sqlite", "*.sqlite3", "*.gate.lock*", ".beads-credential-key"]
 ANGLES = [
     ("brainstorm-simple", "Brainstormer: simplest", "the smallest change that fully does the job"),
     ("brainstorm-user", "Brainstormer: user", "what the person using this will notice, expect or trip over"),
@@ -366,6 +367,7 @@ class Ctx:
             n = self.prompts
         (self.dir / "prompts").mkdir(exist_ok=True)
         (self.dir / "prompts" / ("%02d-%s.txt" % (n, agent.replace(":", "-")))).write_text(prompt, encoding="utf-8")
+        calm.wait_for_room(lambda text: self.log(agent, text))
         tried = 0
         while True:
             try:
@@ -849,7 +851,8 @@ def build_graph(ctx: Ctx, runner):
                 return "Skipped: no test command is set up.", {"tests_ok": True, "problem": "", "tests": {"ran": False, "command": "", "output": ""}}
             ctx.log("tester", "$ " + g["command"] + "   (in a sandbox)")
             try:
-                code, out = sandbox.run(g["command"], ctx.work, ctx.work.parent)
+                with calm.tests_turn(lambda text: ctx.log("tester", text)):
+                    code, out = sandbox.run(g["command"], ctx.work, ctx.work.parent)
             except sandbox.Unavailable as e:
                 ctx.log("tester", str(e))
                 return "Not run: " + str(e), {"tests_ok": True, "problem": "", "tests": {"ran": False, "command": g["command"], "output": str(e)}}
@@ -1107,7 +1110,8 @@ def workflow_graph(ctx: Ctx, runner, agent_step, ask_typed, freeze, approval, de
             else:
                 ctx.log(agent, "$ " + command + "   (in a sandbox)")
                 try:
-                    status, printed = sandbox.run(command, top, top.parent, timeout=120)
+                    with calm.tests_turn(lambda text: ctx.log(agent, text)):
+                        status, printed = sandbox.run(command, top, top.parent, timeout=120)
                     output = "Exit code %d. It printed:\n%s" % (status, printed[-4000:])
                 except sandbox.Unavailable as e:
                     output = "It could not be run here: " + str(e)
@@ -1263,7 +1267,8 @@ def workflow_graph(ctx: Ctx, runner, agent_step, ask_typed, freeze, approval, de
             ctx.log(agent, "$ " + g["command"] + "   (in a sandbox)")
             top = folder(state)
             try:
-                code, out = sandbox.run(g["command"], top, top.parent)
+                with calm.tests_turn(lambda text: ctx.log(agent, text)):
+                    code, out = sandbox.run(g["command"], top, top.parent)
             except sandbox.Unavailable as e:
                 return "Not run: " + str(e), {"ok": True, "tests": {"ran": False, "command": g["command"], "output": str(e)}}
             tail = out[-2500:]
