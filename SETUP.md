@@ -12,7 +12,7 @@ Read `README.md` next for the picture, the reading order and the section "Two ag
 
 To try the multi-agent workspaces yourself, make the folder a git repository with a first commit (`git init`, `git add -A`, `git commit -m first`), then press **Start an agent workspace** in the Harness tab.
 
-To try the **agent swarm** (ZingZao 0.45.0 or newer): open the Agent hub, click the **Agent swarm** tab, press **Set up LangGraph** once (needs Python 3.10+ and the internet), then **Run the demo (free)**. For real agents, install Claude Code and sign in on that device first.
+To try the **agent swarm** (ZingZao 0.46.1 or newer): open the Agent hub, click the **Agent swarm** tab, press **Set up LangGraph** once (needs Python 3.10+ and the internet), then **Run the demo (free)**. For real agents, install Claude Code and sign in on that device first.
 
 You can also rebuild this folder anywhere with the **Create the demo project** button in the How it works tab. The ZingZao extension itself comes from the `main` branch.
 
@@ -25,3 +25,5 @@ To try a **team build** (several builders at once): in the Agent swarm tab type 
 To try **giving a ticket to the agents**: in the Harness tab find an open follow-up, press **Give to agents** and pick practice agents.
 
 To try **the same task two ways**: run the swarm, and when it waits for you click **Builder** in the graph, write what should be different and press **Try again**. Use real agents to see your sentence change the code.
+
+To try **the Board and tasks that wait for each other**: install beads (`npm install -g @beads/bd`), open the Agent hub, click **Beads** and press **Set up beads in this folder**. Then add tasks on the **Board** tab. Beads is set up local-only, so tasks are not part of this branch.

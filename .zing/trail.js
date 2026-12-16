@@ -7,7 +7,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 // Raised whenever a fix here has to reach the copies of this file that already sit in people's projects.
-const SCRIPT_VERSION = 2;
+const SCRIPT_VERSION = 3;
 
 const KINDS = { bug: "BUG", research: "RES", idea: "IDEA", impl: "IMP", memory: "MEM", decision: "DEC", gate: "GATE", review: "REV", knowledge: "KNOW", spec: "SPC", followup: "FUP", claim: "CLM", question: "QST", lookup: "LKP", session: "SES", status: "STA", run: "RUN", loop: "LOOP", note: "NOTE" };
 const KIND_NAMES = { bug: "Bugs", research: "Research", idea: "Brainstorm ideas", impl: "Implementation", memory: "Memory and chats referred", decision: "Decisions", gate: "Gate results", review: "Independent reviews", knowledge: "Project knowledge updates", spec: "Spec parts", followup: "Follow-ups", claim: "Claims (who is working on what)", question: "Questions for you", lookup: "Code lookups", session: "Session checkpoints", status: "Status changes", run: "Scheduled checks", loop: "Loop steps", note: "Notes" };
@@ -704,6 +704,7 @@ function activeText(root, node) {
   fups.slice(0, 5).forEach((f) => head.push("- " + f.id + (f.due ? " due " + f.due + (f.due < today ? " OVERDUE" : "") : "") + ": " + f.title));
   bugs.slice(0, 5).forEach((b) => head.push("- " + b.id + ": " + b.title));
   specs.slice(0, 3).forEach((x) => head.push("- " + x.id + " (not implemented): " + x.title));
+  if (!node && fs.existsSync(path.join(root, ".beads"))) head.push("Tasks with dependencies are in beads: `bd ready` lists what you can start, `bd update <id> --claim` takes one, `bd close <id>` finishes it.");
   const qs = questions(root); if (qs.length && !node) { head.push("Needs the person (" + qs.length + "): do not guess."); qs.slice(0, 3).forEach((q) => head.push("- " + q.id + ": " + q.title)); }
   const held = claims(root); if (held.length) head.push("Claimed: " + held.slice(0, 5).map((c) => c.id + " " + c.by + " has " + c.target + " (" + c.role + ")").join("; "));
   const pl = plan(root); if (pl.total) head.push("Plan: " + pl.passed + " of " + pl.total + " items pass" + (pl.next ? "; next: " + pl.next.id + " " + pl.next.title.slice(0, 60) : ""));
