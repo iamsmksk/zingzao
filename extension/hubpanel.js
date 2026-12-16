@@ -443,9 +443,11 @@ function swEditor(rows) {
 function swFlows(rows) {
   rows.push(el("h3", { textContent: "Workflows" }));
   if (swEdit) return swEditor(rows);
+  const busy = sw.runs.some((r) => r.active);
+  if (busy) rows.push(el("div", { className: "hstat warn", textContent: "A run above is still going or waiting for your answer. You can make workflows now; to run one, first approve, reject or stop that run." }));
   if (!sw.workflows.length) rows.push(el("div", { className: "empty", textContent: "Chain agents into your own process. For example: prototype an idea, check it, let you try it, then add it to your project with tests." }));
   sw.workflows.forEach((w) => {
-    const r = row(w.name, w.steps.map((x) => SW_STEP[x.type][0] + (x.agent ? " (" + x.agent + ")" : "")).join("  →  "), w.steps.length + (w.steps.length === 1 ? " step" : " steps"), "Run", () => { swFlow = w.name; swSolo = ""; swAgent = ""; draw(); window.scrollTo(0, 0); });
+    const r = row(w.name, w.steps.map((x) => SW_STEP[x.type][0] + (x.agent ? " (" + x.agent + ")" : "")).join("  →  "), w.steps.length + (w.steps.length === 1 ? " step" : " steps"), busy ? null : "Run", () => { swFlow = w.name; swSolo = ""; swAgent = ""; draw(); window.scrollTo(0, 0); });
     r.append(el("button", { textContent: "Edit", onclick: () => { swEdit = { name: w.name, steps: JSON.parse(JSON.stringify(w.steps)), say: "", replace: w.name }; draw(); } }),
       el("button", { textContent: "Delete", onclick: () => send({ type: "s-flow-delete", name: w.name }) }));
     rows.push(r);
@@ -509,8 +511,12 @@ function drawSwarm(rows) {
     el("span", { className: "tag", textContent: "Safety and rules:" }),
     el("button", { textContent: "Protected files", title: "Files and folders the agents never get to see or change", onclick: () => send({ type: "s-file", which: "protect" }) }),
     el("button", { textContent: "House rules", title: "Instructions every agent follows in this project", onclick: () => send({ type: "s-file", which: "rules" }) })));
-  if (!active && swForm) return swAgents(rows);
-  if (!active && swEdit) return swFlows(rows);
+  if (swForm) return swAgents(rows);
+  if (swEdit) return swFlows(rows);
+  rows.push(el("div", { className: "bar" },
+    el("span", { className: "tag", textContent: "Workflows:" }),
+    el("button", { textContent: "New workflow", onclick: () => { swEdit = { name: "", steps: [], say: "", replace: "" }; draw(); window.scrollTo(0, 0); } }),
+    sw.workflows.length ? el("button", { textContent: "My workflows (" + sw.workflows.length + ")", onclick: () => { const h = Array.from(document.querySelectorAll("h3")).find((x) => x.textContent === "Workflows"); if (h) h.scrollIntoView(); } }) : ""));
   if (run) {
     rows.push(el("div", { className: "hstat" }, el("b", { className: run.status === "deployed" ? "ok" : ["failed", "gave-up"].indexOf(run.status) >= 0 ? "bad" : run.status === "waiting" ? "warn" : "", textContent: (SW_STATUS[run.status] || run.status) + "  " }), el("span", { textContent: run.goal + (run.runner === "practice" ? "  (practice agents)" : "") })));
     if (run.error) rows.push(el("pre", { textContent: run.error }));
@@ -547,7 +553,8 @@ function drawSwarm(rows) {
   } else {
     rows.push(swGraph(null));
   }
-  if (!active) { swFlows(rows); swAgents(rows); }
+  swFlows(rows);
+  swAgents(rows);
   if (!active && sw.runs.length) {
     rows.push(el("div", { className: "bar" }, el("button", { textContent: "New run", onclick: () => { swNew = true; swAgent = ""; draw(); } })));
     sw.runs.forEach((r) => rows.push(row(r.goal || r.id, (SW_STATUS[r.status] || r.status), r.runner, "Look", () => { swNew = false; swRun = r.id; swAgent = ""; draw(); })));
