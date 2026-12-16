@@ -3,7 +3,7 @@
   "publisher": "zing",
   "displayName": "ZingZao",
   "description": "ZingZao: a coding tutor wrapper around VSCodium",
-  "version": "0.47.0",
+  "version": "0.47.2",
   "engines": {
     "vscode": "^1.106.0"
   },
@@ -24,7 +24,7 @@
           "id": "zingResults",
           "title": "ZingZao Coach",
           "icon": "media/icon.svg"
-        }
+        }, { "id": "zingTerminal", "title": "Terminal (full size)", "icon": "media/terminal.svg" }
       ],
       "secondarySidebar": [
         {
@@ -34,7 +34,7 @@
         }
       ]
     },
-    "views": {
+    "views": { "zingTerminal": [{ "id": "zing.terminal", "name": "Terminal" }],
       "zingResults": [
         {
           "type": "webview",

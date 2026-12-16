@@ -1,14 +1,21 @@
 """Run a command so that it cannot change or delete the person's files.
 
-Windows: the command runs at Low integrity. Windows itself then refuses any write or delete outside folders that are
-labelled Low, and we label only a throwaway folder. It can still read files and use the network.
+Windows, tests run by node: the command runs in an AppContainer with no capabilities. It cannot read the person's
+files, cannot change them, and has no network at all, not even localhost.
+Windows, any other command: it runs at Low integrity. Windows then refuses any write or delete outside a throwaway
+folder, but the command can still read files and use the network, and its output says so.
 Other systems: not implemented. run() refuses, so the caller can say that nothing was tested.
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
+import uuid
 from pathlib import Path
+
+BASIC_NOTE = "ZingZao can only fully lock down tests that node runs directly. These could read files on this computer and use the internet while they ran."
+NODE_COMMAND = re.compile(r"node(?:\.exe)?\s+((?:--test|[\w.\-][\w./\\\-]*\.[cm]?js)(?:\s+[\w.*][\w./\\*\-]*)*)\s*$", re.I)
 
 SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH", re.I)
 
@@ -24,6 +31,27 @@ def clean_env(tmp: Path):
     return env
 
 
+def locked_line(command: str):
+    """The command line for running `command` in an AppContainer, or None if it is not a plain node command we can run there."""
+    m = NODE_COMMAND.fullmatch(command.strip())
+    exe = shutil.which("node")
+    if not m or not exe:
+        return None
+    exe = str(Path(exe).resolve())
+    roots = [os.environ.get(k) for k in ("ProgramFiles", "ProgramFiles(x86)")]
+    if not any(r and exe.lower().startswith(r.lower() + "\\") for r in roots):
+        return None  # an AppContainer cannot read a node that lives in the person's own folders
+    args = m.group(1)
+    if args.startswith("--test"):
+        v = re.match(r"v(\d+)", subprocess.run([exe, "--version"], capture_output=True, text=True).stdout)
+        if not v or int(v.group(1)) < 22:
+            return None
+        # One process: node's usual child process per test file needs named pipes, which an AppContainer does not have.
+        flag = "--test-isolation=none" if int(v.group(1)) >= 23 else "--experimental-test-isolation=none"
+        args = "--test " + flag + args[len("--test"):]
+    return '"%s" %s' % (exe, args)
+
+
 def run(command: str, folder: Path, scratch: Path, timeout: int = 300):
     """Runs `command` in `folder`. Only `folder` and `scratch` are writable to it. Returns (exit_code, output)."""
     if sys.platform != "win32":
@@ -35,10 +63,34 @@ def run(command: str, folder: Path, scratch: Path, timeout: int = 300):
         r = subprocess.run([str(system32 / "icacls.exe"), str(d), "/setintegritylevel", "(OI)(CI)L", "/T", "/Q"], capture_output=True)
         if r.returncode:
             raise Unavailable("Windows would not prepare the sandbox folder, so the tests were not run.")
-    return _run_low(str(system32 / "cmd.exe"), command, folder, clean_env(tmp), scratch / "output.txt", timeout)
+    line = locked_line(command)
+    if not line:
+        code, text = _run_low(str(system32 / "cmd.exe"), command, folder, clean_env(tmp), scratch / "output.txt", timeout)
+        return code, text + "\n" + BASIC_NOTE
+    import ctypes as C
+    from ctypes import wintypes as W
+    ue, adv = C.WinDLL("userenv"), C.WinDLL("advapi32")
+    ue.CreateAppContainerProfile.argtypes = [W.LPCWSTR, W.LPCWSTR, W.LPCWSTR, C.c_void_p, W.DWORD, C.POINTER(C.c_void_p)]
+    ue.CreateAppContainerProfile.restype = C.c_long
+    ue.DeleteAppContainerProfile.argtypes = [W.LPCWSTR]
+    adv.ConvertSidToStringSidW.argtypes = [C.c_void_p, C.POINTER(W.LPWSTR)]
+    name, sid, text = "zingzao.tests." + uuid.uuid4().hex, C.c_void_p(), W.LPWSTR()
+    if ue.CreateAppContainerProfile(name, name, name, None, 0, C.byref(sid)):
+        raise Unavailable("Windows would not create the locked box for the tests, so they were not run.")
+    try:
+        if not adv.ConvertSidToStringSidW(sid, C.byref(text)):
+            raise Unavailable("Windows would not create the locked box for the tests, so they were not run.")
+        for d in (folder, tmp):
+            r = subprocess.run([str(system32 / "icacls.exe"), str(d), "/grant", "*%s:(OI)(CI)M" % text.value, "/T", "/Q"], capture_output=True)
+            if r.returncode:
+                raise Unavailable("Windows would not prepare the sandbox folder, so the tests were not run.")
+        env = {**clean_env(tmp), "NODE_OPTIONS": "--preserve-symlinks --preserve-symlinks-main"}
+        return _run_low(None, line, folder, env, scratch / "output.txt", timeout, container=sid)
+    finally:
+        ue.DeleteAppContainerProfile(name)
 
 
-def _run_low(cmd_exe, command, folder, env, out_path, timeout):
+def _run_low(cmd_exe, command, folder, env, out_path, timeout, container=None):
     import ctypes as C
     import msvcrt
     from ctypes import wintypes as W
@@ -101,17 +153,38 @@ def _run_low(cmd_exe, command, folder, env, out_path, timeout):
     check(k32.SetInformationJobObject(job, 9, C.byref(limits), C.sizeof(limits)), "job limits")
 
     block = C.create_unicode_buffer("".join("%s=%s\0" % kv for kv in sorted(env.items(), key=lambda kv: kv[0].upper())) + "\0")
-    line = C.create_unicode_buffer('"%s" /d /s /c "%s"' % (cmd_exe, command))
+    line = C.create_unicode_buffer(command if container else '"%s" /d /s /c "%s"' % (cmd_exe, command))
     pi = PROCESS_INFORMATION()
+
+    class CAPABILITIES(C.Structure):
+        _fields_ = [("Sid", C.c_void_p), ("Caps", C.c_void_p), ("Count", W.DWORD), ("Reserved", W.DWORD)]
+
+    class STARTUPINFOEX(C.Structure):
+        _fields_ = [("si", STARTUPINFO), ("attrs", C.c_void_p)]
+
+    k32.InitializeProcThreadAttributeList.argtypes = [C.c_void_p, W.DWORD, W.DWORD, C.POINTER(C.c_size_t)]
+    k32.UpdateProcThreadAttribute.argtypes = [C.c_void_p, W.DWORD, C.c_size_t, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p]
+    k32.CreateProcessW.argtypes = [W.LPCWSTR, W.LPWSTR, C.c_void_p, C.c_void_p, W.BOOL, W.DWORD, C.c_void_p, W.LPCWSTR, C.c_void_p, C.POINTER(PROCESS_INFORMATION)]
     with open(out_path, "wb") as out, open(os.devnull, "rb") as nul:
-        si = STARTUPINFO()
-        si.cb, si.dwFlags = C.sizeof(si), 0x100
+        six = STARTUPINFOEX()
+        si = six.si
+        si.cb, si.dwFlags = C.sizeof(six if container else si), 0x100
+        if container:
+            size = C.c_size_t()
+            k32.InitializeProcThreadAttributeList(None, 1, 0, C.byref(size))
+            attrs = C.create_string_buffer(size.value)
+            caps = CAPABILITIES(container, None, 0, 0)
+            check(k32.InitializeProcThreadAttributeList(attrs, 1, 0, C.byref(size)) and k32.UpdateProcThreadAttribute(attrs, 0, 0x20009, C.byref(caps), C.sizeof(caps), None, None), "locked box")
+            six.attrs = C.cast(attrs, C.c_void_p)
         si.hStdInput = msvcrt.get_osfhandle(nul.fileno())
         si.hStdOutput = si.hStdError = msvcrt.get_osfhandle(out.fileno())
         os.set_handle_inheritable(si.hStdInput, True)
         os.set_handle_inheritable(si.hStdOutput, True)
         try:
-            check(adv.CreateProcessAsUserW(low, cmd_exe, line, None, None, True, 0x08000404, block, str(folder), C.byref(si), C.byref(pi)), "start")
+            if container:
+                check(k32.CreateProcessW(None, line, None, None, True, 0x08080404, block, str(folder), C.byref(six), C.byref(pi)), "start")
+            else:
+                check(adv.CreateProcessAsUserW(low, cmd_exe, line, None, None, True, 0x08000404, block, str(folder), C.byref(si), C.byref(pi)), "start")
             if not k32.AssignProcessToJobObject(job, pi.hProcess):
                 k32.TerminateProcess(pi.hProcess, 1)
                 check(False, "contain")

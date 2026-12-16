@@ -1013,6 +1013,7 @@ function follow(editor) {
 }
 
 function activate(context) {
+  require("./terminal").register(vscode, context);
   store = context;
   keepClineOnRight();
   loadProvider();

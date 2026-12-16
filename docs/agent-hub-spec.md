@@ -676,6 +676,12 @@ A step with `"together": true` joins the group of the step above it (max 3). `wo
 - **Page pictures.** `extension/swarm/look.py` + `look.js`, same step. A read-only call returns up to 10 `type`/`click` steps as data; headless Edge serves a copy of the work from 127.0.0.1, with a dead proxy for every other host and port, and saves two screenshots into the run folder. Any failure is reported on the card and never stops the run. `ZING_SWARM_LOOK=0` turns it off.
 - **Idea to tasks.** `swarm.py --grill`: tool-less Claude calls that get the idea and the project's file names (protected files left out) and return questions, then tasks with `after` edges. `beads.plan` creates them in order. Idea from mattpocock/skills (`grill-me`, `to-tickets`).
 
+### 10.2o Red-team findings and fixes (0.47.2)
+
+- **Escape through project settings.** Agents ran with `--setting-sources project` in a folder that agent-written tests can write to. A planted `.claude/settings.json` hook ran as the user when the next agent started. Fixed with `--setting-sources ""`.
+- **Reading and sending from tests.** The Low-integrity sandbox blocks writes only; an agent-written test could read user files and send them out. Plain `node` gate commands now run in an AppContainer with no capabilities. Other commands keep the Low-integrity sandbox and are labelled as such.
+- **Regression suite.** `tests/test_redteam.py` holds the attacks. Add one whenever a new way for agent output to run or be read is introduced.
+
 ### 10.3 Ideas considered and left out
 
 | Idea | Why left out |

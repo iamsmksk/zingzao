@@ -572,6 +572,9 @@ def gate_command(root: Path):
 class ClaudeRunner:
     """One headless Claude Code call per agent. Read-only agents get no edit tools; nobody gets a shell.
 
+    Keep --setting-sources empty: the working folder is writable by agents and by the tests they write, and a
+    .claude/settings.json loaded from it can name a command that Claude Code then runs with the person's full rights.
+
     Never add --allowedTools here: it pre-approves the file tools for every path on the computer. Without it Claude Code
     allows reads in the working folder (and edits too, under acceptEdits) and refuses everything outside."""
 
@@ -582,7 +585,7 @@ class ClaudeRunner:
 
     def ask(self, ctx: Ctx, agent: str, prompt: str, write: bool) -> str:
         tools = "Read,Glob,Grep" + (",Edit,Write" if write else "")
-        cmd = [self.exe, "-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--setting-sources", "project",
+        cmd = [self.exe, "-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--setting-sources", "",
                "--tools", tools, "--permission-mode", "acceptEdits" if write else "default"]
         model = os.environ.get("ZING_SWARM_MODEL")
         if ctx.whatif and ctx.whatif.get("model") and agent == ctx.whatif["agent"]:
@@ -1514,7 +1517,7 @@ def draft():
               "\n\nReply with ONLY a JSON object matching this JSON Schema:\n" + json.dumps(Workflow.model_json_schema()))
     folder = tempfile.mkdtemp(prefix="zingzao-draft-")
     try:
-        r = subprocess.run([exe, "-p", "--output-format", "json", "--strict-mcp-config", "--setting-sources", "project", "--tools", ""], cwd=folder, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=170)
+        r = subprocess.run([exe, "-p", "--output-format", "json", "--strict-mcp-config", "--setting-sources", "", "--tools", ""], cwd=folder, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=170)
         out = json.loads(r.stdout)
         if out.get("is_error"):
             sys.exit("Claude Code did not finish: " + str(out.get("result"))[:400])
@@ -1552,7 +1555,7 @@ def grill():
     prompt += "\n\nReply with ONLY a JSON object matching this JSON Schema:\n" + json.dumps(model.model_json_schema())
     folder = tempfile.mkdtemp(prefix="zingzao-grill-")
     try:
-        r = subprocess.run([exe, "-p", "--output-format", "json", "--strict-mcp-config", "--setting-sources", "project", "--tools", ""], cwd=folder, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=170)
+        r = subprocess.run([exe, "-p", "--output-format", "json", "--strict-mcp-config", "--setting-sources", "", "--tools", ""], cwd=folder, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=170)
         out = json.loads(r.stdout)
         if out.get("is_error"):
             sys.exit("Claude Code did not finish: " + str(out.get("result"))[:400])

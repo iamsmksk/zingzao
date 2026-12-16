@@ -759,6 +759,7 @@ function drawSwarm(rows) {
         el("div", { className: "hstat", textContent: run.approval.files.map((f) => f.change + "  " + f.file).join("   ·   ") }),
         el("div", { className: "hstat", textContent: "Reviewer: " + run.approval.review }),
         t.ran ? el("details", {}, el("summary", { className: "ok", textContent: "Tests passed" + (t.sandboxed ? ", in a sandbox" : "") + ": " + t.command + "  (click to see the output)" }), el("pre", { className: "log", textContent: t.output })) : el("div", { className: "hstat warn", textContent: "Not tested. " + (t.output || "This folder has no test command.") + " Nothing was run to check this work. Read the changes carefully." }),
+        ...(t.ran && (t.output || "").includes("could read files on this computer") ? [el("div", { className: "hstat warn", textContent: "These tests ran in the basic sandbox: they could not change your files, but they could read them and use the internet. Only tests that node runs directly are fully locked down so far." })] : []),
         ...swChecks(run),
         ...(run.approval.files.some((f) => f.change === "deleted") ? [el("div", { className: "hstat bad", textContent: "This will DELETE: " + run.approval.files.filter((f) => f.change === "deleted").map((f) => f.file).join(", ") })] : []),
         ...(run.approval.decisions.length ? [el("div", { className: "hstat" }, el("b", { textContent: "Decisions for you" }), el("ul", {}, ...run.approval.decisions.map((d) => el("li", { textContent: d }))))] : []),
