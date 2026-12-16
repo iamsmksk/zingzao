@@ -225,6 +225,19 @@ Any think, prototype, build or check step can be given to one of your agents, wi
 - **Team build** is a workflow step for big jobs. It splits the work into up to four parts and runs a builder for each at the same time, every one in its own copy. Their work is then put together for the usual tests and your approval. If two builders changed the same file, the second does its part again on top of the first. If one builder fails, Retry reruns only that one. Start from the *big job* template. It uses more of your plan than a single builder.
 - **Memory between runs.** Agents are told, in a few lines, what happened in earlier runs in this project: what you asked to have changed, what you rejected or undid, your answers to their questions, what a try-out found, and tests that failed. You can read exactly what they were told under *What the agents were told about earlier runs*. It comes from the run history in `.zing/swarm/`, stays on your computer, and practice runs and real runs do not share it.
 
+**Giving a ticket to the agents** (added in 0.44.0).
+
+Open the Harness tab. Every open bug, follow-up and plan item has a **Give to agents** button.
+
+1. Press it and pick real agents (Claude Code) or practice agents (free, scripted).
+2. The agents claim the item, so no other agent takes it, and you are taken to the Agent swarm tab to watch.
+3. They work in a copy of your folder and then ask you to approve.
+4. If you approve, the bug is marked fixed or the follow-up done. A plan item gets an implementation entry, and still needs its gate and review to pass. If you reject, the item goes back in the list. If you undo an approved bug or follow-up, it reopens.
+
+The list is brought up to date while the Agent hub is open, or the next time you open it.
+
+**When two agents want the same item**: only one gets it, even if they ask at the same instant. An agent that logs nothing (and, with rule enforcement on, edits nothing) for an hour loses its claim, so a crashed agent or a closed window does not block the item. Change the hour with `"claimExpiresMinutes"` in `.zing/harness.json`; `0` means claims never expire.
+
 **Plan, contracts, habits, the board and traces** (added 2026-12-15).
 - **Plan items with contracts.** `node .zing/trail.js plan add "title" --accept "what proves it" [--accept ...] [--gate tests] [--files "src/**"] [--in ...] [--out ...] [--no-review]` makes a spec entry that carries a *contract*: what it must deliver, which gate proves it, and which files it may touch. `plan` lists the items; `plan next` gives the next unclaimed one. An item **passes** only with an implementation, a passing run of its gate after the last change, and a passing review from a different agent. A later change reopens it. This is the "feature list where passes has to be earned" from Anthropic's long-running agent write-up. With *Enforce the rules* on, an agent holding such an item cannot edit files outside the contract's `files`.
 - **Contracts are typed.** The shapes of trail entries, contracts and every REST request are defined once in `trail.js`. **Export contracts** (or `node .zing/trail.js contracts`) writes JSON Schemas and a generated `models.py` of Pydantic 2 models to `.zing/contracts/`. Python code can then call `read_trail()` to load and validate the whole trail, or validate a contract before sending it. Python and Pydantic are optional: nothing in ZingZao needs them.

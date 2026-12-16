@@ -1016,6 +1016,8 @@ function activate(context) {
   store = context;
   keepClineOnRight();
   loadProvider();
+  // Harness folders carry their own copy of trail.js; agents in chat use it, so fixes have to reach it without opening the hub.
+  if (vscode.workspace.isTrusted) for (const f of vscode.workspace.workspaceFolders || []) { try { require("./trail").refreshCopy(f.uri.fsPath); } catch (_) {} }
   context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(retyped));
   context.subscriptions.push(vscode.commands.registerCommand("zing.book", () => openBook().catch((e) => vscode.window.showInformationMessage("ZingZao: " + e.message))));
   const left = context.globalState.get("zing.watching");

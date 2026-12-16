@@ -649,6 +649,13 @@ A step with `"together": true` joins the group of the step above it (max 3). `wo
 
 **Verified:** 11 tests (scripted agents on the real graph), a click-through of the hub page, and one real run: six files split between two concurrent builders in 25 s, and a later, separate run followed a comment convention the person had stated only in the earlier, rejected run.
 
+### 10.2k Tickets: atomic claims, expiring claims, handing an item to the swarm (0.44.0)
+
+- **Atomic claim.** `claim` used to check whether the item was held and then take the trail lock to write, so agents asking at the same moment all passed the check. The check now runs inside the same lock as the write (`add(root, input, first)`). Covered by a test with six simultaneous processes.
+- **Expiry.** A claim counts as held only while its agent has shown activity within `claimExpiresMinutes` (default 60, `0` disables). Activity is any trail entry by that agent, or a file edit allowed by the guard hook. Expiry is computed on read; nothing is rewritten. Claims by `swarm` do not expire, since a run may wait days for approval.
+- **Give to agents.** `swarm.give` claims a bug, follow-up or plan item as `swarm`, starts a run whose goal is built from the entry (and its contract), and records the id in the run's `ticket.json`. `swarm.settle` is idempotent and maps the run's outcome back: deployed closes the item (plan items get an `impl` entry instead, so gate and review still apply), undone reopens a bug or follow-up, rejected releases, a retryable failure keeps the claim.
+- **Script copies.** Projects hold their own copy of `trail.js`. `refreshCopy` replaces an older copy when the folder is opened (trusted folders) or the hub loads, and never replaces one with a higher `SCRIPT_VERSION`.
+
 ### 10.3 Ideas considered and left out
 
 | Idea | Why left out |

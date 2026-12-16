@@ -7,6 +7,7 @@ const cp = require("child_process");
 const crypto = require("crypto");
 const myagents = require("./myagents");
 const workflows = require("./workflows");
+const trail = require("./trail");
 
 const SCRIPT = path.join(__dirname, "swarm", "swarm.py");
 const RUN_ID = /^run-[0-9a-z-]{6,40}$/;
@@ -55,7 +56,54 @@ function start(root, goal, runner, env = {}, opts = {}) {
   if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, "*\n");
   fs.writeFileSync(path.join(dir, "agents.json"), JSON.stringify(team, null, 1));
   if (flow) fs.writeFileSync(path.join(dir, "workflow.json"), JSON.stringify(flow, null, 1));
+  if (opts.ticket) fs.writeFileSync(path.join(dir, "ticket.json"), JSON.stringify({ id: opts.ticket, settled: "" }));
   return { id, child: launch(root, id, ["--runner", runner, "--goal=" + goal], env) };
+}
+
+// Hands an open bug, follow-up or plan item from the trail to the swarm. The ticket is claimed first, so no other agent takes it.
+function give(root, ticket, runner, env = {}, opts = {}) {
+  const e = trail.get(root, ticket);
+  if (!e || !["bug", "followup", "spec"].includes(e.kind)) throw new Error("Only a bug, a follow-up or a plan item can be given to the agents.");
+  const state = trail.states(root)[e.id];
+  if (!["open", ""].includes(state || "")) throw new Error(e.id + " is not open (it is " + state + ").");
+  if (trail.claims(root).some((c) => c.target === e.id && c.role === "build" && c.by === "swarm")) throw new Error(e.id + " is already with the agents.");
+  trail.claim(root, e.id, "swarm");
+  const kind = { bug: "Fix this bug", followup: "Do this follow-up", spec: "Build this plan item" }[e.kind];
+  let goal = kind + " from the project's trail (" + e.id + "): " + e.title + (e.text ? "\n\n" + e.text : "");
+  if (e.contract) goal += "\n\nIt is done when:\n" + e.contract.acceptance.map((x) => "- " + x).join("\n") + (e.contract.files ? "\nOnly change these files: " + e.contract.files.join(", ") : "");
+  try { return start(root, goal.slice(0, 4000), runner, env, { ...opts, ticket: e.id }); }
+  catch (err) { try { trail.release(root, e.id, "swarm", "the agents could not start"); } catch (_) {} throw err; }
+}
+
+// Brings tickets in line with how their runs ended: closed when the work was approved, back in the queue when it was not.
+// Safe to call as often as you like; each outcome is written once.
+function settle(root) {
+  const home = path.join(root, ".zing", "swarm");
+  let names = [], changed = false;
+  try { names = fs.readdirSync(home).filter((n) => RUN_ID.test(n)).sort(); } catch (_) { return false; }
+  for (const run of names) {
+    const file = path.join(home, run, "ticket.json");
+    let t; try { t = JSON.parse(fs.readFileSync(file, "utf8")); } catch (_) { continue; }
+    if (t.settled && !(t.settled === "deployed")) continue;
+    const r = read(root, run), e = trail.get(root, t.id);
+    if (!e || r.status === t.settled) continue;
+    let outcome = "";
+    if (r.status === "deployed") {
+      const note = "agent run " + run + ", approved by you";
+      if (e.kind === "spec") trail.add(root, { kind: "impl", title: ("Agents built " + e.id + ": " + e.title).slice(0, 140), text: note, by: "swarm", refs: [e.id, "run:" + run] });
+      else trail.setStatus(root, e.id, e.kind === "bug" ? "fixed" : "done", note, "swarm");
+      outcome = "deployed";
+    } else if (r.status === "undone") {
+      if (t.settled === "deployed" && e.kind !== "spec") trail.setStatus(root, e.id, "open", "you undid agent run " + run, "you");
+      outcome = "undone";
+    } else if (["rejected", "gave-up", "finished", "answered"].includes(r.status) || (["failed", "stopped"].includes(r.status) && !r.canRetry)) {
+      outcome = r.status;
+    } else continue;
+    if (trail.claims(root).some((c) => c.target === e.id && c.role === "build" && c.by === "swarm")) trail.release(root, e.id, "swarm", "agent run " + run + ": " + outcome);
+    fs.writeFileSync(file, JSON.stringify({ id: t.id, settled: outcome }));
+    changed = true;
+  }
+  return changed;
 }
 
 function launch(root, id, args, env) {
@@ -88,7 +136,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 function read(root, id) {
   if (!RUN_ID.test(id)) throw new Error("Bad run id.");
   const dir = path.join(root, ".zing", "swarm", id);
-  const r = { id, goal: "", runner: "", status: "starting", error: "", errorKind: "", retryable: false, memory: "", agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
+  const r = { id, goal: "", runner: "", status: "starting", error: "", errorKind: "", retryable: false, memory: "", ticket: "", agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
   let raw = "";
   try { raw = fs.readFileSync(path.join(dir, "events.jsonl"), "utf8"); } catch (_) {}
   const open = {};
@@ -125,6 +173,7 @@ function read(root, id) {
   // A run can pick up where it left off if it failed in a way that allows it, or was cut off before it began deploying.
   r.canRetry = !r.active && !!r.workDir && fs.existsSync(path.join(r.workDir)) && fs.existsSync(path.join(dir, "graph.db")) && fs.existsSync(path.join(dir, "base.json"))
     && ((r.status === "failed" && r.retryable) || (r.status === "stopped" && !r.agents.some((a) => a.agent === "deployer")));
+  try { r.ticket = JSON.parse(fs.readFileSync(path.join(dir, "ticket.json"), "utf8")).id; } catch (_) {}
   r.hasResult = fs.existsSync(r.resultDir);
   r.canUndo = !r.active && r.status !== "undone" && fs.existsSync(path.join(dir, "backup", "manifest.json"));
   if (r.approval) { try { r.diff = fs.readFileSync(path.join(dir, "changes.diff"), "utf8").slice(0, 60000); } catch (_) {} }
@@ -197,4 +246,4 @@ function stop(id) {
 
 function stopAll() { for (const id of [...children.keys()]) { try { stop(id); } catch (_) {} } }
 
-module.exports = { ready, install, draft, start, read, list, decide, retry, undo, stop, stopAll, venvPython };
+module.exports = { ready, install, draft, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };

@@ -41,7 +41,7 @@ svg .sub{opacity:.65;font-size:10px}
 .node{fill:var(--vscode-button-secondaryBackground,#3a3d41);stroke:var(--vscode-panel-border,#666);stroke-width:1;cursor:pointer}
 .node.sel{stroke:#e6a700;stroke-width:2}
 .node.cur{stroke:var(--vscode-textLink-foreground,#3794ff);stroke-width:3}
-.node.good{fill:#2e7d3277}.node.fail{fill:#c6282877}
+.node.good{fill:#142D24}.node.good:not(.sel):not(.cur){stroke:#39775A}.node.good ~ text{fill:#e6f0ea}.node.fail{fill:#c6282877}
 .edge{stroke:var(--vscode-foreground,#ccc);opacity:.55;fill:none;stroke-width:1.5}
 .chip{padding:3px 9px;font-size:12px}
 .node.missing{stroke-dasharray:4 3;opacity:.75}
@@ -230,7 +230,7 @@ function drawHarness(rows, keep) {
   rows.push(el("div", { className: "empty", textContent: "Work: spec coverage " + w.coverage.done + "/" + w.coverage.total + " implemented · " + w.followups.length + " open follow-ups · " + w.bugs.length + " open bugs · " + w.lookups.length + " recent code lookups" }));
   const pl = h.plan || { items: [], total: 0, passed: 0, next: null };
   rows.push(el("div", { className: "empty", textContent: "Plan: " + pl.passed + " of " + pl.total + " items pass. An item passes only with an implementation, a passing gate and a review from a different agent. Add one with: node .zing/trail.js plan add 'title' --accept 'what proves it' --gate tests --files 'src/**'" }));
-  pl.items.forEach((x) => { const r = row((x.passes ? "✓ " : "○ ") + x.id + "  " + x.title, "accept: " + x.contract.acceptance.join(" | ") + (x.contract.files ? " · files: " + x.contract.files.join(", ") : "") + (x.passes ? "" : " · missing: " + x.why.join("; ")), x.holder ? "held by " + x.holder : x.passes ? "passes" : "open"); if (!x.passes && !x.holder && !x.closed) r.append(el("button", { textContent: "Give to the agent", title: "Sends this item with its contract to your agent", onclick: () => ask("Take plan item " + x.id + " (" + x.title + "). Run node .zing/trail.js claim " + x.id + " --by <your name>, then build it to its contract: " + x.contract.acceptance.join("; ") + (x.contract.files ? ". Only touch: " + x.contract.files.join(", ") : "") + ". Prove it with the gate" + (x.contract.gate ? " " + x.contract.gate : "") + ", then release the claim.") })); rows.push(r); });
+  pl.items.forEach((x) => { const r = row((x.passes ? "✓ " : "○ ") + x.id + "  " + x.title, "accept: " + x.contract.acceptance.join(" | ") + (x.contract.files ? " · files: " + x.contract.files.join(", ") : "") + (x.passes ? "" : " · missing: " + x.why.join("; ")), x.holder ? "held by " + x.holder : x.passes ? "passes" : "open"); if (!x.passes && !x.holder && !x.closed) r.append(el("button", { className: "on", textContent: "Give to agents", title: "The agent swarm takes this, works on it in a copy, and asks you to approve", onclick: () => send({ type: "h-give", id: x.id }) }), el("button", { textContent: "Give to chat", title: "Sends this item with its contract to your agent in chat", onclick: () => ask("Take plan item " + x.id + " (" + x.title + "). Run node .zing/trail.js claim " + x.id + " --by <your name>, then build it to its contract: " + x.contract.acceptance.join("; ") + (x.contract.files ? ". Only touch: " + x.contract.files.join(", ") : "") + ". Prove it with the gate" + (x.contract.gate ? " " + x.contract.gate : "") + ", then release the claim.") })); rows.push(r); });
   (h.instincts || []).forEach((i) => { const r = row("Habit: " + i.suggestion, "seen by a hook, confidence " + i.confidence + (i.promoted ? " · already in the rules" : ""), i.kind); if (!i.promoted) r.append(el("button", { textContent: "Add to rules", title: "Writes this line into CLAUDE.md, AGENTS.md and GEMINI.md", onclick: () => send({ type: "h-promote", key: i.key }) })); r.append(el("button", { textContent: "Dismiss", onclick: () => send({ type: "h-dismiss", key: i.key }) })); rows.push(r); });
   rows.push(el("div", { className: "bar" },
     el("button", { textContent: "Open the board in a browser", title: "A local page and REST API for this folder (this computer only, needs a token)", onclick: () => send({ type: "h-board" }) }),
@@ -244,9 +244,14 @@ function drawHarness(rows, keep) {
   (h.worktrees || []).forEach((w) => { const r = row("Workspace: " + w.name, w.branch + " · " + w.changes + " uncommitted · " + w.ahead + " commit(s) not merged into this branch · " + w.dir, "worktree", "Remove", () => send({ type: "h-wt-rm", name: w.name })); r.append(el("button", { textContent: "Merge", title: "Needs a claim, a passing review from a different agent and passing gates", disabled: !w.ahead, onclick: () => send({ type: "h-wt-merge", name: w.name }) })); rows.push(r); });
   rows.push(el("div", { className: "bar" }, h.enforce && h.guardHook ? el("span", { className: "tag", textContent: "Rules enforced (Claude Code)" }) : el("button", { textContent: "Enforce the rules", title: "Claude Code can then only edit after claiming an item; reviewers cannot edit; workspaces stay inside their folder", onclick: () => send({ type: "h-enforce" }) }), h.worktrees && h.pushGate !== "no-git" ? el("button", { textContent: "Start an agent", title: "Pick a role and an agent: it gets its own workspace and opens with its instructions ready", onclick: () => send({ type: "h-wt-add" }) }) : el("span", { className: "tag", textContent: "Agent workspaces need a git repository with a commit" })));
   const mark = (x, state) => () => send({ type: "h-status", id: x.id, state });
+  const giveTo = (r, id) => {
+    const held = (h.claims || []).find((c) => c.target === id && c.role === "build");
+    r.append(held ? el("span", { className: "tag", textContent: held.by === "swarm" ? "the agents are on it" : held.by + " is on it" }) : el("button", { className: "on", textContent: "Give to agents", title: "The agent swarm takes this, works on it in a copy, and asks you to approve", onclick: () => send({ type: "h-give", id }) }));
+    return r;
+  };
   w.specs.filter((x) => x.open && !x.implemented).forEach((x) => rows.push(row(x.id + "  " + x.title, "no implementation entry yet", "spec", "Mark done", mark(x, "done"))));
-  w.followups.forEach((f) => { const r = row(f.id + "  " + f.title, (f.due ? "due " + f.due + (f.overdue ? " OVERDUE" : "") : "no due date") + " · from " + f.from, "follow-up", "Mark done", mark(f, "done")); if (f.overdue) r.classList.add("bad"); rows.push(r); });
-  w.bugs.forEach((b) => rows.push(row(b.id + "  " + b.title, "open", "bug", "Mark fixed", mark(b, "fixed"))));
+  w.followups.forEach((f) => { const r = giveTo(row(f.id + "  " + f.title, (f.due ? "due " + f.due + (f.overdue ? " OVERDUE" : "") : "no due date") + " · from " + f.from, "follow-up", "Mark done", mark(f, "done")), f.id); if (f.overdue) r.classList.add("bad"); rows.push(r); });
+  w.bugs.forEach((b) => rows.push(giveTo(row(b.id + "  " + b.title, "open", "bug", "Mark fixed", mark(b, "fixed")), b.id)));
   w.lookups.forEach((l) => rows.push(row(l.id + "  " + l.title, (l.refs || []).join(", "), "lookup", "Use in chat", () => ask("Look at lookup entry " + l.id + " first (node .zing/trail.js show " + l.id + ") before searching the code again."))));
   const sk = h.skills || { used: [], idle: [], never: 0 };
   rows.push(el("div", { className: "empty", textContent: "Skills seen in the trail: " + (sk.used.length ? sk.used.map((x) => x.name + " x" + x.uses).join(", ") : "none yet (agents log them with --ref skill:<name>)") + " · " + sk.never + " installed skills never referenced" + (sk.idle.length ? " · idle over 30 days: " + sk.idle.map((x) => x.name).join(", ") : "") }));
@@ -561,6 +566,7 @@ function drawSwarm(rows) {
   if (run) {
     rows.push(el("div", { className: "hstat" }, el("b", { className: run.status === "deployed" ? "ok" : ["failed", "gave-up"].indexOf(run.status) >= 0 ? "bad" : run.status === "waiting" ? "warn" : "", textContent: (SW_STATUS[run.status] || run.status) + "  " }), el("span", { textContent: run.goal + (run.runner === "practice" ? "  (practice agents)" : "") })));
     if (run.error) rows.push(el("pre", { textContent: run.error }));
+    if (run.ticket) rows.push(el("div", { className: "tag", textContent: "From " + run.ticket + " in the Harness tab. Approving closes it; rejecting puts it back in the list." }));
     if (run.memory) rows.push(el("details", {}, el("summary", { textContent: "What the agents were told about earlier runs" }), el("pre", { textContent: run.memory })));
     if (run.canRetry) rows.push(el("div", { className: "bar" },
       el("button", { className: "on", textContent: "Retry from where it stopped", onclick: () => send({ type: "s-retry", id: run.id }) }),
@@ -668,6 +674,7 @@ $("search").onclick = () => { data = null; draw(); send({ type: "load", query: $
 $("connect").onclick = () => send({ type: "connect" });
 $("viewer").onclick = () => send({ type: "viewer" });
 window.addEventListener("message", (e) => {
+  if (e.data.kind === "goto") { tab = e.data.tab; swNew = false; swRun = e.data.run || ""; return draw(); }
   if (e.data.kind === "swarm-form-done") { swForm = null; swEdit = null; swBusy = false; return draw(); }
   if (e.data.kind === "swarm-draft") { swBusy = false; if (swEdit && e.data.workflow) { swEdit.steps = e.data.workflow.steps; swEdit.name = swEdit.name || e.data.workflow.name; } return draw(); }
   if (e.data.kind === "swarm") { const j = JSON.stringify(e.data); if (j === swJson) return; swJson = j; sw = e.data; if (tab !== "swarm") return; }
@@ -695,6 +702,7 @@ function open(context, deps) {
   const load = async (query) => {
     const mine = ++loads;
     if (mine === 1 && last && last.agent === agentId()) panel.webview.postMessage(last);
+    if (cwd) { try { trail.refreshCopy(cwd); swarm.settle(cwd); } catch (_) {} }
     try {
       const asked = hub.memory(home, query);
       const snap = await hub.snapshot(home, cwd);
@@ -732,6 +740,7 @@ function open(context, deps) {
   const work = (title, fn) => vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, fn);
 
   const postSwarm = () => {
+    if (cwd) { try { swarm.settle(cwd); } catch (_) {} }
     const demoPath = demo.defaultDir(home);
     panel.webview.postMessage({ kind: "swarm", folder: !!cwd, ready: swarm.ready(), runs: cwd ? swarm.list(cwd) : [], agents: cwd ? myagents.list(cwd) : [], workflows: cwd ? workflows.list(cwd) : [], templates: workflows.TEMPLATES, isDemo: !!cwd && path.resolve(cwd).toLowerCase() === path.resolve(demoPath).toLowerCase() });
   };
@@ -899,6 +908,18 @@ function open(context, deps) {
         const q = trail.questions(cwd).find((x) => x.id === m.id);
         const text = q && await vscode.window.showInputBox({ title: q.id + ": " + q.title, prompt: "Your answer. It is logged as a decision the agents can read.", ignoreFocusOut: true });
         if (text && text.trim()) { try { trail.answer(cwd, m.id, text.trim(), "you"); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); } }
+        return await load("");
+      }
+      if (m.type === "h-give" && cwd && typeof m.id === "string") {
+        if (vscode.workspace.isTrusted === false) return vscode.window.showInformationMessage("ZingZao: trust this folder first. The swarm runs agents and this folder's test command.");
+        if (!swarm.ready()) return vscode.window.showInformationMessage("ZingZao: open the Agent swarm tab and press Set up LangGraph first.");
+        const e = trail.get(cwd, m.id);
+        if (!e) return;
+        const pick = await vscode.window.showWarningMessage("Give " + e.id + " to the agents?", { modal: true, detail: e.title + "\n\nThey claim it, work on it in a copy of this folder, and ask you before anything changes. If you approve, it is marked done. If you reject, it goes back in the list.\n\nReal agents are Claude Code and use your plan. Practice agents are free and scripted." }, "Real agents", "Practice agents");
+        if (pick !== "Real agents" && pick !== "Practice agents") return;
+        const s = swarm.give(cwd, e.id, pick === "Real agents" ? "claude" : "practice", {}, { home });
+        postSwarm();
+        panel.webview.postMessage({ kind: "goto", tab: "swarm", run: s.id });
         return await load("");
       }
       if (m.type === "h-release" && cwd && typeof m.id === "string") { try { trail.release(cwd, m.id, "", "released from the hub"); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); } return await load(""); }
