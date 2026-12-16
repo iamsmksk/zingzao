@@ -86,6 +86,12 @@ While agents work, open **Handoff** under any of them to see what it did, what i
 
 Start typing a task in the **Agent swarm** tab and a line appears under the box suggesting where it should go: try *make the Add button green*, then *add dark mode, with tests*, then *add a note to all 15 modules*. That last one offers **Use big job**, a workflow whose first step splits the work between several builders working at once; run it with **Practice agents** to watch. Ask it for a change or reject it, start another run, and open **What the agents were told about earlier runs**.
 
+### Try giving a bug to the agents
+
+1. Open the Agent hub, then the **Harness** tab.
+2. Find an open follow-up or bug and press **Give to agents**. Pick **Practice agents** to try it for free.
+3. Watch them work, then approve or reject. Back in the Harness tab, see what happened to the item.
+
 ### Try a race
 
 In **New workflow** choose **race two ideas**, save it and run it with **Practice agents**. Two prototypes are made at the same time and you pick one. At the end the tests and two checks run at the same time.

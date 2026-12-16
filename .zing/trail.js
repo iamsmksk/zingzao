@@ -6,6 +6,8 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+// Raised whenever a fix here has to reach the copies of this file that already sit in people's projects.
+const SCRIPT_VERSION = 2;
 
 const KINDS = { bug: "BUG", research: "RES", idea: "IDEA", impl: "IMP", memory: "MEM", decision: "DEC", gate: "GATE", review: "REV", knowledge: "KNOW", spec: "SPC", followup: "FUP", claim: "CLM", question: "QST", lookup: "LKP", session: "SES", status: "STA", run: "RUN", loop: "LOOP", note: "NOTE" };
 const KIND_NAMES = { bug: "Bugs", research: "Research", idea: "Brainstorm ideas", impl: "Implementation", memory: "Memory and chats referred", decision: "Decisions", gate: "Gate results", review: "Independent reviews", knowledge: "Project knowledge updates", spec: "Spec parts", followup: "Follow-ups", claim: "Claims (who is working on what)", question: "Questions for you", lookup: "Code lookups", session: "Session checkpoints", status: "Status changes", run: "Scheduled checks", loop: "Loop steps", note: "Notes" };
@@ -52,7 +54,7 @@ function readAll(root) {
 // Two agents may add at the same moment, so adding takes a short lock folder.
 function withLock(root, fn) {
   const lock = path.join(dirs(root).trail, ".lock");
-  const end = Date.now() + 3000;
+  const end = Date.now() + 15000;
   for (;;) {
     try { fs.mkdirSync(lock); break; } catch (_) {
       try { if (Date.now() - fs.statSync(lock).mtimeMs > 10000) fs.rmdirSync(lock); } catch (_) {}
@@ -63,7 +65,9 @@ function withLock(root, fn) {
   try { return fn(); } finally { try { fs.rmdirSync(lock); } catch (_) {} }
 }
 
-function add(root, input) {
+// `first` runs inside the lock, before anything is written. It can refuse by throwing, or return an entry to use instead.
+// A check that decides whether to write has to be in there, or two agents can both pass it before either writes.
+function add(root, input, first) {
   const kind = KINDS[input.kind] ? input.kind : null;
   if (!kind) throw new Error("kind must be one of: " + Object.keys(KINDS).join(", "));
   const title = clean(input.title, 140).replace(/\n/g, " ").trim();
@@ -72,6 +76,8 @@ function add(root, input) {
   if (!input.allowLong && text.split(/\s+/).filter(Boolean).length > MAX_WORDS) throw new Error("The text is over " + MAX_WORDS + " words. Log the outcome, put the detail in a file and reference it with --ref file:<path> (or pass --allow-long).");
   fs.mkdirSync(dirs(root).trail, { recursive: true });
   return withLock(root, () => {
+    const instead = first && first();
+    if (instead) return instead;
     const all = readAll(root).filter((e) => !e._bad);
     const exists = (id) => all.some((e) => e.id === id);
     const seq = all.filter((e) => e.kind === kind).length + 1;
@@ -212,7 +218,7 @@ function rulesBlock() {
     "- Work = `impl --ref <SPC id>`. `followup` needs `--from <id>` (+ `--due YYYY-MM-DD`). Close with `status <id> done --note \"evidence\"`. Research needs `--source <url>`.",
     "- Prove by command: `gate <id>`, then an independent `review --verdict pass|fail`. `stage plan|build|verify|log|learn` has a round cap; at the cap log a `decision` and ask. Same failure twice: make it a test or rule.",
     "- Plan: `plan` lists items with contracts (accept, gate, files); `plan next` gives the next. An item passes with an impl, a passing gate and a review by a different agent.",
-    "- Several agents: `claim <ID> --by <you> [--role review]` before starting (refused if held, or if you built it and want to review); `release <ID> --by <you>` when done. Refused edit = no claim, or you are a reviewer. A choice only the person can make: `add question \"...\"`, carry on elsewhere.",
+    "- Several agents: `claim <ID> --by <you> [--role review]` before starting (refused if held or you built it; lapses after 1h quiet); `release <ID> --by <you>` when done. Refused edit = no claim, or you are a reviewer. A choice only the person can make: `add question \"...\"`, carry on elsewhere.",
     "- `--tokens N` only if you know the real count. Never edit trail.jsonl; `verify` detects it.", RULES_END, ""].join("\n");
 }
 
@@ -358,6 +364,7 @@ function guard(root, base, input) {
       const rel = path.relative(base, abs).split(path.sep).join("/"), all = [].concat(...scopes);
       if (!matchesAny(all, rel)) return { allow: false, why: "Your claimed item's contract only allows these files: " + all.join(", ") + ". " + rel + " is outside it. Ask the person to widen the contract, or take another item." };
     }
+    new Set(builds.map((c) => c.by)).forEach((by) => stillHere(root, by));
     return { allow: true };
   }
   if (mine.length) return { allow: false, why: "You hold only a review claim, and reviewers do not edit code. Log what you found with add review or add bug, or ask the builder." };
@@ -383,25 +390,60 @@ function installGuardHook(root) {
 // ---- several agents: claims, questions for the person, separate workspaces ----
 const ROLE_NODE = { build: "build", review: "verify" };
 const who = (s) => clean(s, 30).trim().replace(/\s+/g, "-");
-function claims(root) {
+// A claim lapses when its agent has shown no sign of life for a while (a crash, a closed window), so the item is not stuck
+// for ever. Signs of life: anything it logs, and any file edit the guard hook lets through. The swarm's claims do not lapse:
+// its work may wait days for the person's approval, and ZingZao releases those itself when the run ends.
+const beatFile = (root, by) => path.join(dirs(root).trail, "alive", String(by).replace(/[^A-Za-z0-9_-]/g, "_"));
+function stillHere(root, by) {
+  try { const f = beatFile(root, by); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, ""); } catch (_) {}
+}
+function claims(root, now = Date.now()) {
   const rows = readAll(root).filter((e) => !e._bad), st = stateMap(rows);
-  return rows.filter((e) => e.kind === "claim" && isOpen(st[e.id])).map((e) => ({ id: e.id, by: e.by, target: refId((e.refs || [])[0] || ""), role: e.node === "verify" ? "review" : "build", ts: e.ts }));
+  const set = (config(root) || {}).claimExpiresMinutes, minutes = typeof set === "number" && set >= 0 ? set : 60;
+  const open = rows.filter((e) => e.kind === "claim" && isOpen(st[e.id])).map((e) => ({ id: e.id, by: e.by, target: refId((e.refs || [])[0] || ""), role: e.node === "verify" ? "review" : "build", ts: e.ts }));
+  return open.filter((c, i) => {
+    if (open.slice(i + 1).some((x) => x.target === c.target && x.role === c.role)) return false; // somebody took it over
+    if (!minutes || c.by === "swarm") return true;
+    let seen = Date.parse(c.ts);
+    rows.forEach((e) => { if (e.by === c.by) seen = Math.max(seen, Date.parse(e.ts) || 0); });
+    try { seen = Math.max(seen, fs.statSync(beatFile(root, c.by)).mtimeMs); } catch (_) {}
+    return now - seen <= minutes * 60000;
+  });
+}
+const states = (root) => stateMap(readAll(root).filter((e) => !e._bad));
+// Projects carry their own copy of this file. Brings an older copy (and those in agent workspaces) up to date.
+function refreshCopy(root) {
+  const self = fs.readFileSync(__filename, "utf8");
+  const places = [root];
+  try { fs.readdirSync(path.join(root, WT_DIR)).forEach((n) => places.push(path.join(root, WT_DIR, n))); } catch (_) {}
+  let changed = false;
+  for (const p of places) {
+    const copy = path.join(p, ".zing", "trail.js");
+    let cur; try { cur = fs.readFileSync(copy, "utf8"); } catch (_) { continue; }
+    if (cur === self || !cur.startsWith("// The harness trail:")) continue;
+    const v = /^const SCRIPT_VERSION = (\d+);/m.exec(cur);
+    if (v && Number(v[1]) > SCRIPT_VERSION) continue;
+    fs.writeFileSync(copy, self); changed = true;
+  }
+  return changed;
 }
 // An agent takes an item before starting. Refused if someone else holds it, and a review is refused for whoever built it.
-function claim(root, target, by, role) {
+function claim(root, target, by, role, now) {
   role = role || "build"; by = who(by);
   if (!ROLE_NODE[role]) throw new Error("role must be build or review.");
   if (!by || by === "unknown") throw new Error("Say who is claiming with --by <your name>.");
   const t = get(root, target);
   if (!t) throw new Error("No entry " + clean(target, 40) + ".");
-  const held = claims(root).find((c) => c.target === t.id && c.role === role);
-  if (held) { if (held.by === by) return get(root, held.id); throw new Error(t.id + " is already claimed by " + held.by + " (" + held.id + "). Take another item, or ask them to release it."); }
-  if (role === "review") {
-    const rows = readAll(root).filter((e) => !e._bad);
-    const builders = new Set(rows.filter((e) => e.id === t.id || (e.kind === "impl" && (e.refs || []).some((r) => refId(r) === t.id)) || (e.kind === "claim" && e.node === "build" && (e.refs || []).some((r) => refId(r) === t.id))).map((e) => e.by));
-    if (builders.has(by)) throw new Error("A review has to come from a different agent than the one that built " + t.id + ".");
-  }
-  return add(root, { kind: "claim", title: by + " takes " + t.id + " (" + role + ")", by, node: ROLE_NODE[role], refs: [t.id] });
+  return add(root, { kind: "claim", title: by + " takes " + t.id + " (" + role + ")", by, node: ROLE_NODE[role], refs: [t.id] }, () => {
+    const held = claims(root, now).find((c) => c.target === t.id && c.role === role);
+    if (held) { if (held.by === by) return get(root, held.id); throw new Error(t.id + " is already claimed by " + held.by + " (" + held.id + "). Take another item, or ask them to release it."); }
+    if (role === "review") {
+      const rows = readAll(root).filter((e) => !e._bad);
+      const builders = new Set(rows.filter((e) => e.id === t.id || (e.kind === "impl" && (e.refs || []).some((r) => refId(r) === t.id)) || (e.kind === "claim" && e.node === "build" && (e.refs || []).some((r) => refId(r) === t.id))).map((e) => e.by));
+      if (builders.has(by)) throw new Error("A review has to come from a different agent than the one that built " + t.id + ".");
+    }
+    return null;
+  });
 }
 function release(root, id, by, note) {
   by = who(by);
@@ -1148,6 +1190,6 @@ async function cli(argv) {
     "kinds: " + Object.keys(KINDS).join(", ")].join(NL));
 }
 
-module.exports = { CONTRACTS, validate, exportSchemas, pydanticSource, writeContracts, plan, addPlanItem, observe, instincts, promoteInstinct, dismissInstinct, installObserveHook, observeHookState, compact, emitSpan, flushTelemetry, telemetryConfig, serve, globRe, agentPrompt, guard, setEnforce, enforcing, installGuardHook, guardHookState, worktreeMerge, claims, claim, release, questions, answer, worktreeAdd, worktreeList, worktreeRemove, pushGateState, installPushGate, prePush, files, timeline, work, cost, activeText, skillUsage, skillSummary, check, checkpoint, setStatus, loopConfig, repeats, knowledge, installHooks, audit, brief, rounds, KINDS, STAGES, add, list, get, verify, render, setup, config, runGate, setStage, snapshot, detectGates };
+module.exports = { states, refreshCopy, SCRIPT_VERSION, CONTRACTS, validate, exportSchemas, pydanticSource, writeContracts, plan, addPlanItem, observe, instincts, promoteInstinct, dismissInstinct, installObserveHook, observeHookState, compact, emitSpan, flushTelemetry, telemetryConfig, serve, globRe, agentPrompt, guard, setEnforce, enforcing, installGuardHook, guardHookState, worktreeMerge, claims, claim, release, questions, answer, worktreeAdd, worktreeList, worktreeRemove, pushGateState, installPushGate, prePush, files, timeline, work, cost, activeText, skillUsage, skillSummary, check, checkpoint, setStatus, loopConfig, repeats, knowledge, installHooks, audit, brief, rounds, KINDS, STAGES, add, list, get, verify, render, setup, config, runGate, setStage, snapshot, detectGates };
 
 if (require.main === module) cli(process.argv.slice(2)).then(() => flushTelemetry()).catch((e) => { console.error("trail: " + e.message); process.exitCode = 1; });
