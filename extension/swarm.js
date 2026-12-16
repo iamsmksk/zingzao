@@ -4,6 +4,9 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const cp = require("child_process");
+const crypto = require("crypto");
+const myagents = require("./myagents");
+const workflows = require("./workflows");
 
 const SCRIPT = path.join(__dirname, "swarm", "swarm.py");
 const RUN_ID = /^run-[0-9a-z-]{6,40}$/;
@@ -13,7 +16,7 @@ const venvPython = () => path.join(venvDir(), ...(process.platform === "win32" ?
 function ready() {
   const dir = venvDir(), lib = process.platform === "win32" ? [path.join(dir, "Lib", "site-packages")]
     : (() => { try { return fs.readdirSync(path.join(dir, "lib")).map((v) => path.join(dir, "lib", v, "site-packages")); } catch (_) { return []; } })();
-  return fs.existsSync(venvPython()) && lib.some((p) => fs.existsSync(path.join(p, "langgraph")));
+  return fs.existsSync(venvPython()) && lib.some((p) => fs.existsSync(path.join(p, "langgraph", "checkpoint", "sqlite")));
 }
 
 function run(cmd, args) {
@@ -31,30 +34,52 @@ async function install() {
     }
     if (last) throw new Error("Python 3.10 or newer is needed (python.org). " + last.message);
   }
-  await run(venvPython(), ["-m", "pip", "install", "-q", "langgraph>=1,<2", "pydantic>=2,<3"]);
+  await run(venvPython(), ["-m", "pip", "install", "-q", "langgraph>=1,<2", "langgraph-checkpoint-sqlite>=3,<4", "pydantic>=2,<3"]);
 }
 
 const children = new Map(); // run id -> child process started by this window
 
-function start(root, goal, runner, env = {}) {
+function start(root, goal, runner, env = {}, opts = {}) {
   goal = String(goal || "").trim();
   if (!goal) throw new Error("Write what the agents should do first.");
   if (goal.length > 4000) throw new Error("That goal is too long (4000 characters at most).");
   if (!["claude", "practice"].includes(runner)) throw new Error("Unknown runner: " + runner);
   if (!ready()) throw new Error("LangGraph is not set up yet. Press Set up LangGraph first.");
   if (list(root).some((r) => r.active)) throw new Error("A swarm is already running in this folder. Stop it or answer it first.");
+  const flow = opts.workflow ? workflows.get(root, opts.workflow) : null;
+  const team = myagents.forRun(root, opts.home || os.homedir(), opts.solo || null, flow ? [...new Set(flow.steps.map((s) => s.agent).filter(Boolean))] : null); // throws before anything is created
   const id = "run-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6);
   const dir = path.join(root, ".zing", "swarm", id);
   fs.mkdirSync(dir, { recursive: true });
   const ignore = path.join(root, ".zing", "swarm", ".gitignore");
   if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, "*\n");
+  fs.writeFileSync(path.join(dir, "agents.json"), JSON.stringify(team, null, 1));
+  if (flow) fs.writeFileSync(path.join(dir, "workflow.json"), JSON.stringify(flow, null, 1));
+  return { id, child: launch(root, id, ["--runner", runner, "--goal=" + goal], env) };
+}
+
+function launch(root, id, args, env) {
+  const dir = path.join(root, ".zing", "swarm", id);
   const out = fs.openSync(path.join(dir, "process.log"), "a");
-  const child = cp.spawn(venvPython(), ["-I", SCRIPT, "--root", root, "--run", id, "--runner", runner, "--goal=" + goal], { cwd: dir, stdio: ["ignore", out, out], windowsHide: true, detached: process.platform !== "win32", env: { ...process.env, ...env } });
+  const child = cp.spawn(venvPython(), ["-I", SCRIPT, "--root", root, "--run", id, ...args], { cwd: dir, stdio: ["ignore", out, out], windowsHide: true, detached: process.platform !== "win32", env: { ...process.env, ...env } });
   fs.closeSync(out);
   children.set(id, child);
   child.on("exit", () => children.delete(id));
   child.on("error", () => children.delete(id));
-  return { id, child };
+  return child;
+}
+
+// Asks Claude to lay out a workflow from a sentence. Returns a validated workflow for the person to look over; nothing is saved.
+function draft(description, agents) {
+  description = String(description || "").trim().slice(0, 4000);
+  if (!description) return Promise.reject(new Error("Describe what you want the workflow to do first."));
+  return new Promise((resolve, reject) => {
+    const child = cp.execFile(venvPython(), ["-I", SCRIPT, "--draft"], { timeout: 180000, windowsHide: true, encoding: "utf8" }, (e, out, err) => {
+      if (e) return reject(new Error((err || e.message).trim().slice(-500)));
+      try { resolve(workflows.validate(JSON.parse(out))); } catch (x) { reject(new Error("Claude's draft was not usable: " + x.message)); }
+    });
+    child.stdin.end(JSON.stringify({ description, agents: agents.map((a) => ({ name: a.name, role: a.role, job: a.job.slice(0, 400), skills: a.skills })) }));
+  });
 }
 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
@@ -63,22 +88,26 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 function read(root, id) {
   if (!RUN_ID.test(id)) throw new Error("Bad run id.");
   const dir = path.join(root, ".zing", "swarm", id);
-  const r = { id, goal: "", runner: "", status: "starting", error: "", agents: [], approval: null, diff: "", pid: null, started: 0 };
+  const r = { id, goal: "", runner: "", status: "starting", error: "", agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
   let raw = "";
   try { raw = fs.readFileSync(path.join(dir, "events.jsonl"), "utf8"); } catch (_) {}
   const open = {};
   for (const line of raw.split("\n")) {
     let e; try { e = JSON.parse(line); } catch (_) { continue; }
-    if (e.type === "run-start") Object.assign(r, { goal: e.goal, runner: e.runner, pid: e.pid, started: e.t, status: "running" });
+    if (e.type === "run-start") Object.assign(r, { goal: e.goal, runner: e.runner, pid: e.pid, workDir: e.work || "", solo: e.solo || "", workflow: e.workflow || null, started: e.t, status: "running" });
+    else if (e.type === "resume") r.pid = e.pid;
     else if (e.type === "agent-start") { const a = { agent: e.agent, title: e.title, status: "working", summary: "", log: [], start: e.t, end: null }; r.agents.push(a); open[e.agent] = a; }
     else if (e.type === "agent-log" && open[e.agent]) open[e.agent].log.push(e.text);
     else if (e.type === "tests" && open.tester && e.tail) open.tester.log.push(e.tail.slice(-600));
     else if (e.type === "agent-end" && open[e.agent]) Object.assign(open[e.agent], { status: e.status, summary: e.summary, end: e.t });
-    else if (e.type === "approval") { r.status = "waiting"; r.approval = { files: e.files, review: e.review, decisions: e.decisions || [], tests: e.tests || { ran: false, command: "", output: "" } }; }
+    else if (e.type === "answer") r.answer = e.text;
+    else if (e.type === "approval") { r.status = "waiting"; r.approval = { kind: e.kind || "final", step: e.step, title: e.title || "", folder: e.folder || "", options: e.options || null, files: e.files, review: e.review, decisions: e.decisions || [], tests: e.tests || { ran: false, command: "", output: "" } }; }
     else if (e.type === "decision") { r.status = "running"; r.approval = null; }
     else if (e.type === "run-end") Object.assign(r, { status: e.status, error: e.error || "" });
   }
-  r.active = ["starting", "running", "waiting"].includes(r.status);
+  // A workflow that is waiting for the person has saved itself to disk and has no process. It can wait for days.
+  r.parked = !!r.workflow && r.status === "waiting" && !children.has(id);
+  r.active = !r.parked && ["starting", "running", "waiting"].includes(r.status);
   if (r.active) {
     const dead = r.pid ? !alive(r.pid) : !children.has(id);
     if (dead) {
@@ -87,6 +116,8 @@ function read(root, id) {
       r.agents.forEach((a) => { if (a.status === "working") a.status = "stopped"; });
     }
   }
+  r.hasResult = fs.existsSync(r.resultDir);
+  r.canUndo = !r.active && r.status !== "undone" && fs.existsSync(path.join(dir, "backup", "manifest.json"));
   if (r.approval) { try { r.diff = fs.readFileSync(path.join(dir, "changes.diff"), "utf8").slice(0, 60000); } catch (_) {} }
   return r;
 }
@@ -97,14 +128,44 @@ function list(root) {
   return names.sort().reverse().slice(0, 15).map((id) => read(root, id));
 }
 
-function decide(root, id, action, note = "") {
+const sha = (f) => { try { return crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex"); } catch (e) { if (e.code === "ENOENT") return null; throw e; } };
+
+// Puts back what a deploy changed, from the backup the deployer made first. All files or none.
+function undo(root, id) {
+  const r = read(root, id);
+  if (!r.canUndo) throw new Error("There is nothing to undo for that run.");
+  const dir = path.join(root, ".zing", "swarm", id), backup = path.join(dir, "backup");
+  const manifest = JSON.parse(fs.readFileSync(path.join(backup, "manifest.json"), "utf8"));
+  const todo = [];
+  for (const m of manifest) {
+    const target = path.resolve(root, m.file);
+    if (!target.startsWith(path.resolve(root) + path.sep)) throw new Error("The backup names a file outside this folder.");
+    const now = sha(target);
+    if (now === m.before) continue; // never changed, or already back
+    if (now !== m.after) throw new Error(m.file + " has changed since the agents' work was added, so nothing was undone. Undoing would lose your newer work.");
+    if (m.before && sha(path.join(backup, "files", m.file)) !== m.before) throw new Error("The backup copy of " + m.file + " is damaged, so nothing was undone.");
+    todo.push({ ...m, target });
+  }
+  for (const m of todo) {
+    if (m.before) { fs.mkdirSync(path.dirname(m.target), { recursive: true }); fs.copyFileSync(path.join(backup, "files", m.file), m.target); }
+    else fs.unlinkSync(m.target);
+  }
+  fs.appendFileSync(path.join(dir, "events.jsonl"), JSON.stringify({ t: Date.now() / 1000, type: "run-end", status: "undone" }) + "\n");
+}
+
+function decide(root, id, action, note = "", env = {}, pick = null) {
   if (!["approve", "reject", "revise"].includes(action)) throw new Error("Unknown answer: " + action);
   note = String(note).trim().slice(0, 4000);
   if (action === "revise" && !note) throw new Error("Write what you want changed first.");
-  if (read(root, id).status !== "waiting") throw new Error("That run is not waiting for an answer.");
+  const r = read(root, id);
+  if (r.status !== "waiting" || (r.workflow && !r.parked)) throw new Error("That run is not waiting for an answer.");
+  const options = r.approval && r.approval.options;
+  if (options && action !== "reject" && !options.some((o) => o.step === pick)) throw new Error("Choose which one you mean first.");
+  if (r.parked && list(root).some((x) => x.active)) throw new Error("Another run is working in this folder right now. Wait for it to finish first.");
   const f = path.join(root, ".zing", "swarm", id, "decision.json");
-  fs.writeFileSync(f + ".tmp", JSON.stringify({ action, note }));
+  fs.writeFileSync(f + ".tmp", JSON.stringify(options ? { action, note, pick } : { action, note }));
   fs.renameSync(f + ".tmp", f);
+  return r.parked ? launch(root, id, ["--resume", "--runner", r.runner], env) : null;
 }
 
 // Stops only a swarm that this window started, together with the agents it launched.
@@ -117,4 +178,4 @@ function stop(id) {
 
 function stopAll() { for (const id of [...children.keys()]) { try { stop(id); } catch (_) {} } }
 
-module.exports = { ready, install, start, read, list, decide, stop, stopAll, venvPython };
+module.exports = { ready, install, draft, start, read, list, decide, undo, stop, stopAll, venvPython };

@@ -17,6 +17,7 @@ Runners: "claude" calls Claude Code headless on the user's own login; "practice"
 """
 import argparse
 import difflib
+import fnmatch
 import hashlib
 import json
 import operator
@@ -27,8 +28,12 @@ import sys
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Annotated, List, TypedDict
+from typing import Annotated, List, Literal, TypedDict
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sandbox
 
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
@@ -38,6 +43,8 @@ from pydantic import BaseModel, Field, ValidationError
 SKIP_DIRS = {".git", ".zing", ".claude", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", "dist", "build"}
 MAX_FILES, MAX_BYTES = 4000, 100 * 1024 * 1024
 MAX_FIXES = 2
+# Never handed to agents, on top of whatever the person lists in .zing/protect.txt.
+ALWAYS_PROTECTED = [".env*", "*.pem", "*.key", "*.pfx", "*.p12", "id_rsa*", "*.db", "*.sqlite", "*.sqlite3"]
 ANGLES = [
     ("brainstorm-simple", "Brainstormer: simplest", "the smallest change that fully does the job"),
     ("brainstorm-user", "Brainstormer: user", "what the person using this will notice, expect or trip over"),
@@ -61,7 +68,33 @@ class Review(BaseModel):
     decisions: List[str] = Field(default_factory=list, max_length=6, description="Choices the person might want a say in: product or design calls, assumptions made, anything added that was not asked for. Empty if none. These do not fail the review.")
 
 
+class Step(BaseModel):
+    type: Literal["think", "prototype", "build", "test", "check", "ask"]
+    do: str = Field(default="", max_length=2000, description="What happens in this step, in one or two plain sentences. May be empty only for test.")
+    agent: str = Field(default="", description="Name of one of the person's agents to give this step to, or empty.")
+    together: bool = Field(default=False, description="True to run this step at the same time as the step above it.")
+
+
+class Workflow(BaseModel):
+    name: str = Field(min_length=1, max_length=40, description="Short, lowercase, words joined by dashes.")
+    steps: List[Step] = Field(min_length=1, max_length=12)
+
+
+WRITES = ("prototype", "build")
+
+
+def merge(a: dict, b: dict) -> dict:
+    return {**(a or {}), **(b or {})}
+
+
 class State(TypedDict, total=False):
+    results: Annotated[dict, merge]
+    chosen: int
+    only: int
+    notes: Annotated[List[str], operator.add]
+    place: str
+    tries: dict
+    goto: int
     goal: str
     ideas: Annotated[List[str], operator.add]
     asks: Annotated[List[str], operator.add]
@@ -80,9 +113,57 @@ class Ctx:
         self.root, self.run, self.goal, self.runner_name = root, run, goal, runner
         self.dir = root / ".zing" / "swarm" / run
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.work = Path(tempfile.mkdtemp(prefix="zingzao-swarm-")) / "work"
+        flow = self.dir / "workflow.json"
+        self.workflow = json.loads(flow.read_text(encoding="utf-8")) if flow.is_file() else None
+        if self.workflow:  # survives the process, so a run can wait for the person for days
+            top = Path(os.environ.get("ZING_SWARM_WORK") or Path.home() / ".zingzao" / "swarm-work") / run
+            top.mkdir(parents=True, exist_ok=True)
+        else:
+            top = Path(tempfile.mkdtemp(prefix="zingzao-swarm-"))
+        self.work = top / "work"
+        self.proto = top / "prototype"
+        self.local = threading.local()
+        self.result = self.dir / "result"
         self.lock = threading.Lock()
         self.base = {}
+        self.protected = ALWAYS_PROTECTED + [x.strip() for x in read_text(root / ".zing" / "protect.txt") if x.strip() and not x.lstrip().startswith("#")]
+        self.rules = ""
+        for folder in (root / ".zing" / "steering", root / ".kiro" / "steering"):
+            for f in sorted(folder.glob("*.md")) if folder.is_dir() else []:
+                self.rules += "\n--- " + f.name + " ---\n" + f.read_text(encoding="utf-8", errors="replace")
+        self.rules = self.rules[:12000]
+        team_file = self.dir / "agents.json"
+        team = json.loads(team_file.read_text(encoding="utf-8")) if team_file.is_file() else {"solo": None, "agents": []}
+        self.team = team["agents"]
+        self.solo = self.team[0] if team.get("solo") else None
+        joined = [] if self.solo else self.team
+        self.reviewers = [(a["name"], brief(a)) for a in joined if a["role"] == "reviewer"][:6]
+        self.brainstormers = [(a["name"], brief(a)) for a in joined if a["role"] == "brainstormer"][:6]
+        self.prompts = 0
+
+    @property
+    def where(self) -> Path:
+        """The folder the current agent works in. Per thread, because steps can run at the same time."""
+        return getattr(self.local, "where", self.work)
+
+    @where.setter
+    def where(self, folder: Path):
+        self.local.where = folder
+
+    def acting(self, role: str) -> str:
+        """Extra instructions for a built-in step, from the person's agents that work there."""
+        who = [a for a in self.team if a["role"] == role] if not self.solo else ([self.solo] if role == "bugfixer" else [])
+        return "".join("\n\nThe person set up their own agent for this step, called " + a["name"] + ". Work as that agent:\n" + brief(a) for a in who)
+
+    def ask(self, runner, agent: str, prompt: str, write: bool) -> str:
+        if self.rules:
+            prompt = "The person's house rules for this project. Follow them:\n" + self.rules + "\n\n=====\n\n" + prompt
+        with self.lock:
+            self.prompts += 1
+            n = self.prompts
+        (self.dir / "prompts").mkdir(exist_ok=True)
+        (self.dir / "prompts" / ("%02d-%s.txt" % (n, agent.replace(":", "-")))).write_text(prompt, encoding="utf-8")
+        return runner.ask(self, agent, prompt, write)
 
     def emit(self, type_: str, **kw):
         line = json.dumps({"t": round(time.time(), 2), "type": type_, **kw}, ensure_ascii=False)
@@ -93,12 +174,61 @@ class Ctx:
         self.emit("agent-log", agent=agent, text=text[:600])
 
 
+def skill_dir_name(name: str) -> str:
+    return "".join(c if c.isalnum() or c in "-_" else "-" for c in name)
+
+
+def brief(agent: dict) -> str:
+    text = agent["job"]
+    for s in agent["skills"]:
+        p = Path(s["path"])
+        src = p / "SKILL.md" if p.is_dir() else p
+        text += "\n\n## Skill to use: " + s["name"] + "\n" + src.read_text(encoding="utf-8", errors="replace")[:20000]
+        if p.is_dir():
+            text += "\n(The skill's other files are in .claude/skills/" + skill_dir_name(s["name"]) + "/ in the current folder, if it points to any.)"
+    if agent["skills"]:
+        text += "\n\nYou have no terminal. Skip any step of a skill that needs one, and say which you skipped."
+    return text[:60000]
+
+
+def copy_skills(ctx, into=None):
+    """Skill folders go into the copy's .claude, which agents can read and which is never part of the result."""
+    for a in ctx.team:
+        for s in a["skills"]:
+            p = Path(s["path"])
+            dest = (into or ctx.work) / ".claude" / "skills" / skill_dir_name(s["name"])
+            if not p.is_dir() or dest.exists():
+                continue
+            size = 0
+            for rel, f in walk(p):
+                size += f.stat().st_size
+                if size > 20 * 1024 * 1024:
+                    break
+                (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(f, dest / rel)
+
+
+def is_link(path) -> bool:
+    st = os.lstat(path)
+    return os.path.islink(path) or bool(getattr(st, "st_file_attributes", 0) & 0x400)  # 0x400: Windows junctions too
+
+
+def is_protected(ctx, rel: str) -> bool:
+    low = rel.lower()
+    for raw in ctx.protected:
+        pat = raw.replace("\\", "/").lower().lstrip("/")
+        folder = pat[:-3] if pat.endswith("/**") else pat.rstrip("/")
+        if low == folder or low.startswith(folder + "/") or fnmatch.fnmatch(low, pat) or fnmatch.fnmatch(low.rsplit("/", 1)[-1], pat):
+            return True
+    return False
+
+
 def walk(top: Path):
     for d, dirs, files in os.walk(top):
-        dirs[:] = [x for x in dirs if x not in SKIP_DIRS and not os.path.islink(os.path.join(d, x))]
+        dirs[:] = [x for x in dirs if x not in SKIP_DIRS and x != ".kiro" and not is_link(os.path.join(d, x))]
         for name in files:
             p = Path(d) / name
-            if p.is_symlink() or name.startswith(".env"):
+            if is_link(p):
                 continue
             yield p.relative_to(top).as_posix(), p
 
@@ -111,6 +241,8 @@ def make_copy(ctx: Ctx):
     ctx.work.mkdir(parents=True)
     n = size = 0
     for rel, p in walk(ctx.root):
+        if is_protected(ctx, rel):
+            continue
         n += 1
         size += p.stat().st_size
         if n > MAX_FILES or size > MAX_BYTES:
@@ -121,8 +253,26 @@ def make_copy(ctx: Ctx):
         ctx.base[rel] = digest(dest)
 
 
-def changes(ctx: Ctx):
-    now = {rel: digest(p) for rel, p in walk(ctx.work)}
+def save_result(ctx: Ctx, top: Path = None):
+    """Copies what the agents made out of their sandbox into the run folder, where it is kept and deployed from."""
+    top = top or ctx.work
+    found = changes(ctx, top)
+    shutil.rmtree(ctx.result, ignore_errors=True)
+    ctx.result.mkdir(parents=True)
+    for c in found:
+        if c["change"] != "deleted":
+            dest = ctx.result / c["file"]
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(top / c["file"], dest)
+    (ctx.dir / "result.json").write_text(json.dumps(found), encoding="utf-8")
+
+
+def result_changes(ctx: Ctx):
+    return json.loads((ctx.dir / "result.json").read_text(encoding="utf-8"))
+
+
+def changes(ctx: Ctx, top: Path = None):
+    now = {rel: digest(p) for rel, p in walk(top or ctx.work) if not is_protected(ctx, rel)}
     out = [{"file": f, "change": "added" if f not in ctx.base else "modified"} for f, h in now.items() if ctx.base.get(f) != h]
     out += [{"file": f, "change": "deleted"} for f in ctx.base if f not in now]
     return sorted(out, key=lambda c: c["file"])
@@ -132,10 +282,10 @@ def read_text(p: Path) -> List[str]:
     return p.read_text(encoding="utf-8", errors="replace").splitlines() if p.is_file() else []
 
 
-def diff_text(ctx: Ctx, found) -> str:
+def diff_text(ctx: Ctx, new: Path, found) -> str:
     out = []
     for c in found:
-        out += difflib.unified_diff(read_text(ctx.root / c["file"]), read_text(ctx.work / c["file"]), "before/" + c["file"], "after/" + c["file"], lineterm="")
+        out += difflib.unified_diff(read_text(ctx.root / c["file"]), read_text(new / c["file"]) if c["change"] != "deleted" else [], "before/" + c["file"], "after/" + c["file"], lineterm="")
     return "\n".join(out)
 
 
@@ -153,7 +303,10 @@ def gate_command(root: Path):
 # ---------------------------------------------------------------- runners
 
 class ClaudeRunner:
-    """One headless Claude Code call per agent. Read-only agents get no edit tools; nobody gets a shell."""
+    """One headless Claude Code call per agent. Read-only agents get no edit tools; nobody gets a shell.
+
+    Never add --allowedTools here: it pre-approves the file tools for every path on the computer. Without it Claude Code
+    allows reads in the working folder (and edits too, under acceptEdits) and refuses everything outside."""
 
     def __init__(self):
         self.exe = shutil.which("claude")
@@ -163,11 +316,11 @@ class ClaudeRunner:
     def ask(self, ctx: Ctx, agent: str, prompt: str, write: bool) -> str:
         tools = "Read,Glob,Grep" + (",Edit,Write" if write else "")
         cmd = [self.exe, "-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--setting-sources", "project",
-               "--tools", tools, "--allowedTools", tools, "--permission-mode", "acceptEdits" if write else "default"]
+               "--tools", tools, "--permission-mode", "acceptEdits" if write else "default"]
         model = os.environ.get("ZING_SWARM_MODEL")
         if model:
             cmd += ["--model", model]
-        p = subprocess.Popen(cmd, cwd=ctx.work, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        p = subprocess.Popen(cmd, cwd=ctx.where, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
         timer = threading.Timer(600, p.kill)
         timer.start()
         result, other = None, []
@@ -234,7 +387,38 @@ class PracticeRunner:
             ctx.log(agent, line)
 
     def ask(self, ctx: Ctx, agent: str, prompt: str, write: bool) -> str:
-        todo = ctx.work / "todo.js"
+        todo = ctx.where / "todo.js"
+        if agent.startswith("step:"):
+            i = int(agent.split(":")[1])
+            kind = ctx.workflow["steps"][i]["type"]
+            if kind == "think":
+                self.say(ctx, agent, "Looking around.")
+                return "Practice answer for step %d. Real agents would do the job you described." % (i + 1)
+            if kind == "check":
+                marker = ctx.dir / ("objected-step-%d" % i)
+                if "PRACTICE_OBJECT_ONCE" in prompt and not marker.exists():
+                    marker.write_text("", encoding="utf-8")
+                    self.say(ctx, agent, "I have one objection.")
+                    return json.dumps({"passed": False, "summary": "It needs a title."})
+                self.say(ctx, agent, "This looks right.")
+                return json.dumps({"passed": True, "summary": "This does what was asked for."})
+            if kind == "prototype":
+                note = " ".join(prompt.split(ASKED, 1)[1].split(END_ASK, 1)[0].split()) if ASKED in prompt else ""
+                self.say(ctx, agent, "Write prototype.html")
+                (ctx.where / "prototype.html").write_text("<!doctype html><title>Practice prototype</title><h1>Clear ticked todos</h1><button>Clear done</button><p>Made by a scripted practice agent, for: " + ctx.workflow["steps"][i]["do"] + ". " + note + "</p>\n", encoding="utf-8")
+                return "Made prototype.html. Double-click it to open it in your browser."
+            agent = "bugfixer" if "failed" in prompt else "builder"
+            agent_said = "step:%d" % i
+            if agent == "bugfixer":
+                self.say(ctx, agent_said, "The tests failed: the filter is inverted.", "Edit todo.js")
+                todo.write_text(todo.read_text(encoding="utf-8").replace("filter((todo) => todo.done)", "filter((todo) => !todo.done)"), encoding="utf-8")
+                return "Fixed the inverted filter."
+        if agent.startswith("agent:") and write:
+            agent_said, agent = agent, "builder"
+        elif agent.startswith("agent:") or agent.startswith("brainstorm:"):
+            name = agent.split(":", 1)[1]
+            self.say(ctx, agent, "Looking at the project as " + name + ".")
+            return "This is a practice answer from " + name + ". Real agents would do the job you described."
         if agent == "brainstorm-simple":
             self.say(ctx, agent, "Read todo.js", "One new function is enough: clearDone(todos).")
             return "Add one pure function clearDone(todos) to todo.js."
@@ -249,15 +433,15 @@ class PracticeRunner:
             return json.dumps({"summary": "Add clearDone to todo.js, proved by a test.", "tasks": [{"title": "Add clearDone(todos)", "files": ["todo.js"]}, {"title": "Test it with a mixed list", "files": ["tests/clear.test.js"]}]})
         if agent == "builder":
             if not todo.is_file():
-                (ctx.work / "SWARM-PRACTICE.md").write_text("A practice swarm ran here. No model was called.\n", encoding="utf-8")
+                (ctx.where / "SWARM-PRACTICE.md").write_text("A practice swarm ran here. No model was called.\n", encoding="utf-8")
                 self.say(ctx, agent, "This is not the demo project, so I only add a note file.")
                 return "Added SWARM-PRACTICE.md."
-            self.say(ctx, agent, "Edit todo.js", "Write clear.test.js", "Done. (This first version has a planted bug, so you can watch the bug fixer.)")
+            self.say(ctx, locals().get("agent_said", agent), "Edit todo.js", "Write clear.test.js", "Done. (This first version has a planted bug, so you can watch the bug fixer.)")
             src = todo.read_text(encoding="utf-8")
             if "function clearDone" not in src:
                 todo.write_text(src + BUGGY, encoding="utf-8")
-            (ctx.work / "tests").mkdir(exist_ok=True)
-            (ctx.work / "tests" / "clear.test.js").write_text(TEST, encoding="utf-8")
+            (ctx.where / "tests").mkdir(exist_ok=True)
+            (ctx.where / "tests" / "clear.test.js").write_text(TEST, encoding="utf-8")
             return "Added clearDone and a test."
         if agent == "bugfixer":
             if ASKED in prompt:
@@ -270,6 +454,14 @@ class PracticeRunner:
             if todo.is_file():
                 todo.write_text(todo.read_text(encoding="utf-8").replace("filter((todo) => todo.done)", "filter((todo) => !todo.done)"), encoding="utf-8")
             return "Inverted filter fixed."
+        if agent.startswith("reviewer:"):
+            marker = ctx.dir / ("objected-" + agent.split(":")[1])
+            if "PRACTICE_OBJECT_ONCE" in prompt and not marker.exists():
+                marker.write_text("", encoding="utf-8")
+                self.say(ctx, agent, "I have one objection.")
+                return json.dumps({"passed": False, "summary": "Add a line explaining the function."})
+            self.say(ctx, agent, "Nothing to object to.")
+            return json.dumps({"passed": True, "summary": "Nothing to object to."})
         if agent == "reviewer":
             self.say(ctx, agent, "Read the diff", "The change matches the goal and the test covers both cases.")
             return json.dumps({"passed": True, "summary": "Small change, covered by a test that failed before the fix and passes now.", "decisions": ["clearDone is only a function so far. No button on the page calls it yet: do you want one?"]})
@@ -297,20 +489,21 @@ def build_graph(ctx: Ctx, runner):
         return out
 
     def ask_typed(agent, model, prompt, write=False):
-        text = runner.ask(ctx, agent, prompt, write)
+        text = ctx.ask(runner, agent, prompt, write)
         try:
             return parse(model, text)
         except (ValueError, ValidationError) as e:
             ctx.log(agent, "The answer did not match its contract; asking once more.")
-            return parse(model, runner.ask(ctx, agent, prompt + "\n\nYour previous answer was rejected: " + str(e)[:400] + "\nReply with the JSON object only.", write))
+            return parse(model, ctx.ask(runner, agent, prompt + "\n\nYour previous answer was rejected: " + str(e)[:400] + "\nReply with the JSON object only.", write))
 
     def fan_out(state):
-        return [Send("brainstorm", {"goal": state["goal"], "angle": i}) for i in range(len(ANGLES))]
+        angles = ANGLES + [("brainstorm:" + name, "Brainstormer: " + name, text) for name, text in ctx.brainstormers]
+        return [Send("brainstorm", {"goal": state["goal"], "angle": a}) for a in angles]
 
     def brainstorm(state):
-        agent, title, angle = ANGLES[state["angle"]]
+        agent, title, angle = state["angle"]
         def go():
-            idea = runner.ask(ctx, agent, "You are one of three brainstormers for a small software task. Goal:\n" + state["goal"] + "\n\nLook at the project in the current folder as needed. Think only about: " + angle + ".\nReply with at most 5 short bullet points. Do not edit anything.", False)
+            idea = ctx.ask(runner, agent, "You are one of three brainstormers for a small software task. Goal:\n" + state["goal"] + "\n\nLook at the project in the current folder as needed. Think only about:\n" + angle + "\n" + ".\nReply with at most 5 short bullet points. Do not edit anything.", False)
             return idea, {"ideas": [title + ":\n" + idea]}
         return agent_step(agent, title, go)
 
@@ -322,7 +515,7 @@ def build_graph(ctx: Ctx, runner):
 
     def builder(state):
         def go():
-            said = runner.ask(ctx, "builder", "You are the building agent, working in a disposable copy of the project (the current folder). Goal:\n" + state["goal"] + "\n\nPlan:\n" + json.dumps(state["plan"], indent=1) + "\n\nMake the change with your edit tools, including tests where the project has tests. You have no shell; another agent runs the tests. Stay inside this folder. Finish with a two-line summary.", True)
+            said = ctx.ask(runner, "builder", "You are the building agent, working in a disposable copy of the project (the current folder). Goal:\n" + state["goal"] + "\n\nPlan:\n" + json.dumps(state["plan"], indent=1) + "\n\nMake the change with your edit tools, including tests where the project has tests. You have no shell; another agent runs the tests. Stay inside this folder. Finish with a two-line summary." + ctx.acting("builder"), True)
             return said, {"fixes": 0}
         return agent_step("builder", "Builder", go)
 
@@ -332,35 +525,59 @@ def build_graph(ctx: Ctx, runner):
             if not g:
                 ctx.log("tester", "No test command in .zing/harness.json, so there is nothing to run.")
                 return "Skipped: no test command is set up.", {"tests_ok": True, "problem": "", "tests": {"ran": False, "command": "", "output": ""}}
-            ctx.log("tester", "$ " + g["command"])
-            env = {k: v for k, v in os.environ.items() if k != "NODE_TEST_CONTEXT"}
+            ctx.log("tester", "$ " + g["command"] + "   (in a sandbox)")
             try:
-                r = subprocess.run(g["command"], shell=True, cwd=ctx.work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
-                ok, tail = r.returncode == 0, (r.stdout + r.stderr)[-2500:]
-            except subprocess.TimeoutExpired:
-                ok, tail = False, "The test command did not finish in 5 minutes."
+                code, out = sandbox.run(g["command"], ctx.work, ctx.work.parent)
+            except sandbox.Unavailable as e:
+                ctx.log("tester", str(e))
+                return "Not run: " + str(e), {"tests_ok": True, "problem": "", "tests": {"ran": False, "command": g["command"], "output": str(e)}}
+            ok, tail = code == 0, out[-2500:]
             ctx.emit("tests", ok=ok, tail=tail)
-            return ("Tests pass." if ok else "Tests fail."), {"tests_ok": ok, "problem": "" if ok else "The test command `" + g["command"] + "` failed:\n" + tail, "tests": {"ran": True, "command": g["command"], "output": tail}}
+            return ("Tests pass." if ok else "Tests fail."), {"tests_ok": ok, "problem": "" if ok else "The test command `" + g["command"] + "` failed:\n" + tail, "tests": {"ran": True, "sandboxed": True, "command": g["command"], "output": tail}}
         return agent_step("tester", "Tester", go)
 
     def bugfixer(state):
         def go():
-            said = runner.ask(ctx, "bugfixer", "You are the bug-fixing agent, working in a disposable copy of the project (the current folder). Goal of the work:\n" + state["goal"] + "\n\nWhat is wrong:\n" + state["problem"] + "\n\nFind the cause and fix it with your edit tools. Do not weaken or delete tests to make them pass. You have no shell. Finish with a two-line summary.", True)
+            said = ctx.ask(runner, "bugfixer", "You are the bug-fixing agent, working in a disposable copy of the project (the current folder). Goal of the work:\n" + state["goal"] + "\n\nWhat is wrong:\n" + state["problem"] + "\n\nFind the cause and fix it with your edit tools. Do not weaken or delete tests to make them pass. You have no shell. Finish with a two-line summary." + ctx.acting("bugfixer"), True)
             return said, {"fixes": state.get("fixes", 0) + 1}
         return agent_step("bugfixer", "Bug fixer", go)
 
     def reviewer(state):
         def go():
-            d = diff_text(ctx, changes(ctx))
-            rv = ask_typed("reviewer", Review, "You are an independent reviewing agent. You did not write this change. Goal:\n" + state["goal"] + "".join("\n\nAfter reading an earlier version, the person also asked:\n" + a for a in state.get("asks", [])) + "\n\n" + ("The tests have been run by another agent and pass." if state["tests"]["ran"] else "This project has NO test command, so nothing has been run.") + " The person's own words above are the requirement. Diff:\n" + (d[:30000] or "(no changes)") + "\n\nRead files in the current folder if needed. Fail it only for a real problem: it misses the goal, is wrong, or weakens tests. Reply with ONLY a JSON object matching this JSON Schema:\n" + json.dumps(Review.model_json_schema()))
-            return ("Pass. " if rv.passed else "Changes requested. ") + rv.summary, {"review": rv.model_dump(), "problem": "" if rv.passed else "The reviewer asked for changes:\n" + rv.summary}
+            d = diff_text(ctx, ctx.work, changes(ctx))
+            asked = "".join("\n\nAfter reading an earlier version, the person also asked:\n" + a for a in state.get("asks", []))
+            tested = "The tests have been run by another agent and pass." if state["tests"]["ran"] else "NO tests have been run on this work."
+            def prompt(role):
+                return role + " You did not write this change. Goal:\n" + state["goal"] + asked + "\n\n" + tested + " The person's own words above are the requirement. Diff:\n" + (d[:30000] or "(no changes)") + "\n\nRead files in the current folder if needed. Fail it only for a real problem. Reply with ONLY a JSON object matching this JSON Schema:\n" + json.dumps(Review.model_json_schema())
+
+            def one(name, text):
+                agent = "reviewer:" + name
+                def review():
+                    rv = ask_typed(agent, Review, prompt("You are a specialist reviewing agent. Review only for this:\n" + text + "\n"))
+                    return ("Pass. " if rv.passed else "Changes requested. ") + rv.summary, (name, rv)
+                return agent_step(agent, "Reviewer: " + name, review)
+
+            with ThreadPoolExecutor(max_workers=len(ctx.reviewers) + 1) as pool:
+                main_job = pool.submit(ask_typed, "reviewer", Review, prompt("You are an independent reviewing agent. Check that it meets the goal, is correct and does not weaken tests."))
+                jobs = [pool.submit(one, name, text) for name, text in ctx.reviewers]
+                results = [("main", main_job.result())] + [j.result() for j in jobs]
+
+            passed = all(rv.passed for _, rv in results)
+            said = [(rv.summary if n == "main" else n + ": " + rv.summary) for n, rv in results if passed or not rv.passed]
+            summary = " ".join(said)[:900]
+            decisions = list(dict.fromkeys(x for _, rv in results for x in rv.decisions))[:6]
+            return ("Pass. " if passed else "Changes requested. ") + summary, {"review": {"passed": passed, "summary": summary, "decisions": decisions}, "problem": "" if passed else "The reviewers asked for changes:\n" + summary}
         return agent_step("reviewer", "Reviewer", go)
 
+    def freeze(state):
+        # Its own step: a step with interrupt() runs again on resume, and what the person is shown must not be re-read then.
+        save_result(ctx)
+        return {}
+
     def approval(state):
-        found = changes(ctx)
-        d = diff_text(ctx, found)
-        (ctx.dir / "changes.diff").write_text(d, encoding="utf-8")
-        answer = interrupt({"files": found, "review": state["review"]["summary"], "decisions": state["review"].get("decisions", []), "tests": state["tests"]})
+        found = result_changes(ctx)
+        (ctx.dir / "changes.diff").write_text(diff_text(ctx, ctx.result, found), encoding="utf-8")
+        answer = interrupt({"kind": "final", "files": found, "review": state["review"]["summary"], "decisions": state["review"].get("decisions", []), "tests": state["tests"]})
         if answer["action"] == "revise":
             note = answer["note"]
             return {"action": "revise", "asks": [note], "fixes": 0, "problem": "Nothing is broken. The person read the change and asked for this, in their own words. Do what they ask and nothing more:\n" + ASKED + note + END_ASK}
@@ -368,66 +585,396 @@ def build_graph(ctx: Ctx, runner):
 
     def deployer(state):
         def go():
-            found = changes(ctx)
+            found = result_changes(ctx)
             for c in found:
+                if is_protected(ctx, c["file"]):
+                    raise RuntimeError(c["file"] + " is on your protected list, so nothing was copied.")
                 target = ctx.root / c["file"]
                 have = digest(target) if target.is_file() else None
                 if have != ctx.base.get(c["file"]):
                     raise RuntimeError(c["file"] + " was changed in your folder while the swarm was working, so nothing was copied. Run the swarm again.")
+            backup = ctx.dir / "backup"
+            manifest = []
+            for c in found:
+                target = ctx.root / c["file"]
+                before = ctx.base.get(c["file"])
+                if before:
+                    keep = backup / "files" / c["file"]
+                    keep.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(target, keep)
+                manifest.append({"file": c["file"], "before": before, "after": None if c["change"] == "deleted" else digest(ctx.result / c["file"])})
+            backup.mkdir(exist_ok=True)
+            (backup / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+            ctx.log("deployer", "Saved a backup first, so this can be undone.")
             for c in found:
                 target = ctx.root / c["file"]
                 if c["change"] == "deleted":
                     target.unlink()
                 else:
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(ctx.work / c["file"], target)
+                    shutil.copyfile(ctx.result / c["file"], target)
                 ctx.log("deployer", c["change"] + " " + c["file"])
             cli = ctx.root / ".zing" / "trail.js"
             node = shutil.which("node")
             if cli.is_file() and node:
                 def trail(*a):
-                    r = subprocess.run([node, str(cli), *a], cwd=ctx.root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=330)
+                    r = subprocess.run([node, str(cli), *a], cwd=ctx.root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
                     ctx.log("deployer", ((r.stdout or r.stderr).strip().splitlines() or ["(no output)"])[0])
                 refs = [x for c in found if c["change"] != "deleted" for x in ("--ref", "file:" + c["file"])]
                 trail("add", "impl", ("Swarm: " + state["goal"])[:140], "--text", state["plan"]["summary"], "--by", "swarm-builder", "--ref", "run:" + ctx.run, *refs)
-                g = gate_command(ctx.root)
-                if g:
-                    trail("gate", g["id"], "--by", "swarm-tester")
-                trail("add", "review", ("Swarm review: " + state["goal"])[:140], "--text", state["review"]["summary"], "--verdict", "pass", "--by", "swarm-reviewer")
-            return "%d file(s) copied into your project and logged in the trail." % len(found), {"outcome": "deployed"}
+                t = state["tests"]
+                trail("add", "note", "Swarm tests passed in the sandbox" if t["ran"] else "Swarm work was deployed without running tests", "--text", t["command"] or "No test command is set up.", "--by", "swarm-tester")
+                if not ctx.solo:
+                  trail("add", "review", ("Swarm review: " + state["goal"])[:140], "--text", state["review"]["summary"], "--verdict", "pass", "--by", "swarm-reviewer")
+            return "%d file(s) copied into your project and logged in the trail. You can undo this." % len(found), {"outcome": "deployed"}
         return agent_step("deployer", "Deployer", go)
+
+    def solo(state):
+        a = ctx.solo
+        agent, write = "agent:" + a["name"], a["role"] in ("builder", "bugfixer")
+        def go():
+            if write:
+                said = ctx.ask(runner, agent, "You are working alone, in a disposable copy of the project (the current folder). Your task from the person:\n" + state["goal"] + "\n\nWho you are and how you work:\n" + brief(a) + "\n\nMake the change with your edit tools, including tests where the project has tests. You have no shell; the tests are run for you afterwards. Stay inside this folder. Finish with a two-line summary.", True)
+                return said, {"fixes": 0, "plan": {"summary": said[:600]}, "review": {"passed": True, "decisions": [], "summary": "You called " + a["name"] + " on its own, so no reviewer has checked this. " + said[:600]}}
+            said = ctx.ask(runner, agent, "You are answering alone, about the project in the current folder. You cannot change anything. The person asks:\n" + state["goal"] + "\n\nWho you are and how you work:\n" + brief(a) + "\n\nReply in plain words, for someone who is new to coding.", False)
+            ctx.emit("answer", text=said[:20000])
+            return said, {"outcome": "answered"}
+        return agent_step(agent, a["name"], go)
+
+    def after_solo(state):
+        return END if state.get("outcome") == "answered" else "tester"
 
     def after_tests(state):
         if state["tests_ok"]:
-            return "reviewer"
+            return "freeze" if ctx.solo else "reviewer"
         return "bugfixer" if state.get("fixes", 0) < MAX_FIXES else "give_up"
 
     def after_review(state):
         if state["review"]["passed"]:
-            return "approval"
+            return "freeze"
         return "bugfixer" if state.get("fixes", 0) < MAX_FIXES else "give_up"
+
+    if ctx.workflow:
+        return workflow_graph(ctx, runner, agent_step, ask_typed, freeze, approval, deployer)
 
     g = StateGraph(State)
     for name, fn in [("brainstorm", brainstorm), ("planner", planner), ("builder", builder), ("tester", tester), ("bugfixer", bugfixer), ("reviewer", reviewer), ("approval", approval), ("deployer", deployer)]:
         g.add_node(name, fn)
-    g.add_node("give_up", lambda s: {"outcome": "gave-up"})
+    def give_up(state):
+        save_result(ctx)
+        return {"outcome": "gave-up"}
+
+    g.add_node("freeze", freeze)
+    g.add_node("give_up", give_up)
     g.add_node("rejected", lambda s: {"outcome": "rejected"})
-    g.add_conditional_edges(START, fan_out, ["brainstorm"])
+    if ctx.solo:
+        g.add_node("solo", solo)
+        g.add_edge(START, "solo")
+        g.add_conditional_edges("solo", after_solo, [END, "tester"])
+    else:
+        g.add_conditional_edges(START, fan_out, ["brainstorm"])
     g.add_edge("brainstorm", "planner")
     g.add_edge("planner", "builder")
     g.add_edge("builder", "tester")
     g.add_edge("bugfixer", "tester")
-    g.add_conditional_edges("tester", after_tests, ["reviewer", "bugfixer", "give_up"])
-    g.add_conditional_edges("reviewer", after_review, ["approval", "bugfixer", "give_up"])
+    g.add_conditional_edges("tester", after_tests, ["reviewer", "freeze", "bugfixer", "give_up"])
+    g.add_conditional_edges("reviewer", after_review, ["freeze", "bugfixer", "give_up"])
+    g.add_edge("freeze", "approval")
     g.add_conditional_edges("approval", lambda s: {"approve": "deployer", "revise": "bugfixer"}.get(s["action"], "rejected"), ["deployer", "bugfixer", "rejected"])
     for last in ("deployer", "give_up", "rejected"):
         g.add_edge(last, END)
     return g.compile(checkpointer=MemorySaver())
 
 
+def workflow_graph(ctx: Ctx, runner, agent_step, ask_typed, freeze, approval, deployer):
+    """Compiles the person's list of steps into a LangGraph graph.
+
+    One node per step; checks, tests and pauses can jump back. Steps marked "together" form a group with the step above
+    them: LangGraph runs the group's nodes in parallel, and a join node then decides where to go, once."""
+    steps = ctx.workflow["steps"]
+    has_build = any(s["type"] == "build" for s in steps)
+    LABEL = {"think": "Think", "prototype": "Prototype", "build": "Build", "test": "Test", "check": "Check", "ask": "You"}
+
+    groups = []
+    for i, s in enumerate(steps):
+        if s.get("together") and groups:
+            groups[-1].append(i)
+        else:
+            groups.append([i])
+    group_of = {i: m for m in groups for i in m}
+
+    def is_race(m):
+        return len(m) > 1 and steps[m[0]]["type"] == "prototype"
+
+    def writer_before(i, state):
+        j = next((j for j in range(group_of[i][0] - 1, -1, -1) if steps[j]["type"] in WRITES), None)
+        if j is not None and is_race(group_of[j]):
+            return state.get("chosen", group_of[j][0])
+        return j
+
+    def persona(s):
+        a = next((a for a in ctx.team if a["name"] == s["agent"]), None) if s["agent"] else None
+        return "\n\nWho you are and how you work:\n" + brief(a) if a else ""
+
+    def title(i):
+        s = steps[i]
+        return "%d. %s%s" % (i + 1, LABEL[s["type"]], ": " + s["agent"] if s["agent"] else "")
+
+    def context(state):
+        out = "The person's task:\n" + state["goal"]
+        for a in state.get("asks", []):
+            out += "\n\nLater, after seeing the work, the person also asked:\n" + a
+        notes = state.get("notes", [])
+        if notes:
+            out += "\n\nWhat earlier steps reported:\n" + "\n\n".join(notes[-8:])[-12000:]
+        return out
+
+    def proto_of(state):
+        j = state.get("chosen")
+        return ctx.proto if j is None else ctx.work.parent / ("prototype-%d" % j)
+
+    def folder(state):
+        return proto_of(state) if state.get("place") == "prototype" else ctx.work
+
+    def send_back(state, i, problem):
+        """A check or test failed. Returns the update that routes back to the step that wrote the work, or gives up."""
+        tries = dict(state.get("tries") or {})
+        tries[str(i)] = tries.get(str(i), 0) + 1
+        back = writer_before(i, state)
+        if back is None or tries[str(i)] > MAX_FIXES:
+            return {"tries": tries, "goto": -1}
+        update = {"tries": tries, "goto": back, "problem": problem}
+        if is_race(group_of[back]):
+            update["only"] = back
+        return update
+
+    def work_step(i, state):
+        """Does one think, prototype, build, test or check step. Returns (summary, result); it does not decide what is next."""
+        s = steps[i]
+        kind, agent = s["type"], "step:%d" % i
+        problem = "\n\nThis needs doing first:\n" + state["problem"] if state.get("problem") else ""
+        if kind == "think":
+            ctx.where = folder(state)
+            said = ctx.ask(runner, agent, context(state) + "\n\nYour step: " + s["do"] + persona(s) + "\n\nRead the project in the current folder as needed. You cannot change anything. Report in plain words, briefly.", False)
+            return said, {"ok": True, "note": "Step %d (think):\n%s" % (i + 1, said[:6000])}
+        if kind == "prototype":
+            racing = is_race(group_of[i])
+            here = ctx.work.parent / ("prototype-%d" % i) if racing else ctx.proto
+            if not here.exists():
+                shutil.copytree(ctx.work, here)
+            ctx.where = here
+            rival = "\n\nOther agents are making their own versions at the same time, and the person will pick one. Make yours as described in your step; you will not see theirs." if racing else ""
+            said = ctx.ask(runner, agent, context(state) + problem + "\n\nYour step: " + s["do"] + persona(s) + rival + "\n\nYou are prototyping in a playground copy of the project (the current folder). Make something the person can open and try, such as a single HTML file that works when double-clicked. Quick beats polished. You have no shell. Stay inside this folder. Finish by saying in two lines what you made and how to try it.", True)
+            return said, {"ok": True, "said": said[:3000], "note": "Step %d (prototype):\n%s" % (i + 1, said[:3000])}
+        if kind == "build":
+            hint = ""
+            proto = proto_of(state)
+            if proto.exists():
+                ref = ctx.work / ".claude" / "prototype"
+                shutil.rmtree(ref, ignore_errors=True)
+                ref.mkdir(parents=True)
+                for c in changes(ctx, proto):
+                    if c["change"] != "deleted":
+                        (ref / c["file"]).parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(proto / c["file"], ref / c["file"])
+                hint = "\n\nA prototype of this was made and approved. Its files are in .claude/prototype/ for you to read. Bring what matters into the real project; do not just copy it over."
+            ctx.where = ctx.work
+            said = ctx.ask(runner, agent, context(state) + problem + "\n\nYour step: " + s["do"] + persona(s) + hint + "\n\nWork in a disposable copy of the project (the current folder), with your edit tools. You have no shell; tests are run by another step. Stay inside this folder. Finish with a two-line summary.", True)
+            return said, {"ok": True, "note": "Step %d (build):\n%s" % (i + 1, said[:3000])}
+        if kind == "test":
+            g = gate_command(ctx.root)
+            if not g:
+                ctx.log(agent, "No test command is set up, so there is nothing to run.")
+                return "Skipped: no test command is set up.", {"ok": True}
+            ctx.log(agent, "$ " + g["command"] + "   (in a sandbox)")
+            top = folder(state)
+            try:
+                code, out = sandbox.run(g["command"], top, top.parent)
+            except sandbox.Unavailable as e:
+                return "Not run: " + str(e), {"ok": True, "tests": {"ran": False, "command": g["command"], "output": str(e)}}
+            tail = out[-2500:]
+            ctx.log(agent, tail[-600:])
+            tests = {"ran": True, "sandboxed": True, "command": g["command"], "output": tail}
+            if code == 0:
+                return "Tests pass.", {"ok": True, "tests": tests}
+            return "Tests fail.", {"ok": False, "tests": tests, "problem": "The test command `" + g["command"] + "` failed:\n" + tail + "\nFix the cause. Do not weaken or delete tests."}
+        top = folder(state)
+        ctx.where = top
+        d = diff_text(ctx, top, changes(ctx, top))
+        rv = ask_typed(agent, Review, context(state) + "\n\nYour step is to check work that somebody else did. Check this: " + s["do"] + persona(s) + "\n\nThe work is in the current folder" + (" (it is a prototype, so judge it as one)" if state.get("place") == "prototype" else "") + ". Diff:\n" + (d[:30000] or "(no changes)") + "\n\nFail it only for a real problem. Reply with ONLY a JSON object matching this JSON Schema:\n" + json.dumps(Review.model_json_schema()))
+        if rv.passed:
+            return "Pass. " + rv.summary, {"ok": True, "review": rv.model_dump(), "note": "Step %d (check): passed. %s" % (i + 1, rv.summary)}
+        return "Changes requested. " + rv.summary, {"ok": False, "review": rv.model_dump(), "problem": "A check did not pass:\n" + rv.summary}
+
+    def make(i):
+        def node(state):
+            def go():
+                try:
+                    summary, result = work_step(i, state)
+                except Exception as e:
+                    if not is_race(group_of[i]):
+                        raise
+                    # One contestant failing should not throw away the others.
+                    summary, result = "This one did not finish: " + str(e)[:500], {"ok": False, "crashed": str(e)[:500]}
+                return summary, {"results": {str(i): result}}
+            return agent_step("step:%d" % i, title(i), go)
+        return node
+
+    def make_join(m):
+        first, after = m[0], m[-1] + 1
+
+        def join(state):
+            done = [state["results"][str(i)] for i in m]
+            notes = [r["note"] for r in done if r.get("note")]
+            update = {"notes": notes} if notes else {}
+            for r in done:
+                if r.get("tests"):
+                    update["tests"] = r["tests"]
+            reviews = [r["review"] for r in done if r.get("review")]
+            if reviews:
+                said = [r for r in reviews if not r["passed"]] or reviews
+                update["review"] = {"passed": all(r["passed"] for r in reviews), "summary": " ".join(r["summary"] for r in said)[:900], "decisions": list(dict.fromkeys(x for r in reviews for x in r.get("decisions", [])))[:6]}
+            kind = steps[first]["type"]
+            if kind == "prototype":
+                if all(r.get("crashed") for r in done):
+                    raise RuntimeError("None of the prototypes finished. " + done[0]["crashed"])
+                update.update(place="prototype", problem="")
+                if is_race(m):
+                    update.pop("notes", None)  # later steps hear only about the one the person picks
+            elif kind == "build":
+                update.update(place="project", problem="")
+            problems = [r["problem"] for r in done if r.get("problem")]
+            if problems:
+                update.update(send_back(state, first, "\n\n".join(problems)))
+            else:
+                update["goto"] = after
+            return update
+        return join
+
+    def make_ask(i):
+        s = steps[i]
+        before = groups[groups.index(group_of[i]) - 1] if i else []
+        race = before if before and is_race(before) else None
+
+        def node(state):
+            if race:
+                options = []
+                for j in race:
+                    r = state["results"][str(j)]
+                    top = ctx.work.parent / ("prototype-%d" % j)
+                    if r.get("ok"):
+                        found = changes(ctx, top)
+                        options.append({"step": j, "title": steps[j]["do"], "folder": str(top), "files": found, "summary": r["said"][:900], "diff": diff_text(ctx, top, found)[:20000]})
+                payload = {"options": options, "folder": "", "files": [], "review": ""}
+            else:
+                top = folder(state)
+                found = changes(ctx, top)
+                (ctx.dir / "changes.diff").write_text(diff_text(ctx, top, found), encoding="utf-8")
+                payload = {"folder": str(top), "files": found, "review": (state.get("notes") or [""])[-1][:900]}
+            answer = interrupt({"kind": "step", "step": i, "title": s["do"], "decisions": [], "tests": state["tests"], **payload})
+            picked = {"chosen": answer["pick"]} if race and "pick" in answer else {}
+            if answer["action"] == "revise":
+                back = answer["pick"] if picked else writer_before(i, state)
+                note = answer["note"]
+                update = {"goto": i if back is None else back, "asks": [note], "tries": {}, "problem": "Nothing is broken. The person tried it and asked for this, in their own words:\n" + ASKED + note + END_ASK}
+                if back is not None and is_race(group_of[back]):
+                    update["only"] = back
+                return update
+            if answer["action"] == "approve":
+                if picked:
+                    picked["notes"] = [state["results"][str(answer["pick"])]["note"]]
+                return {"goto": i + 1, **picked}
+            return {"goto": -2}
+        return node
+
+    def route(state):
+        t = state["goto"]
+        if t == -2:
+            return "rejected"
+        if t == -1:
+            return "give_up"
+        if t >= len(steps):
+            return "end_of_steps"
+        m = group_of[t]
+        if is_race(m) and state.get("only") == t:
+            return ["s%d" % t]
+        return ["s%d" % j for j in m]
+
+    def end_of_steps(state):
+        if has_build:
+            save_result(ctx)
+            return {}
+        if proto_of(state).exists():
+            save_result(ctx, proto_of(state))
+            return {"outcome": "finished"}
+        ctx.emit("answer", text="\n\n".join(state.get("notes") or [])[:20000])
+        return {"outcome": "answered"}
+
+    def give_up(state):
+        save_result(ctx, folder(state))
+        return {"outcome": "gave-up"}
+
+    def after_approval(state):
+        if state["action"] == "approve":
+            return "deployer"
+        if state["action"] == "revise":
+            return "s%d" % max(j for j, s in enumerate(steps) if s["type"] == "build")
+        return "rejected"
+
+    g = StateGraph(State)
+    everywhere = ["s%d" % j for j in range(len(steps))] + ["end_of_steps", "give_up", "rejected"]
+    for m in groups:
+        if steps[m[0]]["type"] == "ask":
+            name = "s%d" % m[0]
+            g.add_node(name, make_ask(m[0]))
+        else:
+            name = "join%d" % m[0]
+            g.add_node(name, make_join(m))
+            for i in m:
+                g.add_node("s%d" % i, make(i))
+                g.add_edge("s%d" % i, name)
+        g.add_conditional_edges(name, route, everywhere)
+    g.add_node("end_of_steps", end_of_steps)
+    g.add_node("give_up", give_up)
+    g.add_node("rejected", lambda st: {"outcome": "rejected"})
+    g.add_conditional_edges(START, lambda st: ["s%d" % j for j in groups[0]], everywhere)
+    for last in ("give_up", "rejected"):
+        g.add_edge(last, END)
+    if has_build:
+        g.add_node("approval", approval)
+        g.add_node("deployer", deployer)
+        g.add_edge("end_of_steps", "approval")
+        g.add_conditional_edges("approval", after_approval, ["deployer", "rejected"] + ["s%d" % j for j, s in enumerate(steps) if s["type"] == "build"])
+        g.add_edge("deployer", END)
+    else:
+        g.add_edge("end_of_steps", END)
+    return g
+
+
+def draft():
+    """--draft: reads {"description", "agents"} on stdin and prints a workflow Claude laid out for it."""
+    ask = json.loads(sys.stdin.read())
+    exe = shutil.which("claude")
+    if not exe:
+        sys.exit("Claude Code was not found on your PATH. Install it and sign in, or build the workflow from a template.")
+    prompt = ("Lay out a workflow of coding-agent steps for what this person describes. Step types: think (read-only, reports findings), prototype (makes something to try, in a playground copy), build (changes the real project), test (runs the project's tests; a failure jumps back to the last prototype or build), check (a read-only agent judges the work; an objection jumps back to the last prototype or build, so it must come after one), ask (pauses for the person to try the work, ask for changes or continue). "
+              "A step with together=true runs at the same time as the step above it, at most 3 at once. Only these may run together: checks and a test; think steps with think steps; prototypes with prototypes (a race, which must be followed directly by an ask step where the person picks one). Use it when the person wants things in parallel or wants to compare versions, or for several independent checks. A final approval before anything touches their files is added automatically, so do not add an ask step for that. Use as few steps as do the job. Give a step to one of their agents only if that agent clearly fits.\n\nTheir agents: " + json.dumps(ask["agents"]) + "\n\nTheir description:\n" + ask["description"] +
+              "\n\nReply with ONLY a JSON object matching this JSON Schema:\n" + json.dumps(Workflow.model_json_schema()))
+    folder = tempfile.mkdtemp(prefix="zingzao-draft-")
+    try:
+        r = subprocess.run([exe, "-p", "--output-format", "json", "--strict-mcp-config", "--setting-sources", "project", "--tools", ""], cwd=folder, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=170)
+        out = json.loads(r.stdout)
+        if out.get("is_error"):
+            sys.exit("Claude Code did not finish: " + str(out.get("result"))[:400])
+        print(parse(Workflow, out.get("result", "")).model_dump_json())
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return 0
+
+
 def wait_for_decision(ctx: Ctx) -> dict:
     f = ctx.dir / "decision.json"
-    deadline = time.time() + 12 * 3600
+    deadline = time.time() + (0.1 if ctx.workflow else 12 * 3600)
     while time.time() < deadline:
         if f.is_file():
             try:
@@ -439,31 +986,60 @@ def wait_for_decision(ctx: Ctx) -> dict:
                 note = str(d.get("note") or "").strip()[:4000]
                 action = d.get("action")
                 if action == "approve" or (action == "revise" and note):
-                    return {"action": action, "note": note}
+                    pick = d.get("pick")
+                    return {"action": action, "note": note, **({"pick": pick} if isinstance(pick, int) else {})}
                 return {"action": "reject", "note": ""}
         time.sleep(0.4)
     return {"action": "reject", "note": ""}
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv == ["--draft"]:
+        return draft()
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True)
     ap.add_argument("--run", required=True)
     ap.add_argument("--runner", choices=["claude", "practice"], default="practice")
-    ap.add_argument("--goal", required=True)
+    ap.add_argument("--goal", default="")
+    ap.add_argument("--resume", action="store_true")
     a = ap.parse_args(argv)
     ctx = Ctx(Path(a.root).resolve(), a.run, a.goal, a.runner)
-    (ctx.dir / "decision.json").unlink(missing_ok=True)
-    ctx.emit("run-start", goal=a.goal, runner=a.runner, pid=os.getpid())
+    parked, con = False, None
+    if a.resume:
+        ctx.emit("resume", pid=os.getpid())
+    else:
+        (ctx.dir / "decision.json").unlink(missing_ok=True)
+        flow = {"name": ctx.workflow["name"], "steps": ctx.workflow["steps"]} if ctx.workflow else None
+        ctx.emit("run-start", goal=a.goal, runner=a.runner, pid=os.getpid(), work=str(ctx.work), solo=ctx.solo["name"] if ctx.solo else "", workflow=flow)
     try:
         runner = ClaudeRunner() if a.runner == "claude" else PracticeRunner()
-        make_copy(ctx)
+        if a.resume:
+            ctx.base = json.loads((ctx.dir / "base.json").read_text(encoding="utf-8"))
+            if not ctx.work.is_dir():
+                raise RuntimeError("The saved work for this run is gone, so it cannot continue. Start it again.")
+        else:
+            make_copy(ctx)
+            copy_skills(ctx)
+            (ctx.dir / "base.json").write_text(json.dumps(ctx.base), encoding="utf-8")
         graph = build_graph(ctx, runner)
+        if ctx.workflow:
+            import sqlite3
+            from langgraph.checkpoint.sqlite import SqliteSaver
+            con = sqlite3.connect(ctx.dir / "graph.db", check_same_thread=False)
+            graph = graph.compile(checkpointer=SqliteSaver(con))
         cfg = {"configurable": {"thread_id": a.run}, "recursion_limit": 200}
-        state = graph.invoke({"goal": a.goal, "ideas": []}, cfg)
+        if a.resume:
+            answer = wait_for_decision(ctx)
+            ctx.emit("decision", **answer)
+            state = graph.invoke(Command(resume=answer), cfg)
+        else:
+            state = graph.invoke({"goal": a.goal, "ideas": [], "tests": {"ran": False, "command": "", "output": ""}, "plan": {"summary": "Workflow: " + ctx.workflow["name"] if ctx.workflow else ""}, "review": {"summary": "No check step looked at this.", "decisions": []}}, cfg)
         while state.get("__interrupt__"):
-            ask = state["__interrupt__"][0].value
-            ctx.emit("approval", **ask)
+            ctx.emit("approval", **state["__interrupt__"][0].value)
+            if ctx.workflow:  # saved on disk: stop here, a later process picks it up
+                parked = True
+                return 0
             answer = wait_for_decision(ctx)
             ctx.emit("decision", **answer)
             state = graph.invoke(Command(resume=answer), cfg)
@@ -473,7 +1049,10 @@ def main(argv=None):
         ctx.emit("run-end", status="failed", error=str(e)[:900])
         return 1
     finally:
-        shutil.rmtree(ctx.work.parent, ignore_errors=True)
+        if con:
+            con.close()
+        if not parked:
+            shutil.rmtree(ctx.work.parent, ignore_errors=True)
 
 
 if __name__ == "__main__":

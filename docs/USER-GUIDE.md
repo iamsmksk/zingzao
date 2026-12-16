@@ -171,6 +171,46 @@ Honest limit: the chain catches edits and deletions in the middle of the history
 
 "Deploy" here means into your project folder; it does not publish anything to a server. Press *Set up LangGraph* once (needs Python; it installs into `~/.zingzao/swarm-venv`). *Real agents* run Claude Code on your signed-in account and use your plan; they can read and edit the copy and have no terminal. *Practice agents* are scripted and free. Closing the window or pressing *Stop the agents* ends a run. Run history is in `.zing/swarm/` (ignored by git).
 
+**Keeping your files safe while the swarm runs** (added in 0.38.0).
+
+- **Agents work in a copy** and can only read and edit inside it. They have no terminal.
+- **Tests run in a sandbox.** Code the agents wrote is run at Windows' Low integrity level, so Windows refuses to let it change or delete your files. It can still read files and use the internet. Environment variables that look like keys or passwords are removed first. On macOS and Linux the sandbox is not built yet, so tests are not run and the approval screen says so.
+- **Protected files** are never copied to the agents. `.env`, key files and databases always are protected; add your own, one per line, with the *Protected files* button (`.zing/protect.txt`, for example `customers/`). Tests that need a protected file will not find it.
+- **Deletions are called out** in red before you approve.
+- **Undo this run** puts back every file a deploy changed, from a backup made just before. If you have edited one of those files since, it refuses and touches nothing.
+- **Results are kept.** *See what the agents made* opens their files, also for runs you rejected.
+
+**Teaching the swarm your way of working** (from Kiro). *House rules* opens `.zing/steering/rules.md`; every agent reads it first, and `.kiro/steering/*.md` files are read too.
+
+**My agents** (added in 0.39.0). Under *My agents* in the Agent swarm tab, press *New agent*: give it a name, describe its job, choose where it works, and tick any of your skills.
+
+- *Brainstormer*: adds its ideas next to the three built-in ones.
+- *Builder* and *Bug fixer*: the swarm's builder or bug fixer works as this agent.
+- *Reviewer*: one more reviewer, in parallel. One objection sends the work back.
+
+*Join the swarm* makes it take part in every run. *Run* calls it on its own: a brainstormer or reviewer just answers and changes nothing; a builder or bug fixer makes the change, the tests run, and you still approve it and can undo it (no planner or reviewer in between). Each agent is a file in `.zing/agents/`, so you can edit it or share it with the project. Skills are handed to the agent as instructions plus their files; steps in a skill that need a terminal are skipped.
+
+**Workflows: your own agent graph** (added in 0.40.0). Under *Workflows* in the Agent swarm tab, press *New workflow*. Describe what you want in a sentence and press *Draw it for me*, or start from a template, or add steps yourself. There are six kinds of step:
+
+| Step | What it does |
+|---|---|
+| Think | An agent looks around and reports. Changes nothing. |
+| Prototype | An agent makes something you can try, in a playground copy. It does not go into your project. |
+| Build | An agent changes (a copy of) your project. If there was a prototype, it reads that first. |
+| Test | Runs your tests in the sandbox. A failure goes back to the last prototype or build step, up to twice. |
+| Check | An agent judges the work. An objection goes back the same way, up to twice. |
+| You | Stops for you: *Continue*, *Ask for changes* or *Stop here*. |
+
+*Running steps at the same time* (added in 0.41.0). In the editor, tick *Run at the same time as the step above*. Up to 3 steps can run together:
+
+- **Parallel checks**: several Check steps, and the Test step if you like, look at the same work at once. If any of them says no, the work goes back once with all their objections.
+- **A race**: several Prototype steps each build their own version in their own copy. Put a You step straight after them: you try each one, press *Use A* or *Use B*, or ask for changes to just one. Only the one you pick is integrated. A race uses more of your plan, since each version is a full agent run.
+- **Think** steps can run together too.
+
+Build steps always run alone, so two agents never edit the same code at once.
+
+Any think, prototype, build or check step can be given to one of your agents, with its skills. A workflow with a build step always ends with the usual approval before anything reaches your files, and can be undone. While a workflow waits for you it is saved to disk and nothing is running, so you can close ZingZao and continue another day. Workflows are files in `.zing/workflows/`.
+
 **Plan, contracts, habits, the board and traces** (added 2026-12-15).
 - **Plan items with contracts.** `node .zing/trail.js plan add "title" --accept "what proves it" [--accept ...] [--gate tests] [--files "src/**"] [--in ...] [--out ...] [--no-review]` makes a spec entry that carries a *contract*: what it must deliver, which gate proves it, and which files it may touch. `plan` lists the items; `plan next` gives the next unclaimed one. An item **passes** only with an implementation, a passing run of its gate after the last change, and a passing review from a different agent. A later change reopens it. This is the "feature list where passes has to be earned" from Anthropic's long-running agent write-up. With *Enforce the rules* on, an agent holding such an item cannot edit files outside the contract's `files`.
 - **Contracts are typed.** The shapes of trail entries, contracts and every REST request are defined once in `trail.js`. **Export contracts** (or `node .zing/trail.js contracts`) writes JSON Schemas and a generated `models.py` of Pydantic 2 models to `.zing/contracts/`. Python code can then call `read_trail()` to load and validate the whole trail, or validate a contract before sending it. Python and Pydantic are optional: nothing in ZingZao needs them.
@@ -194,7 +234,7 @@ Honest limit: the chain catches edits and deletions in the middle of the history
 - **Project knowledge:** **Map this codebase** uses the `maintaining-codebase-knowledge` skill (`docs/project-knowledge/`), with `acquire-codebase-knowledge` (`docs/codebase/`) and `explain-codebase` (`.onboard/`) as alternatives. The harness finds any of those indexes and tells agents to read it first.
 - **Cited research:** the `zing-research` skill does Perplexity-style research: a source link for every claim, confidence, and a log entry (`--source URL`). `verify` lists research entries with no source. It uses Perplexity if connected, `foundry-research` for long multi-source work, or your agent's own web search. Those need their own keys (Perplexity API key, or a Tavily key); ZingZao cannot supply them.
 - **Statefulness:** **Add the Claude Code hook** makes every new Claude Code chat start by printing `node .zing/trail.js brief`. Entries also record the Git revision, so a result can be tied to the code it was about.
-- **Install on a new computer:** **Install my usual skills** now also brings foundry-research, the three codebase-knowledge skills, codebase-to-course, perplexity-web-research and ZingZao's own `zing-harness` and `zing-research` skills (copied for Claude Code and for Gemini's `~/.agents/skills`).
+- **Install on a new computer:** **Install my usual skills** now also brings foundry-research, the three codebase-knowledge skills, codebase-to-course, perplexity-web-research, reverse-engineer-anything (from morluto/rea) and ZingZao's own `zing-harness` and `zing-research` skills (copied for Claude Code and for Gemini's `~/.agents/skills`).
 
 **Connect project search** (button in the hub, or the palette command of the same name) gives Claude Code, Codex and Gemini a search tool for the open folder. It adds one entry to the folder's `.mcp.json`, one to `~/.codex/config.toml` and one to the folder's `.gemini/settings.json`, and copies a small server to `~/.zingzao`. It reads only that folder, skips `.env` and secrets files, and sends nothing anywhere. It ranks by word match, not AI embeddings, so there is no model to download. Start a new chat afterwards; Claude Code asks once to approve the server.
 

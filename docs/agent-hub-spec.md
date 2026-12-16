@@ -597,6 +597,40 @@ Read: [firstmate](https://github.com/kunchenguid/firstmate), [no-mistakes](https
 
 Fit but not built: stall detection with a recovery step (firstmate), resuming a run from disk (firstmate), line-by-line comments on the diff (lavish-axi). treehouse's worktree leases overlap with the existing claims and workspaces.
 
+### 10.2e Added in 0.38.0: safety, and two ideas from Kiro
+
+| Need | Built as |
+|---|---|
+| Agent-written tests must not damage the person's files | `extension/swarm/sandbox.py`: the test command runs with a Low integrity token, in a kill-on-close job object, with only the throwaway copy labelled writable and key-like environment variables removed. Fails closed: if the sandbox cannot start, tests are not run. Windows only. |
+| Agents must not reach outside the copy | Claude Code is started with `--tools` but without `--allowedTools`. 0.36 and 0.37 passed `--allowedTools`, which pre-approves file tools for any path; an agent could read files elsewhere on disk. |
+| Some data is off limits | `.zing/protect.txt` plus built-in patterns; matching files are not copied and cannot be deployed to. |
+| Mistakes must be reversible | Backup and manifest written before the first file is copied in; *Undo this run* is all-or-nothing and refuses over newer edits. |
+| Results must survive | The agents' files are frozen into `.zing/swarm/<run>/result/` before approval. The diff and the deploy both come from there. |
+| Steering files (Kiro) | `.zing/steering/*.md` and `.kiro/steering/*.md` are prepended to every agent's prompt. |
+| Review swarm (Kiro) | Each `.zing/agents/*.md` (up to six) is a specialist reviewer run in parallel with the main one; all must pass. |
+
+**Verified:** tests run code that tries to delete and overwrite a file outside the copy, check protected files are invisible, undo, refused undo, kept results, rules in every prompt and the review swarm. Manually: a real Claude agent told to read, create and overwrite files outside its folder was refused. **Not covered:** the sandbox does not restrict reading or network access; a run killed mid-way does not save results; macOS and Linux.
+
+### 10.2f Added in 0.39.0: My agents
+
+`extension/myagents.js` stores one agent per file in `.zing/agents/<name>.md` (header: `role`, `skills`, `join`; a file with no header is a joining reviewer, as in 0.38). At run start the host resolves skill names against the installed skills and writes `agents.json` into the run folder; the graph adds joining brainstormers to the fan-out, prepends builder and bug-fixer agents to those steps and adds reviewers to the parallel review. A solo run is a shorter graph: read-only roles answer and end; write roles go agent, tests, freeze, approval, deploy. Skill folders are copied into the work copy's `.claude/skills/`, which is excluded from the result.
+
+**Verified:** graph tests for joining, not joining, solo reviewer, solo builder with undo, and a missing skill; one run with a real agent followed a rule that was only written in a skill's second file. **Not built:** choosing a model per agent, more than the four places to work, skills for Codex or Gemini agents.
+
+### 10.2g Added in 0.40.0: workflows compiled to LangGraph
+
+A workflow is an ordered list of up to 12 steps (`think`, `prototype`, `build`, `test`, `check`, `ask`) in `.zing/workflows/<name>.json`, validated by `extension/workflows.js`. At run time `workflow_graph()` in `swarm.py` compiles it into a `StateGraph`: one node per step, conditional edges for failed tests, objections and change requests (back to the nearest earlier prototype or build step), and the existing freeze, approval and deploy nodes at the end if there is a build step.
+
+Workflow runs use LangGraph's `SqliteSaver` (`.zing/swarm/<run>/graph.db`) with their work copies under `~/.zingzao/swarm-work/<run>/`. At every `interrupt()` the process exits; answering starts a new process that resumes the graph. *Draw it for me* asks Claude Code, with no tools, for a workflow matching a Pydantic schema, and shows it in the editor before anything is saved or run.
+
+**Verified:** graph tests for prototype, pause, resume in a new process, integrate, failing test loop, approval and undo; change requests; stopping; a check that objects; steps given to custom agents. One end-to-end run with real agents, from a typed sentence to deployed, took 77 s. **Not built:** parallel branches inside a workflow, choosing the jump-back target by hand, scheduled runs. Abandoned paused runs keep their work folder until they are answered.
+
+### 10.2h Added in 0.41.0: parallel steps in workflows
+
+A step with `"together": true` joins the group of the step above it (max 3). `workflows.js` allows only groups that cannot conflict: check steps plus at most one test, think steps, or prototype steps (a race, which must be followed by an `ask` step). Each group compiles to LangGraph fan-out: its nodes run in the same superstep, write to a merged `results` channel, and a join node decides once where to go next. Each racing prototype has its own copy (`prototype-<step>/`); the `ask` interrupt carries the options and its answer carries `pick`.
+
+**Verified:** graph tests including that parallel agents overlap in time, one objection sending a group back, tests alongside checks, and picking or revising one contestant. One real run from a typed sentence: two prototypes and later two reviewers in parallel, deployed in 104 s. **Not built:** parallel build steps (needs merging), nested groups.
+
 ### 10.3 Ideas considered and left out
 
 | Idea | Why left out |

@@ -31,7 +31,7 @@ function skillsIn(dir, source, prefix = "", depth = 0) {
     const text = read(path.join(sub, "SKILL.md"));
     if (text === null) return depth < 3 && name !== "node_modules" ? skillsIn(sub, source, prefix, depth + 1) : [];
     const info = header(text);
-    return [{ name: prefix + (info.name || name), description: info.description || "", source }];
+    return [Object.defineProperty({ name: prefix + (info.name || name), description: info.description || "", source }, "file", { value: sub })];
   });
 }
 
@@ -41,7 +41,7 @@ function commandsIn(dir, source, prefix = "") {
   try { files = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
   return files.filter((f) => f.isFile() && /\.md$/i.test(f.name)).map((f) => {
     const name = f.name.replace(/\.md$/i, "");
-    return { name: prefix + name, description: header(read(path.join(dir, f.name))).description || "", source };
+    return Object.defineProperty({ name: prefix + name, description: header(read(path.join(dir, f.name))).description || "", source }, "file", { value: path.join(dir, f.name) });
   });
 }
 

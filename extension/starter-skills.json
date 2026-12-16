@@ -70,6 +70,12 @@
       "repo": "xpepper/perplexity-agent-skill",
       "path": "perplexity-web-research",
       "about": "Perplexity research with citations (needs the llm CLI and a Perplexity key)"
+    },
+    {
+      "name": "reverse-engineer-anything",
+      "repo": "morluto/rea",
+      "path": ".agents/skills/reverse-engineer-anything",
+      "about": "Explains how a compiled app, package or website works without its source code (some tasks need the rea-agents npm tool, and Ghidra for native programs)"
     }
   ]
 }

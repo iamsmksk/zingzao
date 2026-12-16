@@ -8,6 +8,8 @@ const demo = require("./demo");
 const fs = require("fs");
 const path = require("path");
 const swarm = require("./swarm");
+const myagents = require("./myagents");
+const workflows = require("./workflows");
 let board = null; // the local REST server and board, started by the Open the board button
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -52,6 +54,19 @@ textarea{background:var(--vscode-input-background);color:var(--vscode-input-fore
 .log{font-family:var(--vscode-editor-font-family,monospace);font-size:12px;max-height:220px;overflow:auto;margin:6px 0 0}
 .diff{max-height:340px;overflow:auto;font-family:var(--vscode-editor-font-family,monospace);font-size:12px}
 .card{border:1px solid #e6a700;border-radius:6px;padding:10px 12px;margin:12px 0}
+.form{border:1px solid var(--vscode-panel-border,#444);border-radius:6px;padding:12px;margin:10px 0;display:flex;flex-direction:column;gap:10px}
+.form label{font-weight:600}
+.form input[type=checkbox]{min-width:0}
+.pick{max-height:190px;overflow:auto;border:1px solid var(--vscode-input-border,#444);border-radius:4px;padding:4px 8px}
+.pick label{display:flex;gap:8px;align-items:baseline;font-weight:400;padding:3px 0}
+.pick small{opacity:.65}
+h3{font-size:14px;margin:22px 0 4px}
+.steprow{display:flex;gap:6px;align-items:center}
+.steprow input{flex:1;min-width:120px}
+.steprow select{max-width:190px}
+.steprow b{width:20px}
+.steprow.par{padding-left:26px;font-size:12px;opacity:.85}
+.steprow.par input{flex:none;min-width:0}
 </style></head><body>
 <header><h1>ZingZao agent hub</h1>
 <div class="tabs" id="tabs"></div>
@@ -272,7 +287,203 @@ function swGraph(run) {
   });
   return g;
 }
-const SW_STATUS = { starting: "Starting", running: "Agents are working", waiting: "Waiting for you", deployed: "Done: the changes are in your folder", rejected: "Rejected: nothing was changed", "gave-up": "The agents could not make it pass: nothing was changed", failed: "Failed", stopped: "Stopped" };
+const SW_STATUS = { starting: "Starting", running: "Agents are working", waiting: "Waiting for you", deployed: "Done: the changes are in your folder", answered: "Answered", finished: "Finished. Nothing was added to your project", undone: "Undone: your files are back as they were", rejected: "Rejected: nothing was changed", "gave-up": "The agents could not make it pass: nothing was changed", failed: "Failed", stopped: "Stopped" };
+let swSolo = "", swForm = null;
+const SW_ROLES = [["brainstormer", "Brainstormer: thinks and suggests, changes nothing"], ["builder", "Builder: writes the code"], ["bugfixer", "Bug fixer: fixes failing tests and your change requests"], ["reviewer", "Reviewer: checks the work, changes nothing"]];
+const SW_ROLE_NAME = { brainstormer: "brainstormer", builder: "builder", bugfixer: "bug fixer", reviewer: "reviewer" };
+function swAgentForm(rows) {
+  const f = swForm;
+  const name = el("input", { value: f.name, placeholder: "Name, for example: frontend builder" });
+  name.oninput = () => { f.name = name.value; };
+  const job = el("textarea", { value: f.job, placeholder: "Its job, in your own words. For example: You build web pages. Keep them simple, make them work on a phone, and explain your code in comments." });
+  job.oninput = () => { f.job = job.value; };
+  const role = el("select", {}, ...SW_ROLES.map(([v, t]) => el("option", { value: v, textContent: t })));
+  role.value = f.role; role.onchange = () => { f.role = role.value; };
+  const find = el("input", { value: f.find, placeholder: "Search your skills" });
+  const pick = el("div", { className: "pick" }), count = el("span", { className: "tag" });
+  const fill = () => {
+    const q = f.find.trim().toLowerCase(), all = (data && data.skills) || [];
+    count.textContent = f.skills.length ? "Chosen: " + f.skills.join(", ") : "None chosen (that is fine)";
+    const hits = all.filter((s) => !q || (s.name + " " + s.description).toLowerCase().includes(q)).slice(0, 80);
+    pick.replaceChildren(...hits.map((s) => {
+      const box = el("input", { type: "checkbox", checked: f.skills.indexOf(s.name) >= 0 });
+      box.onchange = () => { f.skills = f.skills.filter((x) => x !== s.name); if (box.checked) f.skills.push(s.name); fill(); };
+      return el("label", {}, box, el("span", { textContent: s.name }), el("small", { textContent: (s.description || "").slice(0, 110) }));
+    }));
+    if (!all.length) pick.replaceChildren(el("small", { textContent: "Your skills have not loaded yet. Press Refresh." }));
+  };
+  find.oninput = () => { f.find = find.value; fill(); };
+  fill();
+  const join = el("input", { type: "checkbox", checked: f.join });
+  join.onchange = () => { f.join = join.checked; };
+  rows.push(el("div", { className: "form" },
+    el("label", { textContent: "1. Name" }), name,
+    el("label", { textContent: "2. Its job" }), job,
+    el("label", { textContent: "3. Where it works" }), role,
+    el("label", { textContent: "4. Skills it should use" }), find, pick, count,
+    el("label", {}, join, el("span", { textContent: "  Join the swarm every time I deploy it" })),
+    el("div", { className: "bar" },
+      el("button", { className: "on", textContent: "Save agent", onclick: () => send({ type: "s-agent-save", agent: { name: f.name, job: f.job, role: f.role, skills: f.skills, join: f.join } }) }),
+      el("button", { textContent: "Cancel", onclick: () => { swForm = null; draw(); } }))));
+}
+function swAgents(rows) {
+  rows.push(el("h3", { textContent: "My agents" }));
+  if (swForm) return swAgentForm(rows);
+  if (!sw.agents.length) rows.push(el("div", { className: "empty", textContent: "Make your own agents, with your own skills. Call one by itself, or have it join the swarm." }));
+  sw.agents.forEach((a) => {
+    const r = row(a.name, a.job.slice(0, 220) + (a.skills.length ? "  ·  skills: " + a.skills.join(", ") : ""), SW_ROLE_NAME[a.role] + (a.join ? " · in the swarm" : ""), "Run", () => { swSolo = a.name; swAgent = ""; draw(); window.scrollTo(0, 0); });
+    r.append(el("button", { textContent: a.join ? "Leave the swarm" : "Join the swarm", onclick: () => send({ type: "s-agent-join", name: a.name, join: !a.join }) }),
+      el("button", { textContent: "Edit", onclick: () => send({ type: "s-agent-edit", name: a.name }) }),
+      el("button", { textContent: "Delete", onclick: () => send({ type: "s-agent-delete", name: a.name }) }));
+    rows.push(r);
+  });
+  rows.push(el("div", { className: "bar" }, el("button", { textContent: "New agent", onclick: () => { swForm = { name: "", job: "", role: "builder", skills: [], join: false, find: "" }; draw(); } })));
+}
+let swFlow = "", swEdit = null, swBusy = false;
+const SW_STEP = { think: ["Think", "looks around and reports"], prototype: ["Prototype", "makes something to try"], build: ["Build", "changes your project"], test: ["Test", "runs your tests"], check: ["Check", "judges the work"], ask: ["You", "try it, then decide"] };
+function swFlowClass(run, steps, i) {
+  if (!run) return "node";
+  const all = run.agents.filter((a) => a.agent === "step:" + i), a = all[all.length - 1];
+  if (steps[i].type === "ask") {
+    if (run.status === "waiting" && run.approval && run.approval.kind === "step" && run.approval.step === i) return "node wait";
+    const later = run.agents.some((x) => Number(String(x.agent).split(":")[1]) > i);
+    return later || ["deployed", "finished"].indexOf(run.status) >= 0 ? "node good" : "node missing";
+  }
+  if (!a) return "node missing";
+  if (a.status === "working") return "node work";
+  if (a.status !== "done" || a.summary.indexOf("Tests fail") === 0 || a.summary.indexOf("Changes requested") === 0) return "node fail";
+  return "node good";
+}
+function swFlowGraph(steps, run) {
+  const all = steps.map((x, i) => ({ i, type: x.type, sub: x.agent || SW_STEP[x.type][1], title: SW_STEP[x.type][0] }));
+  const cols = [];
+  all.forEach((n) => { if (steps[n.i].together && cols.length) cols[cols.length - 1].push(n); else cols.push([n]); });
+  if (steps.some((x) => x.type === "build")) cols.push([{ type: "final", title: "You approve", sub: "then it is added" }]);
+  const W = 160, H = 54, GAP = 42, PER = 5, LANE = 66;
+  const tops = [];
+  let total = 14;
+  for (let r = 0; r * PER < cols.length; r++) {
+    tops.push(total);
+    total += Math.max.apply(null, cols.slice(r * PER, r * PER + PER).map((c) => c.length)) * LANE + 64;
+  }
+  const g = sv("svg", { viewBox: "0 0 " + (PER * (W + GAP)) + " " + total, width: "100%" });
+  const at = (c, k) => [10 + (c % PER) * (W + GAP), tops[Math.floor(c / PER)] + k * LANE];
+  cols.forEach((col, c) => {
+    if (c + 1 < cols.length) col.forEach((_, k) => cols[c + 1].forEach((__, k2) => {
+      const [x, y] = at(c, k), [nx, ny] = at(c + 1, k2);
+      const same = Math.floor(c / PER) === Math.floor((c + 1) / PER);
+      g.append(sv("path", { class: "edge", d: same
+        ? "M" + (x + W) + " " + (y + 27) + " C" + (x + W + 21) + " " + (y + 27) + " " + (nx - 21) + " " + (ny + 27) + " " + (nx - 2) + " " + (ny + 27)
+        : "M" + (x + W / 2) + " " + (y + H) + " C" + (x + W / 2) + " " + (y + 110) + " " + (nx + W / 2) + " " + (ny - 50) + " " + (nx + W / 2) + " " + (ny - 2) }));
+    }));
+    if (col.some((n) => ["check", "test", "ask"].indexOf(n.type) >= 0)) {
+      let b = c - 1;
+      while (b >= 0 && !cols[b].some((n) => ["prototype", "build"].indexOf(n.type) >= 0)) b--;
+      if (b >= 0) {
+        const [x, y] = at(c, col.length - 1), [bx, by] = at(b, cols[b].length - 1);
+        g.append(sv("path", { class: "edge dyn", d: "M" + (x + W / 2 - 14) + " " + (y + H) + " C" + (x + W / 2 - 14) + " " + (y + 104) + " " + (bx + W / 2 + 14) + " " + (by + 104) + " " + (bx + W / 2 + 14) + " " + (by + H + 2) }));
+      }
+    }
+    col.forEach((n, k) => {
+      const [x, y] = at(c, k);
+      let cls = "node";
+      if (n.type !== "final") cls = swFlowClass(run, steps, n.i);
+      else if (run) cls = run.status === "waiting" && run.approval && run.approval.kind === "final" ? "node wait" : run.status === "deployed" ? "node good" : "node missing";
+      g.append(sv("rect", { x, y, width: W, height: H, rx: 9, class: cls }));
+      g.append(sv("text", { x: x + W / 2, y: y + 24, "text-anchor": "middle" }, (n.type === "final" ? "" : (n.i + 1) + ". ") + n.title));
+      g.append(sv("text", { x: x + W / 2, y: y + 40, "text-anchor": "middle", class: "sub" }, String(n.sub).slice(0, 27)));
+    });
+  });
+  return g;
+}
+function swEditor(rows) {
+  const e = swEdit;
+  const preview = el("div", {});
+  const paint = () => preview.replaceChildren(e.steps.length ? swFlowGraph(e.steps, null) : el("small", { textContent: "Add a step and the graph appears here." }));
+  const name = el("input", { value: e.name, placeholder: "Name, for example: idea to feature" });
+  name.oninput = () => { e.name = name.value; };
+  const say = el("textarea", { value: e.say, placeholder: "For example: make a prototype of my idea, let me try it, then add it to the app with tests and have someone check the security" });
+  say.oninput = () => { e.say = say.value; };
+  const list = e.steps.map((x, i) => {
+    const kind = el("select", {}, ...Object.keys(SW_STEP).map((k) => el("option", { value: k, textContent: SW_STEP[k][0] + ": " + SW_STEP[k][1] })));
+    kind.value = x.type; kind.onchange = () => { x.type = kind.value; draw(); };
+    const what = el("input", { value: x.do, placeholder: x.type === "test" ? "(runs your test command)" : x.type === "ask" ? "What should it say to you here?" : "What should happen in this step?" });
+    what.oninput = () => { x.do = what.value; };
+    const who = el("select", {}, el("option", { value: "", textContent: "Any agent" }), ...sw.agents.map((a) => el("option", { value: a.name, textContent: a.name })));
+    who.value = x.agent || ""; who.onchange = () => { x.agent = who.value; paint(); };
+    if (["test", "ask"].indexOf(x.type) >= 0) who.disabled = true;
+    const prev = e.steps[i - 1], fam = (t) => (t === "test" ? "check" : t);
+    let par = null;
+    if (x.together || (prev && fam(prev.type) === fam(x.type) && ["think", "prototype", "check"].indexOf(fam(x.type)) >= 0)) {
+      const box = el("input", { type: "checkbox", checked: !!x.together });
+      box.onchange = () => { x.together = box.checked; draw(); };
+      par = el("label", { className: "steprow par" }, box, x.type === "prototype" ? "Race: make this at the same time as the one above, and I pick the best" : "Run at the same time as the step above");
+    }
+    const line = el("div", { className: "steprow" }, el("b", { textContent: (i + 1) + "." }), kind, what, who,
+      el("button", { textContent: "↑", title: "Move up", disabled: i === 0, onclick: () => { e.steps.splice(i - 1, 0, e.steps.splice(i, 1)[0]); draw(); } }),
+      el("button", { textContent: "↓", title: "Move down", disabled: i === e.steps.length - 1, onclick: () => { e.steps.splice(i + 1, 0, e.steps.splice(i, 1)[0]); draw(); } }),
+      el("button", { textContent: "✕", title: "Remove", onclick: () => { e.steps.splice(i, 1); draw(); } }));
+    return el("div", {}, line, par || "");
+  });
+  paint();
+  rows.push(el("div", { className: "form" },
+    el("label", { textContent: "Describe it, and Claude draws the steps (uses your plan)" }), say,
+    el("div", { className: "bar" }, el("button", { textContent: swBusy ? "Drawing…" : "Draw it for me", disabled: swBusy, onclick: () => { if (!e.say.trim()) return; swBusy = true; send({ type: "s-flow-draft", text: e.say }); draw(); } })),
+    el("label", { textContent: "Or start from one of these" }),
+    el("div", { className: "bar" }, ...(sw.templates || []).map((t) => el("button", { textContent: t.name.split("-").join(" "), onclick: () => { e.name = e.name || t.name; e.steps = JSON.parse(JSON.stringify(t.steps)); draw(); } }))),
+    el("label", { textContent: "The steps (change anything)" }), ...list,
+    el("div", { className: "bar" }, el("button", { textContent: "Add a step", onclick: () => { e.steps.push({ type: "build", do: "", agent: "" }); draw(); } })),
+    preview,
+    el("small", { textContent: "Dotted arrows are where the work goes back to if a check, a test or you say no. Nothing reaches your files until you approve at the end." }),
+    el("label", { textContent: "Name" }), name,
+    el("div", { className: "bar" },
+      el("button", { className: "on", textContent: "Save workflow", onclick: () => send({ type: "s-flow-save", workflow: { name: e.name, steps: e.steps }, replace: e.replace }) }),
+      el("button", { textContent: "Cancel", onclick: () => { swEdit = null; swBusy = false; draw(); } }))));
+}
+function swFlows(rows) {
+  rows.push(el("h3", { textContent: "Workflows" }));
+  if (swEdit) return swEditor(rows);
+  if (!sw.workflows.length) rows.push(el("div", { className: "empty", textContent: "Chain agents into your own process. For example: prototype an idea, check it, let you try it, then add it to your project with tests." }));
+  sw.workflows.forEach((w) => {
+    const r = row(w.name, w.steps.map((x) => SW_STEP[x.type][0] + (x.agent ? " (" + x.agent + ")" : "")).join("  →  "), w.steps.length + (w.steps.length === 1 ? " step" : " steps"), "Run", () => { swFlow = w.name; swSolo = ""; swAgent = ""; draw(); window.scrollTo(0, 0); });
+    r.append(el("button", { textContent: "Edit", onclick: () => { swEdit = { name: w.name, steps: JSON.parse(JSON.stringify(w.steps)), say: "", replace: w.name }; draw(); } }),
+      el("button", { textContent: "Delete", onclick: () => send({ type: "s-flow-delete", name: w.name }) }));
+    rows.push(r);
+  });
+  rows.push(el("div", { className: "bar" }, el("button", { textContent: "New workflow", onclick: () => { swEdit = { name: "", steps: [], say: "", replace: "" }; draw(); } })));
+}
+function swStepCard(run) {
+  const a = run.approval;
+  const note = el("textarea", { value: swNote, placeholder: "Want something different? Say what, for example: make the button bigger" });
+  note.oninput = () => { swNote = note.value; };
+  if (a.options) return el("div", { className: "card" },
+    el("b", { textContent: "Your turn: " + (a.title || "pick one") }),
+    ...a.options.map((o, n) => el("div", { className: "card" },
+      el("b", { textContent: "Option " + "ABC"[n] + ": " + o.title }),
+      el("div", { className: "hstat", textContent: o.summary }),
+      el("div", { className: "hstat", textContent: "Files: " + o.files.map((f) => f.file).join("   ·   ") }),
+      el("details", {}, el("summary", { textContent: "See the code" }), el("pre", { className: "diff", textContent: o.diff })),
+      el("div", { className: "bar" },
+        el("button", { textContent: "Open " + "ABC"[n] + " to try it", onclick: () => send({ type: "s-folder", id: run.id, step: o.step }) }),
+        el("button", { className: "on", textContent: "Use " + "ABC"[n], onclick: () => send({ type: "s-decide", id: run.id, action: "approve", pick: o.step }) }),
+        el("button", { textContent: "Ask for changes to " + "ABC"[n], onclick: () => { send({ type: "s-decide", id: run.id, action: "revise", note: swNote, pick: o.step }); if (swNote.trim()) swNote = ""; } })))),
+    el("label", { textContent: "To change one, write what you want here, then press its Ask for changes button" }),
+    note,
+    el("div", { className: "bar" }, el("button", { textContent: "Stop here", onclick: () => send({ type: "s-decide", id: run.id, action: "reject" }) })),
+    el("small", { textContent: "This is saved. You can close ZingZao and come back to it another day." }));
+  return el("div", { className: "card" },
+    el("b", { textContent: "Your turn: " + (a.title || "have a look") }),
+    el("div", { className: "hstat", textContent: a.review }),
+    a.files.length ? el("div", { className: "hstat", textContent: "Files: " + a.files.map((f) => f.file).join("   ·   ") }) : "",
+    a.files.length ? el("details", {}, el("summary", { textContent: "See the code" }), el("pre", { className: "diff", textContent: run.diff })) : "",
+    el("div", { className: "bar" }, el("button", { textContent: "Open the files to try them", onclick: () => send({ type: "s-folder", id: run.id }) })),
+    note,
+    el("div", { className: "bar" },
+      el("button", { className: "on", textContent: "Continue", onclick: () => send({ type: "s-decide", id: run.id, action: "approve" }) }),
+      el("button", { textContent: "Ask for changes", onclick: () => { send({ type: "s-decide", id: run.id, action: "revise", note: swNote }); if (swNote.trim()) swNote = ""; } }),
+      el("button", { textContent: "Stop here", onclick: () => send({ type: "s-decide", id: run.id, action: "reject" }) })),
+    el("small", { textContent: "This is saved. You can close ZingZao and come back to it another day." }));
+}
 function drawSwarm(rows) {
   if (!sw) { rows.push(el("div", { className: "empty", textContent: "Looking for agent runs…" })); return; }
   if (!sw.folder) { rows.push(el("div", { className: "empty", textContent: "Open a folder first (File > Open Folder). The agents work on the folder you have open." })); return; }
@@ -284,31 +495,48 @@ function drawSwarm(rows) {
   const active = sw.runs.find((r) => r.active);
   const run = active || (swNew ? null : sw.runs.find((r) => r.id === swRun) || sw.runs[0]);
   if (!active) {
-    const goal = el("textarea", { value: swGoal, placeholder: "What should the agents do? For example: add a button that clears all ticked todos, with a test" });
+    if (swSolo && !sw.agents.some((a) => a.name === swSolo)) swSolo = "";
+    if (swFlow && !sw.workflows.some((w) => w.name === swFlow)) swFlow = "";
+    if (swFlow) rows.push(el("div", { className: "hstat" }, el("b", { textContent: "Running your workflow " + swFlow + ". " }), el("button", { textContent: "Back to the normal swarm", onclick: () => { swFlow = ""; draw(); } })));
+    const goal = el("textarea", { value: swGoal, placeholder: swFlow ? "What is the idea or task? For example: a dark mode switch for the todo page" : swSolo ? "What should " + swSolo + " do?" : "What should the agents do? For example: add a button that clears all ticked todos, with a test" });
+    if (swSolo) rows.push(el("div", { className: "hstat" }, el("b", { textContent: "Calling " + swSolo + " on its own. " }), el("button", { textContent: "Back to the whole swarm", onclick: () => { swSolo = ""; draw(); } })));
     goal.oninput = () => { swGoal = goal.value; };
     const who = el("select", {}, el("option", { value: "claude", textContent: "Real agents (Claude Code, uses your plan)" }), el("option", { value: "practice", textContent: "Practice agents (free, scripted, for trying this out)" }));
     who.value = swRunner; who.onchange = () => { swRunner = who.value; };
-    rows.push(goal, el("div", { className: "bar" }, who, el("button", { className: "on", textContent: "Deploy the swarm", onclick: () => { swNew = false; swRun = ""; send({ type: "s-start", goal: swGoal, runner: swRunner }); } }), sw.isDemo ? el("button", { textContent: "Run the demo (free)", title: "Practice agents add a Clear done function to the demo todo app, hit a bug, fix it and wait for your approval", onclick: () => { swNew = false; swRun = ""; send({ type: "s-start", goal: "Add a clearDone function that removes every ticked todo, with a test", runner: "practice" }); } }) : ""));
+    rows.push(goal, el("div", { className: "bar" }, who, el("button", { className: "on", textContent: swFlow ? "Run " + swFlow : swSolo ? "Run " + swSolo : "Deploy the swarm", onclick: () => { swNew = false; swRun = ""; send({ type: "s-start", goal: swGoal, runner: swRunner, solo: swFlow ? "" : swSolo, workflow: swFlow }); } }), sw.isDemo && !swSolo && !swFlow ? el("button", { textContent: "Run the demo (free)", title: "Practice agents add a Clear done function to the demo todo app, hit a bug, fix it and wait for your approval", onclick: () => { swNew = false; swRun = ""; send({ type: "s-start", goal: "Add a clearDone function that removes every ticked todo, with a test", runner: "practice" }); } }) : ""));
   }
+  if (!active) rows.push(el("div", { className: "bar" },
+    el("span", { className: "tag", textContent: "Safety and rules:" }),
+    el("button", { textContent: "Protected files", title: "Files and folders the agents never get to see or change", onclick: () => send({ type: "s-file", which: "protect" }) }),
+    el("button", { textContent: "House rules", title: "Instructions every agent follows in this project", onclick: () => send({ type: "s-file", which: "rules" }) })));
+  if (!active && swForm) return swAgents(rows);
+  if (!active && swEdit) return swFlows(rows);
   if (run) {
     rows.push(el("div", { className: "hstat" }, el("b", { className: run.status === "deployed" ? "ok" : ["failed", "gave-up"].indexOf(run.status) >= 0 ? "bad" : run.status === "waiting" ? "warn" : "", textContent: (SW_STATUS[run.status] || run.status) + "  " }), el("span", { textContent: run.goal + (run.runner === "practice" ? "  (practice agents)" : "") })));
     if (run.error) rows.push(el("pre", { textContent: run.error }));
     if (run.active) rows.push(el("div", { className: "bar" }, el("button", { textContent: "Stop the agents", onclick: () => send({ type: "s-stop", id: run.id }) })));
-    if (run.status === "waiting" && run.approval) {
+    if (!run.active && (run.canUndo || run.hasResult)) rows.push(el("div", { className: "bar" },
+      run.canUndo ? el("button", { textContent: "Undo this run", title: "Puts your files back as they were before these changes were added", onclick: () => send({ type: "s-undo", id: run.id }) }) : "",
+      run.hasResult ? el("button", { textContent: "See what the agents made", title: "Their files are kept, whether you approved them or not", onclick: () => send({ type: "s-results", id: run.id }) }) : ""));
+    if (run.status === "waiting" && run.approval && run.approval.kind === "step") rows.push(swStepCard(run));
+    if (run.status === "waiting" && run.approval && run.approval.kind !== "step") {
       const t = run.approval.tests, note = el("textarea", { value: swNote, placeholder: "Nearly right? Say what to change, for example: call it clearTicked instead" });
       note.oninput = () => { swNote = note.value; };
       rows.push(el("div", { className: "card" },
         el("b", { textContent: "The agents are finished and want to change " + run.approval.files.length + " file(s). Nothing has touched your folder yet." }),
         el("div", { className: "hstat", textContent: run.approval.files.map((f) => f.change + "  " + f.file).join("   ·   ") }),
         el("div", { className: "hstat", textContent: "Reviewer: " + run.approval.review }),
-        t.ran ? el("details", {}, el("summary", { className: "ok", textContent: "Tests passed: " + t.command + "  (click to see the output)" }), el("pre", { className: "log", textContent: t.output })) : el("div", { className: "hstat warn", textContent: "Not tested. This folder has no test command, so nothing was run to check this work. Read the changes carefully." }),
+        t.ran ? el("details", {}, el("summary", { className: "ok", textContent: "Tests passed" + (t.sandboxed ? ", in a sandbox" : "") + ": " + t.command + "  (click to see the output)" }), el("pre", { className: "log", textContent: t.output })) : el("div", { className: "hstat warn", textContent: "Not tested. " + (t.output || "This folder has no test command.") + " Nothing was run to check this work. Read the changes carefully." }),
+        ...(run.approval.files.some((f) => f.change === "deleted") ? [el("div", { className: "hstat bad", textContent: "This will DELETE: " + run.approval.files.filter((f) => f.change === "deleted").map((f) => f.file).join(", ") })] : []),
         ...(run.approval.decisions.length ? [el("div", { className: "hstat" }, el("b", { textContent: "Decisions for you" }), el("ul", {}, ...run.approval.decisions.map((d) => el("li", { textContent: d }))))] : []),
         el("pre", { className: "diff", textContent: run.diff || "(no changes)" }),
         note,
         el("div", { className: "bar" }, el("button", { className: "on", textContent: "Approve and deploy", onclick: () => send({ type: "s-decide", id: run.id, action: "approve" }) }), el("button", { textContent: "Ask for changes", onclick: () => { send({ type: "s-decide", id: run.id, action: "revise", note: swNote }); if (swNote.trim()) swNote = ""; } }), el("button", { textContent: "Reject", onclick: () => send({ type: "s-decide", id: run.id, action: "reject" }) }))));
     }
-    rows.push(swGraph(run));
-    const shown = run.agents.filter((a) => !swAgent || swAgent === "you" || a.agent === swAgent);
+    if (run.answer) rows.push(el("pre", { textContent: run.answer }));
+    if (run.workflow) rows.push(swFlowGraph(run.workflow.steps, run));
+    else if (!run.solo) rows.push(swGraph(run));
+    const shown = run.agents.filter((a) => run.workflow || !swAgent || swAgent === "you" || a.agent === swAgent);
     if (swAgent && swAgent !== "you") rows.push(el("div", { className: "bar" }, el("button", { textContent: "Show all agents", onclick: () => { swAgent = ""; draw(); } })));
     shown.forEach((a) => {
       const last = a.log.length ? a.log[a.log.length - 1] : "";
@@ -319,6 +547,7 @@ function drawSwarm(rows) {
   } else {
     rows.push(swGraph(null));
   }
+  if (!active) { swFlows(rows); swAgents(rows); }
   if (!active && sw.runs.length) {
     rows.push(el("div", { className: "bar" }, el("button", { textContent: "New run", onclick: () => { swNew = true; swAgent = ""; draw(); } })));
     sw.runs.forEach((r) => rows.push(row(r.goal || r.id, (SW_STATUS[r.status] || r.status), r.runner, "Look", () => { swNew = false; swRun = r.id; swAgent = ""; draw(); })));
@@ -383,6 +612,8 @@ $("search").onclick = () => { data = null; draw(); send({ type: "load", query: $
 $("connect").onclick = () => send({ type: "connect" });
 $("viewer").onclick = () => send({ type: "viewer" });
 window.addEventListener("message", (e) => {
+  if (e.data.kind === "swarm-form-done") { swForm = null; swEdit = null; swBusy = false; return draw(); }
+  if (e.data.kind === "swarm-draft") { swBusy = false; if (swEdit && e.data.workflow) { swEdit.steps = e.data.workflow.steps; swEdit.name = swEdit.name || e.data.workflow.name; } return draw(); }
   if (e.data.kind === "swarm") { const j = JSON.stringify(e.data); if (j === swJson) return; swJson = j; sw = e.data; if (tab !== "swarm") return; }
   else if (e.data.kind === "catalog") catalog = e.data; else data = e.data;
   draw();
@@ -425,7 +656,7 @@ function open(context, deps) {
 
   const postSwarm = () => {
     const demoPath = demo.defaultDir(home);
-    panel.webview.postMessage({ kind: "swarm", folder: !!cwd, ready: swarm.ready(), runs: cwd ? swarm.list(cwd) : [], isDemo: !!cwd && path.resolve(cwd).toLowerCase() === path.resolve(demoPath).toLowerCase() });
+    panel.webview.postMessage({ kind: "swarm", folder: !!cwd, ready: swarm.ready(), runs: cwd ? swarm.list(cwd) : [], agents: cwd ? myagents.list(cwd) : [], workflows: cwd ? workflows.list(cwd) : [], templates: workflows.TEMPLATES, isDemo: !!cwd && path.resolve(cwd).toLowerCase() === path.resolve(demoPath).toLowerCase() });
   };
 
   panel.webview.onDidReceiveMessage(async (m) => {
@@ -440,14 +671,77 @@ function open(context, deps) {
         if (vscode.workspace.isTrusted === false) return vscode.window.showInformationMessage("ZingZao: trust this folder first. The swarm runs agents and this folder's test command.");
         let gate = null;
         try { gate = (((trail.config(cwd) || {}).gates || []).find((g) => g.id === "tests") || ((trail.config(cwd) || {}).gates || [])[0] || null); } catch (_) {}
-        const what = m.runner === "claude"
+        const solo = typeof m.solo === "string" && m.solo ? myagents.list(cwd).find((a) => a.name === m.solo) : null;
+        if (m.solo && !solo) return;
+        const flow = typeof m.workflow === "string" && m.workflow ? workflows.list(cwd).find((w) => w.name === m.workflow) : null;
+        if (m.workflow && !flow) return;
+        const what = flow
+          ? "Your workflow " + flow.name + " will run its " + flow.steps.length + " steps" + (m.runner === "claude" ? " with Claude Code agents, using your plan." : " with free, scripted practice agents.") + " They work in copies of this folder and have no terminal."
+          : solo
+          ? "Your agent " + solo.name + " will run on its own" + (m.runner === "claude" ? ", using your Claude plan." : ", as a free practice run.") + (["builder", "bugfixer"].includes(solo.role) ? " It edits a temporary copy of this folder." : " It only answers and changes nothing.")
+          : m.runner === "claude"
           ? "Seven or more Claude Code agents will run one after another or in parallel, on your signed-in account. This uses your plan's usage. They can read this folder and edit a temporary copy of it; they have no terminal."
           : "Scripted practice agents will run. No model is called and nothing is used from your plan.";
-        if (!(await confirm("Deploy the agent swarm?", what + (gate && gate.command ? " The tester will run this command on your computer, in the copy: " + gate.command : " No test command is set up, so the tester will be skipped.") + " Your files do not change until you press Approve.", "Deploy"))) return;
-        swarm.start(cwd, m.goal, m.runner);
+        const writes = flow ? flow.steps.some((x) => x.type === "build" || x.type === "test") : !solo || ["builder", "bugfixer"].includes(solo.role);
+        if (!(await confirm(flow ? "Run " + flow.name + "?" : solo ? "Run " + solo.name + "?" : "Deploy the agent swarm?", what + (writes ? (gate && gate.command ? " The tests run in a sandbox, with this command: " + gate.command : " No test command is set up, so nothing will be tested.") + " Your files do not change until you press Approve." : ""), solo || flow ? "Run" : "Deploy"))) return;
+        swarm.start(cwd, m.goal, m.runner, {}, { home, solo: solo ? solo.name : null, workflow: flow ? flow.name : null });
         return postSwarm();
       }
-      if (m.type === "s-decide" && cwd && typeof m.id === "string") { swarm.decide(cwd, m.id, String(m.action), typeof m.note === "string" ? m.note : ""); return postSwarm(); }
+      if (m.type === "s-decide" && cwd && typeof m.id === "string") { swarm.decide(cwd, m.id, String(m.action), typeof m.note === "string" ? m.note : "", {}, Number.isInteger(m.pick) ? m.pick : null); return postSwarm(); }
+      if (m.type === "s-undo" && cwd && typeof m.id === "string") {
+        if (!(await confirm("Undo this run?", "The files these agents changed go back to how they were before you approved. If you have edited any of them since, nothing is touched. The agents' version stays saved.", "Undo"))) return;
+        swarm.undo(cwd, m.id);
+        return postSwarm();
+      }
+      if (m.type === "s-results" && cwd && typeof m.id === "string") return await vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(swarm.read(cwd, m.id).resultDir));
+      if (m.type === "s-flow-save" && cwd && m.workflow) {
+        const same = typeof m.replace === "string" && m.replace && workflows.validate(m.workflow).name === m.replace;
+        const w = workflows.save(cwd, m.workflow, { replace: same });
+        if (typeof m.replace === "string" && m.replace && !same) workflows.remove(cwd, m.replace);
+        vscode.window.showInformationMessage("ZingZao: the workflow " + w.name + " is saved.");
+        panel.webview.postMessage({ kind: "swarm-form-done" });
+        return postSwarm();
+      }
+      if (m.type === "s-flow-draft" && cwd && typeof m.text === "string") {
+        let wf = null;
+        try { wf = await swarm.draft(m.text, myagents.list(cwd)); } finally { panel.webview.postMessage({ kind: "swarm-draft", workflow: wf }); }
+        return;
+      }
+      if (m.type === "s-flow-delete" && cwd && typeof m.name === "string") {
+        if (!(await confirm("Delete the workflow " + m.name + "?", "This deletes its file in .zing/workflows. Your agents and past runs are not touched.", "Delete"))) return;
+        workflows.remove(cwd, m.name);
+        return postSwarm();
+      }
+      if (m.type === "s-folder" && cwd && typeof m.id === "string") {
+        let at = swarm.read(cwd, m.id).approval;
+        if (at && at.options) at = at.options.find((o) => o.step === m.step);
+        if (at && at.folder && fs.existsSync(at.folder)) await vscode.env.openExternal(vscode.Uri.file(at.folder));
+        return;
+      }
+      if (m.type === "s-agent-save" && cwd && m.agent) {
+        const a = myagents.save(cwd, m.agent);
+        vscode.window.showInformationMessage("ZingZao: " + a.name + " is ready. You find it under My agents.");
+        panel.webview.postMessage({ kind: "swarm-form-done" });
+        return postSwarm();
+      }
+      if (m.type === "s-agent-join" && cwd && typeof m.name === "string") { myagents.setJoin(cwd, m.name, m.join === true); return postSwarm(); }
+      if (m.type === "s-agent-edit" && cwd && typeof m.name === "string") return await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(myagents.fileOf(cwd, m.name)));
+      if (m.type === "s-agent-delete" && cwd && typeof m.name === "string") {
+        if (!(await confirm("Delete the agent " + m.name + "?", "This deletes its file in .zing/agents. Your skills and your past runs are not touched.", "Delete"))) return;
+        myagents.remove(cwd, m.name);
+        return postSwarm();
+      }
+      if (m.type === "s-file" && cwd) {
+        const NL = String.fromCharCode(10);
+        let rel, text;
+        if (m.which === "protect") { rel = ["protect.txt"]; text = ["# Files and folders the swarm agents never see or change. One per line.", "# Passwords, keys and databases (.env, *.key, *.db, *.sqlite ...) are always protected.", "# Examples: remove the # in front to use one.", "# customers/", "# data/", "# *.xlsx", ""].join(NL); }
+        else if (m.which === "rules") { rel = ["steering", "rules.md"]; text = ["# House rules", "", "Every swarm agent reads this before it starts. Write what you keep having to say. For example:", "", "- Explain new code in simple comments, I am a beginner.", "- Do not add new libraries without asking.", ""].join(NL); }
+        else return;
+        const file = path.join(cwd, ".zing", ...rel);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        if (!fs.existsSync(file)) fs.writeFileSync(file, text);
+        return await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(file));
+      }
       if (m.type === "s-stop" && typeof m.id === "string") { swarm.stop(m.id); return postSwarm(); }
       if (m.type === "load") return await load(typeof m.query === "string" ? m.query.slice(0, 200) : "");
       if (m.type === "agent" && (m.id === "claude" || m.id === "codex" || m.id === "gemini" || m.id === "cline")) { await setAgent(m.id); return await load(""); }

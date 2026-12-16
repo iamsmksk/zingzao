@@ -44,7 +44,7 @@ test("approve: parallel brainstorm, plan, build, failing test, bug fix, review, 
   assert.strictEqual(r.status, "deployed", r.error);
   assert.match(fs.readFileSync(path.join(d, "todo.js"), "utf8"), /filter\(\(todo\) => !todo.done\)/);
   const added = trail.list(d, {}).filter((e) => /^swarm-/.test(e.by));
-  assert.deepStrictEqual(added.map((e) => e.kind).sort(), ["gate", "impl", "review"]);
+  assert.deepStrictEqual(added.map((e) => e.kind).sort(), ["impl", "note", "review"]);
   assert.strictEqual(trail.verify(d).count, entries + 3);
   assert.ok(trail.verify(d).ok);
 });
