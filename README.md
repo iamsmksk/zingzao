@@ -110,6 +110,12 @@ Start typing a task in the **Agent swarm** tab and a line appears under the box 
 2. **Agent swarm** tab: give the real agents `New todos should appear at the top of the list instead of the bottom. Update the tests to match.`
 3. After a minute or two, look at the Approve card. It tells you one of your old tests no longer passes, and shows a picture of the list with the newest todo on top.
 
+### Try working from the Board
+
+1. **Board** tab: add a task, `make the Add button bigger`, and press **Give to agents**. Leave it on *Let ZingZao pick*, write `keep it simple` in the box, press **Start** and choose real agents.
+2. Watch the line on the card fill up. When ZingZao tells you it is ready, look at the picture on the card and press **Approve**.
+3. Add two more small tasks, tick **add to a queue** on both and press **Do these in order**.
+
 ### Try a race
 
 In **New workflow** choose **race two ideas**, save it and run it with **Practice agents**. Two prototypes are made at the same time and you pick one. At the end the tests and two checks run at the same time.
