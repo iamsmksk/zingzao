@@ -3,6 +3,7 @@
 const vscode = require("vscode");
 const os = require("os");
 const hub = require("./hub");
+const suggest = require("./whereto");
 const trail = require("./trail");
 const demo = require("./demo");
 const fs = require("fs");
@@ -74,7 +75,7 @@ h3{font-size:14px;margin:22px 0 4px}
 <div id="list"></div>
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
-let data = null, catalog = null, tab = "memory";
+let data = null, catalog = null, tab = "memory", loadError = "";
 const TABS = [["swarm","Agent swarm"],["harness","Harness"],["how","How it works"],["memory","Memory"],["skills","Skills"],["chats","Chats"],["mcp","MCP"],["beads","Beads"],["find","Find skills"]];
 const $ = (id) => document.getElementById(id);
 const el = (tag, props, ...kids) => { const e = document.createElement(tag); Object.assign(e, props || {}); kids.forEach((k) => e.append(k)); return e; };
@@ -340,7 +341,7 @@ function swAgents(rows) {
   rows.push(el("div", { className: "bar" }, el("button", { textContent: "New agent", onclick: () => { swForm = { name: "", job: "", role: "builder", skills: [], join: false, find: "" }; draw(); } })));
 }
 let swFlow = "", swEdit = null, swBusy = false;
-const SW_STEP = { tryout: ["Try-out", "tests if it will work"], think: ["Think", "looks around and reports"], prototype: ["Prototype", "makes something to try"], build: ["Build", "changes your project"], test: ["Test", "runs your tests"], check: ["Check", "judges the work"], ask: ["You", "try it, then decide"] };
+const SW_STEP = { tryout: ["Try-out", "tests if it will work"], think: ["Think", "looks around and reports"], prototype: ["Prototype", "makes something to try"], build: ["Build", "changes your project"], team: ["Team build", "several builders at once"], test: ["Test", "runs your tests"], check: ["Check", "judges the work"], ask: ["You", "try it, then decide"] };
 function swFlowClass(run, steps, i) {
   if (!run) return "node";
   const all = run.agents.filter((a) => a.agent === "step:" + i), a = all[all.length - 1];
@@ -359,7 +360,7 @@ function swFlowGraph(steps, run) {
   const all = steps.map((x, i) => ({ i, type: x.type, sub: x.agent || SW_STEP[x.type][1], title: SW_STEP[x.type][0] }));
   const cols = [];
   all.forEach((n) => { if (steps[n.i].together && cols.length) cols[cols.length - 1].push(n); else cols.push([n]); });
-  if (steps.some((x) => x.type === "build")) cols.push([{ type: "final", title: "You approve", sub: "then it is added" }]);
+  if (steps.some((x) => x.type === "build" || x.type === "team")) cols.push([{ type: "final", title: "You approve", sub: "then it is added" }]);
   const W = 160, H = 54, GAP = 42, PER = 5, LANE = 66;
   const tops = [];
   let total = 14;
@@ -379,7 +380,7 @@ function swFlowGraph(steps, run) {
     }));
     if (col.some((n) => ["check", "test", "ask"].indexOf(n.type) >= 0)) {
       let b = c - 1;
-      while (b >= 0 && !cols[b].some((n) => ["prototype", "build"].indexOf(n.type) >= 0)) b--;
+      while (b >= 0 && !cols[b].some((n) => ["prototype", "build", "team"].indexOf(n.type) >= 0)) b--;
       if (b >= 0) {
         const [x, y] = at(c, col.length - 1), [bx, by] = at(b, cols[b].length - 1);
         g.append(sv("path", { class: "edge dyn", d: "M" + (x + W / 2 - 14) + " " + (y + H) + " C" + (x + W / 2 - 14) + " " + (y + 104) + " " + (bx + W / 2 + 14) + " " + (by + 104) + " " + (bx + W / 2 + 14) + " " + (by + H + 2) }));
@@ -506,6 +507,24 @@ function swHandoff(h) {
     el("div", { className: "hstat", textContent: h.did }),
     ...list("Files it touched", h.files), ...list("What it assumed", h.assumed), ...list("What it is not sure about", h.unsure));
 }
+${suggest.toString()}
+function swUse(name) {
+  if (!sw.workflows.some((w) => w.name === name)) {
+    const t = (sw.templates || []).find((x) => x.name === name);
+    if (!t) return;
+    send({ type: "s-flow-save", workflow: t, replace: "" });
+    sw.workflows = sw.workflows.concat([t]);
+  }
+  swFlow = name; swSolo = ""; swAgent = ""; draw();
+}
+function swSuggest(box) {
+  const s = suggest(swGoal);
+  if (!s) return box.replaceChildren();
+  const chat = el("button", { textContent: "Open in chat", className: s.to === "chat" ? "on" : "", onclick: () => send({ type: "send", text: swGoal.trim() }) });
+  const use = s.to === "chat" || s.to === "swarm" ? "" : el("button", { className: "on", textContent: "Use " + s.name.toLowerCase(), onclick: () => swUse(s.to) });
+  box.replaceChildren(el("div", { className: "hstat" }, el("b", { textContent: "Suggested: " + s.name + ". " }), el("span", { textContent: s.why })),
+    s.to === "swarm" ? "" : el("div", { className: "bar" }, use, chat));
+}
 function drawSwarm(rows) {
   if (!sw) { rows.push(el("div", { className: "empty", textContent: "Looking for agent runs…" })); return; }
   if (!sw.folder) { rows.push(el("div", { className: "empty", textContent: "Open a folder first (File > Open Folder). The agents work on the folder you have open." })); return; }
@@ -522,10 +541,12 @@ function drawSwarm(rows) {
     if (swFlow) rows.push(el("div", { className: "hstat" }, el("b", { textContent: "Running your workflow " + swFlow + ". " }), el("button", { textContent: "Back to the normal swarm", onclick: () => { swFlow = ""; draw(); } })));
     const goal = el("textarea", { value: swGoal, placeholder: swFlow ? "What is the idea or task? For example: a dark mode switch for the todo page" : swSolo ? "What should " + swSolo + " do?" : "What should the agents do? For example: add a button that clears all ticked todos, with a test" });
     if (swSolo) rows.push(el("div", { className: "hstat" }, el("b", { textContent: "Calling " + swSolo + " on its own. " }), el("button", { textContent: "Back to the whole swarm", onclick: () => { swSolo = ""; draw(); } })));
-    goal.oninput = () => { swGoal = goal.value; };
+    const hint = el("div", { className: "suggest" }), plain = !swFlow && !swSolo;
+    if (plain) swSuggest(hint);
+    goal.oninput = () => { swGoal = goal.value; if (plain) swSuggest(hint); };
     const who = el("select", {}, el("option", { value: "claude", textContent: "Real agents (Claude Code, uses your plan)" }), el("option", { value: "practice", textContent: "Practice agents (free, scripted, for trying this out)" }));
     who.value = swRunner; who.onchange = () => { swRunner = who.value; };
-    rows.push(goal, el("div", { className: "bar" }, who, el("button", { className: "on", textContent: swFlow ? "Run " + swFlow : swSolo ? "Run " + swSolo : "Deploy the swarm", onclick: () => { swNew = false; swRun = ""; send({ type: "s-start", goal: swGoal, runner: swRunner, solo: swFlow ? "" : swSolo, workflow: swFlow }); } }), sw.isDemo && !swSolo && !swFlow ? el("button", { textContent: "Run the demo (free)", title: "Practice agents add a Clear done function to the demo todo app, hit a bug, fix it and wait for your approval", onclick: () => { swNew = false; swRun = ""; send({ type: "s-start", goal: "Add a clearDone function that removes every ticked todo, with a test", runner: "practice" }); } }) : ""));
+    rows.push(goal, hint, el("div", { className: "bar" }, who, el("button", { className: "on", textContent: swFlow ? "Run " + swFlow : swSolo ? "Run " + swSolo : "Deploy the swarm", onclick: () => { swNew = false; swRun = ""; send({ type: "s-start", goal: swGoal, runner: swRunner, solo: swFlow ? "" : swSolo, workflow: swFlow }); } }), sw.isDemo && !swSolo && !swFlow ? el("button", { textContent: "Run the demo (free)", title: "Practice agents add a Clear done function to the demo todo app, hit a bug, fix it and wait for your approval", onclick: () => { swNew = false; swRun = ""; send({ type: "s-start", goal: "Add a clearDone function that removes every ticked todo, with a test", runner: "practice" }); } }) : ""));
   }
   if (!active) rows.push(el("div", { className: "bar" },
     el("span", { className: "tag", textContent: "Safety and rules:" }),
@@ -540,6 +561,7 @@ function drawSwarm(rows) {
   if (run) {
     rows.push(el("div", { className: "hstat" }, el("b", { className: run.status === "deployed" ? "ok" : ["failed", "gave-up"].indexOf(run.status) >= 0 ? "bad" : run.status === "waiting" ? "warn" : "", textContent: (SW_STATUS[run.status] || run.status) + "  " }), el("span", { textContent: run.goal + (run.runner === "practice" ? "  (practice agents)" : "") })));
     if (run.error) rows.push(el("pre", { textContent: run.error }));
+    if (run.memory) rows.push(el("details", {}, el("summary", { textContent: "What the agents were told about earlier runs" }), el("pre", { textContent: run.memory })));
     if (run.canRetry) rows.push(el("div", { className: "bar" },
       el("button", { className: "on", textContent: "Retry from where it stopped", onclick: () => send({ type: "s-retry", id: run.id }) }),
       el("span", { className: "tag", textContent: "The steps that already finished are kept." })));
@@ -595,6 +617,7 @@ function draw() {
   const skills = data ? (codex ? data.codexSkills : gemini ? data.geminiSkills : cline ? [] : data.skills) : [];
   const list = $("list"); list.replaceChildren();
   if (tab === "swarm") { const sr = []; drawSwarm(sr); return list.append(...sr); }
+  if (loadError && !data) return list.append(el("div", { className: "empty", textContent: "The hub could not read your setup: " + loadError }), el("div", { className: "bar" }, el("button", { textContent: "Try again", onclick: () => { loadError = ""; draw(); send({ type: "load" }); } })));
   if (!data) return list.append(el("div", { className: "empty", textContent: "Reading your agent setup…" }));
   const q = $("q").value.trim().toLowerCase();
   const keep = (...f) => !q || f.join(" ").toLowerCase().includes(q);
@@ -602,6 +625,7 @@ function draw() {
   if (tab === "harness") drawHarness(rows, keep);
   if (tab === "how") drawHow(rows, keep);
   if (tab === "memory") {
+    if (data.memory.loading) rows.push(el("div", { className: "empty", textContent: "Fetching your notes from claude-mem. The other tabs are ready." }));
     if (!data.memory.up) rows.push(el("div", { className: "empty", textContent: "claude-mem is not running. It starts with a Claude Code chat; then press Refresh." }));
     if (data.memory.found) rows.push(el("pre", { textContent: data.memory.found }));
     data.memory.notes.filter((n) => keep(n.title, n.text)).forEach((n) => rows.push(row(n.title, n.text + " · " + when(n.when), n.type, "Use in chat", () => send({ type: "send", text: "Use this earlier note from claude-mem: " + n.title + " (observation #" + n.id + ")." }))));
@@ -647,7 +671,9 @@ window.addEventListener("message", (e) => {
   if (e.data.kind === "swarm-form-done") { swForm = null; swEdit = null; swBusy = false; return draw(); }
   if (e.data.kind === "swarm-draft") { swBusy = false; if (swEdit && e.data.workflow) { swEdit.steps = e.data.workflow.steps; swEdit.name = swEdit.name || e.data.workflow.name; } return draw(); }
   if (e.data.kind === "swarm") { const j = JSON.stringify(e.data); if (j === swJson) return; swJson = j; sw = e.data; if (tab !== "swarm") return; }
-  else if (e.data.kind === "catalog") catalog = e.data; else data = e.data;
+  else if (e.data.kind === "catalog") catalog = e.data;
+  else if (e.data.kind === "load-error") loadError = e.data.message;
+  else { data = e.data; loadError = ""; }
   draw();
 });
 draw(); send({ type: "load" });
@@ -662,15 +688,34 @@ function open(context, deps) {
   const home = os.homedir();
   const cwd = (vscode.workspace.workspaceFolders || [])[0] ? vscode.workspace.workspaceFolders[0].uri.fsPath : null;
 
+  // Nothing waits for the slowest source. What was shown last time is drawn at once, the files on disk follow,
+  // and claude-mem (a network call) fills in its notes whenever it answers.
+  const saved = context.workspaceState, LAST = "zing.hub.last";
+  let loads = 0, last = (saved && saved.get(LAST)) || null;
   const load = async (query) => {
-    const [snap, memory] = await Promise.all([hub.snapshot(home, cwd), hub.memory(home, query)]);
-    const counts = { memory: memory.notes.length + memory.sessions.length, skills: (agentId() === "codex" ? snap.codexSkills : agentId() === "gemini" ? snap.geminiSkills : agentId() === "cline" ? [] : snap.skills).length, chats: snap.chats.length, mcp: snap.mcp.length, beads: (snap.beads || []).length };
-    const harness = trail.snapshot(cwd, home);
-    counts.harness = harness.enabled ? harness.total : 0;
-    const demoPath = demo.defaultDir(home);
-    const how = { files: cwd ? trail.files(cwd, home) : [], timeline: cwd ? trail.timeline(cwd) : [], demoPath, demoExists: fs.existsSync(path.join(demoPath, ".zing", "trail", "trail.jsonl")), isDemo: !!cwd && path.resolve(cwd).toLowerCase() === path.resolve(demoPath).toLowerCase() };
-    counts.how = how.files.filter((f) => f.exists).length;
-    panel.webview.postMessage({ ...snap, harness, how, memory, counts, agent: agentId(), agentLabel: agentLabel() });
+    const mine = ++loads;
+    if (mine === 1 && last && last.agent === agentId()) panel.webview.postMessage(last);
+    try {
+      const asked = hub.memory(home, query);
+      const snap = await hub.snapshot(home, cwd);
+      const counts = { skills: (agentId() === "codex" ? snap.codexSkills : agentId() === "gemini" ? snap.geminiSkills : agentId() === "cline" ? [] : snap.skills).length, chats: snap.chats.length, mcp: snap.mcp.length, beads: (snap.beads || []).length };
+      const harness = trail.snapshot(cwd, home);
+      counts.harness = harness.enabled ? harness.total : 0;
+      const demoPath = demo.defaultDir(home);
+      const how = { files: cwd ? trail.files(cwd, home) : [], timeline: cwd ? trail.timeline(cwd) : [], demoPath, demoExists: fs.existsSync(path.join(demoPath, ".zing", "trail", "trail.jsonl")), isDemo: !!cwd && path.resolve(cwd).toLowerCase() === path.resolve(demoPath).toLowerCase() };
+      counts.how = how.files.filter((f) => f.exists).length;
+      const show = (memory) => {
+        if (mine !== loads) return null; // a newer Refresh or search has taken over
+        const m = { ...snap, harness, how, memory, counts: memory.loading ? counts : { ...counts, memory: memory.notes.length + memory.sessions.length }, agent: agentId(), agentLabel: agentLabel() };
+        panel.webview.postMessage(m);
+        return m;
+      };
+      show((last && last.memory && !query && last.memory) || { loading: true, up: true, notes: [], sessions: [], found: null });
+      const done = show(await asked);
+      if (done && !query) { last = done; if (saved) saved.update(LAST, done); }
+    } catch (err) {
+      if (mine === loads) panel.webview.postMessage({ kind: "load-error", message: String((err && err.message) || err).slice(0, 400) });
+    }
   };
 
   const catalog = async () => {
@@ -714,7 +759,7 @@ function open(context, deps) {
           : m.runner === "claude"
           ? "Seven or more Claude Code agents will run one after another or in parallel, on your signed-in account. This uses your plan's usage. They can read this folder and edit a temporary copy of it; they have no terminal."
           : "Scripted practice agents will run. No model is called and nothing is used from your plan.";
-        const writes = flow ? flow.steps.some((x) => x.type === "build" || x.type === "test") : !solo || ["builder", "bugfixer"].includes(solo.role);
+        const writes = flow ? flow.steps.some((x) => ["build", "team", "test"].includes(x.type)) : !solo || ["builder", "bugfixer"].includes(solo.role);
         if (!(await confirm(flow ? "Run " + flow.name + "?" : solo ? "Run " + solo.name + "?" : "Deploy the agent swarm?", what + (writes ? (gate && gate.command ? " The tests run in a sandbox, with this command: " + gate.command : " No test command is set up, so nothing will be tested.") + " Your files do not change until you press Approve." : ""), solo || flow ? "Run" : "Deploy"))) return;
         swarm.start(cwd, m.goal, m.runner, {}, { home, solo: solo ? solo.name : null, workflow: flow ? flow.name : null });
         return postSwarm();

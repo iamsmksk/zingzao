@@ -88,7 +88,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 function read(root, id) {
   if (!RUN_ID.test(id)) throw new Error("Bad run id.");
   const dir = path.join(root, ".zing", "swarm", id);
-  const r = { id, goal: "", runner: "", status: "starting", error: "", errorKind: "", retryable: false, agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
+  const r = { id, goal: "", runner: "", status: "starting", error: "", errorKind: "", retryable: false, memory: "", agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
   let raw = "";
   try { raw = fs.readFileSync(path.join(dir, "events.jsonl"), "utf8"); } catch (_) {}
   const open = {};
@@ -96,6 +96,7 @@ function read(root, id) {
     let e; try { e = JSON.parse(line); } catch (_) { continue; }
     if (e.type === "run-start") Object.assign(r, { goal: e.goal, runner: e.runner, pid: e.pid, workDir: e.work || "", solo: e.solo || "", workflow: e.workflow || null, started: e.t, status: "running" });
     else if (e.type === "resume") r.pid = e.pid;
+    else if (e.type === "memory") r.memory = e.text;
     else if (e.type === "retry") {
       Object.assign(r, { status: "running", error: "", errorKind: "", retryable: false, approval: null, pid: null });
       r.agents.forEach((a) => { if (a.status === "working") a.status = "stopped"; });

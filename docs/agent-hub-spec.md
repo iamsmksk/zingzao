@@ -641,6 +641,14 @@ A step with `"together": true` joins the group of the step above it (max 3). `wo
 
 **Verified:** 19 tests against the real graph with scripted agents and injected failures, a click-through of the hub page, and one real run: a try-out that ran its own edge cases, then a build with a deliberately missing email address, which asked for it and deployed after the answer (75 s).
 
+### 10.2j Added in 0.43.0: memory between runs, chat-or-swarm suggestion, team builds
+
+- **Memory:** at the start of a run, `earlier_runs()` folds the event logs of up to 8 earlier runs with the same runner into at most 4500 characters (task, how it ended, change requests, answers to agents' questions, try-out verdicts, review objections, failing test output). Runs that failed for infrastructure reasons are skipped. It is written once to the run's `memory.md`, so resume and retry see the same text, and is prepended to agent prompts as background that the task overrides. No model call.
+- **Suggestion:** `extension/whereto.js` is one pure function, rule-based, embedded in the hub page from its own source. It only suggests; nothing is routed automatically.
+- **Team build** (`team`): a read-only call returns a typed `Split` of 1 to 4 parts; each part is built in its own copy, in parallel. Results are merged only when all have finished. A part whose changed files intersect an earlier part's is not merged; it is run again sequentially on the merged tree. Progress is kept in `team-<step>.json`, so a retry reruns only unfinished parts. After a failed test or a change request the step behaves like a single build step and is not re-split. Overlap is detected per file; two parts that are wrong *together* without sharing a file are left to the test and check steps.
+
+**Verified:** 11 tests (scripted agents on the real graph), a click-through of the hub page, and one real run: six files split between two concurrent builders in 25 s, and a later, separate run followed a comment convention the person had stated only in the earlier, rejected run.
+
 ### 10.3 Ideas considered and left out
 
 | Idea | Why left out |

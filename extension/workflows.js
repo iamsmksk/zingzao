@@ -3,8 +3,8 @@
 const fs = require("fs");
 const path = require("path");
 
-const TYPES = ["tryout", "think", "prototype", "build", "test", "check", "ask"];
-const WRITES = ["prototype", "build"];
+const TYPES = ["tryout", "think", "prototype", "build", "team", "test", "check", "ask"];
+const WRITES = ["prototype", "build", "team"];
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const slug = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, "-");
 const dirOf = (root) => path.join(root, ".zing", "workflows");
@@ -105,6 +105,11 @@ const TEMPLATES = [
     s("build", "Write a test that shows the bug, then fix the cause."),
     s("test", ""),
     s("check", "Is the cause fixed, and not just the symptom hidden? Were any tests weakened?"),
+  ] },
+  { name: "big-job", steps: [
+    s("team", "Make the change everywhere it is needed, split between builders. Add or update tests."),
+    s("test", ""),
+    s("check", "Was it done everywhere, the same way, and is nothing that used to work broken?"),
   ] },
   { name: "just-try-an-idea", steps: [
     s("prototype", "Build a quick throwaway prototype of the idea."),

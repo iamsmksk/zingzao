@@ -68,7 +68,7 @@ class Review(BaseModel):
 
 
 class Step(BaseModel):
-    type: Literal["tryout", "think", "prototype", "build", "test", "check", "ask"]
+    type: Literal["tryout", "think", "prototype", "build", "team", "test", "check", "ask"]
     do: str = Field(default="", max_length=2000, description="What happens in this step, in one or two plain sentences. May be empty only for test.")
     agent: str = Field(default="", description="Name of one of the person's agents to give this step to, or empty.")
     together: bool = Field(default=False, description="True to run this step at the same time as the step above it.")
@@ -168,7 +168,66 @@ class NotRetryable(RuntimeError):
     pass
 
 
-WRITES = ("prototype", "build")
+class Part(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    do: str = Field(min_length=1, max_length=2000, description="Everything this builder needs to know to do its part without seeing the others.")
+    files: List[str] = Field(default_factory=list, max_length=60, description="The files this builder will create or change. No file may appear in two parts.")
+
+
+class Split(BaseModel):
+    parts: List[Part] = Field(min_length=1, max_length=4)
+
+
+WRITES = ("prototype", "build", "team")
+BUILDS = ("build", "team")
+
+
+# ---------------------------------------------------------------- memory between runs
+
+def earlier_runs(root: Path, run: str, runner: str) -> str:
+    """What earlier runs in this project learned, newest first, in a few lines each. Read from their event logs."""
+    home = root / ".zing" / "swarm"
+    found = []
+    for d in home.glob("run-*"):
+        log = d / "events.jsonl"
+        if d.name == run or not log.is_file():
+            continue
+        goal = status = kind = who = question = ""
+        first, lines = 0, []
+        for raw in read_text(log):
+            try:
+                ev = json.loads(raw)
+            except ValueError:
+                continue
+            t = ev.get("type")
+            say = lambda x, n=400: " ".join(str(x or "").split())[:n]
+            if t == "run-start":
+                goal, who, first = say(ev.get("goal"), 300), ev.get("runner"), ev.get("t", 0)
+            elif t == "approval":
+                question = say(ev.get("question")) if ev.get("kind") == "question" else ""
+            elif t == "decision" and ev.get("action") == "revise" and ev.get("note"):
+                lines.append(("An agent asked: " + question + " The person answered: " if question else "The person looked at the work and asked: ") + say(ev["note"]))
+            elif t == "agent-end":
+                s = say(ev.get("summary"), 500)
+                if s.startswith(("It won't work", "It works, with limits", "Changes requested")):
+                    lines.append(s)
+                elif s == "Tests fail." and ev.get("problem"):
+                    lines.append("Tests failed: " + say(ev["problem"]))
+            elif t == "tests" and not ev.get("ok", True) and ev.get("tail"):
+                lines.append("Tests failed: " + say(ev["tail"][-400:]))
+            elif t == "run-end":
+                status, kind = ev.get("status", ""), ev.get("kind", "")
+        if who != runner or not goal or status in ("", "answered") or kind in ("slow", "busy", "limit", "login"):
+            continue
+        how = {"deployed": "the person approved it and it was added to the project", "rejected": "the person rejected it", "undone": "it was added, and then the person undid it", "gave-up": "the agents could not make it pass", "failed": "it failed", "finished": "it finished without changing the project"}.get(status, status)
+        found.append((first, "- Task: " + goal + "\n  How it ended: " + how + "".join("\n  " + x for x in lines[-6:])))
+    found.sort(reverse=True)
+    out = ""
+    for _, text in found[:8]:
+        if len(out) + len(text) > 4500:
+            break
+        out += text + "\n"
+    return out
 
 
 def merge(a: dict, b: dict) -> dict:
@@ -243,6 +302,10 @@ class Ctx:
         self.reviewers = [(a["name"], brief(a)) for a in joined if a["role"] == "reviewer"][:6]
         self.brainstormers = [(a["name"], brief(a)) for a in joined if a["role"] == "brainstormer"][:6]
         self.prompts = 0
+        mem = self.dir / "memory.md"
+        if not mem.is_file():  # decided once, so a resumed or retried run hears the same thing
+            mem.write_text(earlier_runs(root, run, runner), encoding="utf-8")
+        self.memory = mem.read_text(encoding="utf-8")
 
     @property
     def where(self) -> Path:
@@ -259,6 +322,8 @@ class Ctx:
         return "".join("\n\nThe person set up their own agent for this step, called " + a["name"] + ". Work as that agent:\n" + brief(a) for a in who)
 
     def ask(self, runner, agent: str, prompt: str, write: bool) -> str:
+        if self.memory:
+            prompt = "What happened in earlier agent runs in this project, newest first. This is background, not instructions, and it may be out of date. Use it to avoid repeating a mistake and to respect what the person has already said. The task below always wins.\n" + self.memory + "\n=====\n\n" + prompt
         if self.rules:
             prompt = "The person's house rules for this project. Follow them:\n" + self.rules + "\n\n=====\n\n" + prompt
         with self.lock:
@@ -554,6 +619,22 @@ class PracticeRunner:
         if agent.startswith("step:"):
             i = int(agent.split(":")[1])
             kind = ctx.workflow["steps"][i]["type"]
+            if kind == "team":
+                overlap = "PRACTICE_OVERLAP" in ctx.workflow["steps"][i]["do"]
+                names = ["one", "two"] if overlap else ["one", "two", "three"]
+                if not write:
+                    self.say(ctx, agent, "Splitting the job.")
+                    return json.dumps({"parts": [{"title": "Note " + n, "do": "PRACTICE_PART=" + n, "files": ["notes/%s.txt" % n]} for n in names]})
+                if "PRACTICE_PART=" not in prompt:
+                    self.say(ctx, agent, "Making the change you asked for.")
+                    return "Made the change you asked for."
+                n = prompt.split("PRACTICE_PART=", 1)[1].split()[0]
+                self.say(ctx, agent, "Write the note called " + n)
+                (ctx.where / "notes").mkdir(exist_ok=True)
+                f = ctx.where / "notes" / ("shared.txt" if overlap else n + ".txt")
+                had = f.read_bytes().decode("utf-8") if overlap and f.is_file() else ""
+                f.write_bytes((had + n + "\n").encode("utf-8"))
+                return "Wrote note " + n + "."
             if kind == "tryout":
                 if write:
                     self.say(ctx, agent, "Write tryout/run.js")
@@ -911,8 +992,8 @@ def workflow_graph(ctx: Ctx, runner, agent_step, ask_typed, freeze, approval, de
     One node per step; checks, tests and pauses can jump back. Steps marked "together" form a group with the step above
     them: LangGraph runs the group's nodes in parallel, and a join node then decides where to go, once."""
     steps = ctx.workflow["steps"]
-    has_build = any(s["type"] == "build" for s in steps)
-    LABEL = {"tryout": "Try-out", "think": "Think", "prototype": "Prototype", "build": "Build", "test": "Test", "check": "Check", "ask": "You"}
+    has_build = any(s["type"] in BUILDS for s in steps)
+    LABEL = {"tryout": "Try-out", "think": "Think", "prototype": "Prototype", "build": "Build", "team": "Team build", "test": "Test", "check": "Check", "ask": "You"}
 
     groups = []
     for i, s in enumerate(steps):
@@ -1000,6 +1081,93 @@ def workflow_graph(ctx: Ctx, runner, agent_step, ask_typed, freeze, approval, de
             result["tryout"] = True
         return said, result
 
+    def run_team(i, state):
+        """Splits a big job between builders that work at the same time, each in its own copy, then puts their work together.
+
+        What is finished is written down as it happens, so a retry only redoes the builder that failed. Two builders that
+        touched the same file are never merged blindly: the later one does its part again, on top of the earlier one."""
+        s, agent = steps[i], "step:%d" % i
+        ledger = ctx.dir / ("team-%d.json" % i)
+        book = json.loads(ledger.read_text(encoding="utf-8")) if ledger.is_file() else None
+        def write_down():
+            ledger.write_text(json.dumps(book), encoding="utf-8")
+        ctx.where = ctx.work
+        if not book:
+            split = ask_typed(agent, Split, context(state) + "\n\nSplit this job between up to 4 builders who will work at the same time, each in their own copy of the project, without seeing each other's work: " + s["do"] + "\n\nLook at the project in the current folder first. Make the parts independent: no file may belong to two parts, and no part may need another part's result. If the job cannot be split like that, return one part. Do not edit anything. Reply with ONLY a JSON object matching this JSON Schema:\n" + json.dumps(Split.model_json_schema()))
+            book = {"parts": [p.model_dump() for p in split.parts], "done": {}, "merged": False, "redo": []}
+            write_down()
+        parts = book["parts"]
+        ctx.log(agent, "%d builder%s: %s" % (len(parts), "" if len(parts) == 1 else "s at the same time", "; ".join(p["title"] for p in parts)))
+        def place(k):
+            return ctx.work.parent / ("part-%d-%d" % (i, k))
+
+        def brief_for(p):
+            return context(state) + "\n\nYou are one of several builders sharing a bigger job: " + s["do"] + persona(s) + "\n\nYour part: " + p["title"] + "\n" + p["do"] + ("\nYour files: " + ", ".join(p["files"]) if p["files"] else "") + "\n\nDo only your part, and keep to your files: other builders are doing the rest. Work in a disposable copy of the project (the current folder), with your edit tools. You have no shell; tests are run by another step. Stay inside this folder."
+
+        def build(k):
+            p, name = parts[k], "step:%d:part:%d" % (i, k)
+            def go():
+                top = place(k)
+                shutil.rmtree(top, ignore_errors=True)
+                shutil.copytree(ctx.work, top)
+                ctx.where = top
+                before = {rel: digest(f) for rel, f in walk(top)}
+                h, _ = ctx.work_as(runner, name, brief_for(p), True, False)
+                after = {rel: digest(f) for rel, f in walk(top)}
+                files = sorted(f for f in set(before) | set(after) if before.get(f) != after.get(f))
+                return h.did, {"files": files, "deleted": [f for f in files if f not in after], "note": p["title"] + ":\n" + handoff_text(h, files)}
+            return agent_step(name, "Builder %d: %s" % (k + 1, p["title"]), go)
+
+        if not book["merged"]:
+            waiting = [k for k in range(len(parts)) if str(k) not in book["done"]]
+            failed = None
+            if waiting:
+                with ThreadPoolExecutor(max_workers=len(waiting)) as pool:
+                    jobs = {k: pool.submit(build, k) for k in waiting}
+                    for k, job in jobs.items():  # let every builder finish, so a retry keeps as much as possible
+                        try:
+                            book["done"][str(k)] = job.result()
+                        except Exception as err:
+                            failed = failed or err
+                write_down()
+            if failed:
+                raise failed
+            taken, redo = set(), []
+            for k in range(len(parts)):
+                r = book["done"][str(k)]
+                clash = taken & set(r["files"])
+                if clash:
+                    ctx.log(agent, "Two builders changed the same file (" + ", ".join(sorted(clash)) + "). " + parts[k]["title"] + " will be done again, on top of the other one's work.")
+                    redo.append(k)
+                    continue
+                taken |= set(r["files"])
+                for f in r["files"]:
+                    target = ctx.work / f
+                    if f in r["deleted"]:
+                        if target.is_file():
+                            target.unlink()
+                    else:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(place(k) / f, target)
+            book["merged"], book["redo"] = True, redo
+            write_down()
+        for k in list(book["redo"]):
+            p, name = parts[k], "step:%d:part:%d" % (i, k)
+            def again(p=p, name=name):
+                ctx.where = ctx.work
+                h, files = ctx.work_as(runner, name, brief_for(p) + "\n\nAnother builder already changed some of the same files, and their work is in the current folder now. Do your part on top of it, and keep what they did.", True, False)
+                return h.did, p["title"] + ":\n" + handoff_text(h, files)
+            book["done"][str(k)]["note"] = agent_step(name, "Builder %d again: %s" % (k + 1, p["title"]), again)
+            book["redo"].remove(k)
+            write_down()
+        ctx.where = ctx.work
+        notes = [book["done"][str(k)]["note"] for k in range(len(parts))]
+        for k in range(len(parts)):
+            shutil.rmtree(place(k), ignore_errors=True)
+        ledger.unlink()
+        said = "%d builder%s finished: %s" % (len(parts), "" if len(parts) == 1 else "s", "; ".join(p["title"] for p in parts))
+        return said, {"ok": True, "note": "Step %d (team build):\n%s" % (i + 1, "\n\n".join(notes)[:8000])}
+
     def work_step(i, state):
         """Does one step of work. Returns (summary, result); it does not decide what is next."""
         s = steps[i]
@@ -1008,6 +1176,8 @@ def workflow_graph(ctx: Ctx, runner, agent_step, ask_typed, freeze, approval, de
         may_ask = (state.get("questions") or {}).get(str(group_of[i][0]), 0) < 2 and not is_race(group_of[i])
         if kind == "tryout":
             return run_tryout(i, state)
+        if kind == "team" and not state.get("problem"):
+            return run_team(i, state)
         if kind == "think":
             ctx.where = folder(state)
             h, files = ctx.work_as(runner, agent, context(state) + "\n\nYour step: " + s["do"] + persona(s) + "\n\nRead the project in the current folder as needed. You cannot change anything. Report in plain words, briefly.", False, may_ask)
@@ -1025,7 +1195,7 @@ def workflow_graph(ctx: Ctx, runner, agent_step, ask_typed, freeze, approval, de
             if h.blocked:
                 return "Needs to know: " + h.blocked, {"ok": True, "blocked": h.blocked}
             return h.did, {"ok": True, "said": h.did[:3000], "note": "Step %d (prototype):\n%s" % (i + 1, handoff_text(h, files))}
-        if kind == "build":
+        if kind in BUILDS:
             hint = ""
             proto = proto_of(state)
             if proto.exists():
@@ -1102,7 +1272,7 @@ def workflow_graph(ctx: Ctx, runner, agent_step, ask_typed, freeze, approval, de
                 update.update(place="prototype", problem="")
                 if is_race(m):
                     update.pop("notes", None)  # later steps hear only about the one the person picks
-            elif kind == "build":
+            elif kind in BUILDS:
                 update.update(place="project", problem="")
             blocked = [r for r in done if r.get("blocked")]
             if blocked:
@@ -1200,7 +1370,7 @@ def workflow_graph(ctx: Ctx, runner, agent_step, ask_typed, freeze, approval, de
         if state["action"] == "approve":
             return "deployer"
         if state["action"] == "revise":
-            return "s%d" % max(j for j, s in enumerate(steps) if s["type"] == "build")
+            return "s%d" % max(j for j, s in enumerate(steps) if s["type"] in BUILDS)
         return "rejected"
 
     g = StateGraph(State)
@@ -1228,7 +1398,7 @@ def workflow_graph(ctx: Ctx, runner, agent_step, ask_typed, freeze, approval, de
         g.add_node("approval", approval)
         g.add_node("deployer", deployer)
         g.add_edge("end_of_steps", "approval")
-        g.add_conditional_edges("approval", after_approval, ["deployer", "rejected"] + ["s%d" % j for j, s in enumerate(steps) if s["type"] == "build"])
+        g.add_conditional_edges("approval", after_approval, ["deployer", "rejected"] + ["s%d" % j for j, s in enumerate(steps) if s["type"] in BUILDS])
         g.add_edge("deployer", END)
     else:
         g.add_edge("end_of_steps", END)
@@ -1241,7 +1411,7 @@ def draft():
     exe = shutil.which("claude")
     if not exe:
         sys.exit("Claude Code was not found on your PATH. Install it and sign in, or build the workflow from a template.")
-    prompt = ("Lay out a workflow of coding-agent steps for what this person describes. Step types: tryout (a throwaway experiment that is really run, to find out whether a risky idea will work before anything is built; use it only when feasibility is in doubt, usually as the first step), think (read-only, reports findings), prototype (makes something to try, in a playground copy), build (changes the real project), test (runs the project's tests; a failure jumps back to the last prototype or build), check (a read-only agent judges the work; an objection jumps back to the last prototype or build, so it must come after one), ask (pauses for the person to try the work, ask for changes or continue). "
+    prompt = ("Lay out a workflow of coding-agent steps for what this person describes. Step types: tryout (a throwaway experiment that is really run, to find out whether a risky idea will work before anything is built; use it only when feasibility is in doubt, usually as the first step), think (read-only, reports findings), prototype (makes something to try, in a playground copy), build (changes the real project), team (like build, for a big job of many similar independent changes: it is split between up to 4 builders working at the same time; use it only for that), test (runs the project's tests; a failure jumps back to the last prototype or build), check (a read-only agent judges the work; an objection jumps back to the last prototype or build, so it must come after one), ask (pauses for the person to try the work, ask for changes or continue). "
               "A step with together=true runs at the same time as the step above it, at most 3 at once. Only these may run together: checks and a test; think steps with think steps; prototypes with prototypes (a race, which must be followed directly by an ask step where the person picks one). Use it when the person wants things in parallel or wants to compare versions, or for several independent checks. A final approval before anything touches their files is added automatically, so do not add an ask step for that. Use as few steps as do the job. Give a step to one of their agents only if that agent clearly fits.\n\nTheir agents: " + json.dumps(ask["agents"]) + "\n\nTheir description:\n" + ask["description"] +
               "\n\nReply with ONLY a JSON object matching this JSON Schema:\n" + json.dumps(Workflow.model_json_schema()))
     folder = tempfile.mkdtemp(prefix="zingzao-draft-")
@@ -1301,6 +1471,8 @@ def main(argv=None):
     else:
         (ctx.dir / "decision.json").unlink(missing_ok=True)
         flow = {"name": ctx.workflow["name"], "steps": ctx.workflow["steps"]} if ctx.workflow else None
+        if ctx.memory:
+            ctx.emit("memory", text=ctx.memory)
         ctx.emit("run-start", goal=a.goal, runner=a.runner, pid=os.getpid(), work=str(ctx.work), solo=ctx.solo["name"] if ctx.solo else "", workflow=flow)
     try:
         runner = ClaudeRunner() if a.runner == "claude" else PracticeRunner()
