@@ -2,44 +2,44 @@
 
 Newest first. Full details; the index is in TRAIL.md.
 
-### CLM-0006 · 2026-12-16T07:48:16+05:30 · reviewer
+### CLM-0006 · 2026-12-16T09:57:07+05:30 · reviewer
 **reviewer takes IMP-0003 (review)**
 
 Refs: IMP-0003
 
-hash: `1bab04e12eb7`
+hash: `ea74e092e05a`
 
-### CLM-0005 · 2026-12-16T07:48:16+05:30 · reviewer
+### CLM-0005 · 2026-12-16T09:57:07+05:30 · reviewer
 **reviewer takes IMP-0002 (review)**
 
 Refs: IMP-0002
 
-hash: `aff27839dbca`
+hash: `84b9305313b3`
 
-### CLM-0004 · 2026-12-16T07:48:13+05:30 · builder
+### CLM-0004 · 2026-12-16T09:57:05+05:30 · builder
 **builder takes SPC-0004 (build)**
 
 Refs: SPC-0004
 
-hash: `f1797ce0b23a`
+hash: `2eefcc457445`
 
-### CLM-0003 · 2026-12-16T07:48:13+05:30 · builder
+### CLM-0003 · 2026-12-16T09:57:05+05:30 · builder
 **builder takes SPC-0003 (build)**
 
 Refs: SPC-0003
 
-hash: `a40e98992abd`
+hash: `182660f94111`
 
-### CLM-0002 · 2026-12-16T07:48:13+05:30 · builder
+### CLM-0002 · 2026-12-16T09:57:05+05:30 · builder
 **builder takes SPC-0002 (build)**
 
 Refs: SPC-0002
 
-hash: `722b83ae1e0b`
+hash: `d3577b003c19`
 
-### CLM-0001 · 2026-12-16T07:48:13+05:30 · builder
+### CLM-0001 · 2026-12-16T09:57:05+05:30 · builder
 **builder takes SPC-0001 (build)**
 
 Refs: SPC-0001
 
-hash: `73374bf2d6b4`
+hash: `45d58d226a8f`

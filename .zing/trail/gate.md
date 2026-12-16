@@ -2,15 +2,15 @@
 
 Newest first. Full details; the index is in TRAIL.md.
 
-### GATE-0002 · 2026-12-16T07:48:15+05:30 · builder
+### GATE-0002 · 2026-12-16T09:57:06+05:30 · builder
 **Tests: passed**
 
 Command: node --test
 
-✔ add puts a new todo at the end with the next id (1.7418ms)
-✔ add ignores empty text (0.2011ms)
-✔ toggle flips done and flips it back (0.2901ms)
-✔ remove drops only that todo (0.2194ms)
+✔ add puts a new todo at the end with the next id (3.1472ms)
+✔ add ignores empty text (0.2742ms)
+✔ toggle flips done and flips it back (0.2482ms)
+✔ remove drops only that todo (0.184ms)
 ℹ tests 4
 ℹ suites 0
 ℹ pass 4
@@ -18,11 +18,11 @@ Command: node --test
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 115.3416
+ℹ duration_ms 129.7252
 
-hash: `c1f7e43008fe`
+hash: `11e17faa972d`
 
-### GATE-0001 · 2026-12-16T07:48:14+05:30 · builder
+### GATE-0001 · 2026-12-16T09:57:06+05:30 · builder
 **Tests: FAILED (exit 1)**
 
 Command: node --test
@@ -40,4 +40,4 @@ Command: node --test
     diff: 'simple'
   }
 
-hash: `e0de2bcdcc94`
+hash: `fa32e790400f`

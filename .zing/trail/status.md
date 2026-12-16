@@ -2,58 +2,58 @@
 
 Newest first. Full details; the index is in TRAIL.md.
 
-### STA-0008 · 2026-12-16T07:48:16+05:30 · reviewer
+### STA-0008 · 2026-12-16T09:57:07+05:30 · reviewer
 **CLM-0006 is now released**
 
 reviewed
 
-hash: `cc1bd54a079e`
+hash: `1c63e9737ff1`
 
-### STA-0007 · 2026-12-16T07:48:16+05:30 · reviewer
+### STA-0007 · 2026-12-16T09:57:07+05:30 · reviewer
 **CLM-0005 is now released**
 
 reviewed
 
-hash: `307f3eb1ceac`
+hash: `ea99895095d7`
 
-### STA-0006 · 2026-12-16T07:48:16+05:30 · builder
+### STA-0006 · 2026-12-16T09:57:07+05:30 · builder
 **CLM-0004 is now released**
 
 built and handed over
 
-hash: `0e0c8c3a4754`
+hash: `b9329b576d54`
 
-### STA-0005 · 2026-12-16T07:48:15+05:30 · builder
+### STA-0005 · 2026-12-16T09:57:07+05:30 · builder
 **CLM-0003 is now released**
 
 built and handed over
 
-hash: `e6fe37d5136b`
+hash: `d34d0aa42441`
 
-### STA-0004 · 2026-12-16T07:48:15+05:30 · builder
+### STA-0004 · 2026-12-16T09:57:07+05:30 · builder
 **CLM-0002 is now released**
 
 built and handed over
 
-hash: `4b58b02a7a6a`
+hash: `5b1983f6df96`
 
-### STA-0003 · 2026-12-16T07:48:15+05:30 · builder
+### STA-0003 · 2026-12-16T09:57:07+05:30 · builder
 **CLM-0001 is now released**
 
 built and handed over
 
-hash: `60789175ec52`
+hash: `607cb5347037`
 
-### STA-0002 · 2026-12-16T07:48:15+05:30 · demo
+### STA-0002 · 2026-12-16T09:57:06+05:30 · demo
 **BUG-0001 is now fixed**
 
 GATE-0002 passes
 
-hash: `739320b82fd2`
+hash: `976893883377`
 
-### STA-0001 · 2026-12-16T07:48:14+05:30 · you
+### STA-0001 · 2026-12-16T09:57:05+05:30 · you
 **QST-0001 is now answered**
 
 DEC-0002
 
-hash: `1a6a76e5b7b9`
+hash: `b0ca77202f91`

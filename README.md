@@ -63,3 +63,19 @@ The four spec parts are *plan items* with contracts. Run `node .zing/trail.js pl
 4. When the **You** box turns yellow, read the changes and press **Approve and deploy**, or **Reject**, or type something in the box and press **Ask for changes** to send the agents round again. Nothing in this folder changes before you approve.
 
 The demo agents are scripted (the file edits and test runs are real, their words are not) so it costs nothing. For real ones, type a goal, keep **Real agents (Claude Code)** selected and press **Deploy the swarm**. For example: *Add a countOpen function that returns how many todos are not ticked, with a test.*
+
+## Keep your files safe
+
+In the **Agent swarm** tab there are three buttons next to *Safety and rules*: **Protected files** (what the agents may never see) and **House rules** (what every agent must follow). After you approve a run, **Undo this run** puts your files back.
+
+## Make your own agent
+
+In the **Agent swarm** tab, scroll to **My agents** and press **New agent**. Give it a name and a job, tick a skill or two, and save. Press **Run** to call it on its own, or **Join the swarm** to have it take part in every run.
+
+## Make your own workflow
+
+In the **Agent swarm** tab, scroll to **Workflows**, press **New workflow**, then **prototype then integrate** and **Save workflow**. Press **Run**, type an idea (for example *a button that clears all ticked todos*), choose **Practice agents** to try it free, and run it. It will stop twice for you: once to try the prototype, once to approve the finished work.
+
+### Try a race
+
+In **New workflow** choose **race two ideas**, save it and run it with **Practice agents**. Two prototypes are made at the same time and you pick one. At the end the tests and two checks run at the same time.
