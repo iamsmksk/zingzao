@@ -5,6 +5,7 @@ const os = require("os");
 const hub = require("./hub");
 const suggest = require("./whereto");
 const beads = require("./beads");
+const queue = require("./queue");
 const kanban = require("./kanban");
 const trail = require("./trail");
 const demo = require("./demo");
@@ -51,6 +52,12 @@ svg .sub{opacity:.65;font-size:10px}
 .shots{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}.shots figure{margin:0;flex:1 1 240px}.shots img{width:100%;border:1px solid #8884;border-radius:6px;background:#fff}.shots figcaption{opacity:.8;margin-bottom:3px}
 .alarm{border:1px solid #7A3B40;background:#2D1618;color:#f0e6e6;border-radius:8px;padding:8px 10px;margin:6px 0}
 .idea{border:1px solid #8883;border-radius:8px;padding:10px;margin:8px 0}.idea textarea,.idea input{width:100%;box-sizing:border-box;margin:6px 0}.idea .q{margin-top:10px}.idea .t{display:flex;gap:6px;align-items:center}
+.kan .tk progress{width:100%;height:6px;accent-color:#3794ff}.kan .tk img{width:100%;border-radius:4px;background:#fff;border:1px solid #8884}
+.kan .tk .why{color:#e08b90}.kan .tk .sum{opacity:.85;font-size:.9em;max-height:6.5em;overflow:auto}
+.kan .tk input[type=checkbox],.kan .tk input[type=radio]{width:auto;min-width:0;max-width:none;flex:none;margin:2px 0 0;padding:0}
+.kan .tk .bdpick{display:flex;flex-direction:column;gap:6px;border-top:1px solid #8883;padding-top:6px}.kan .tk .bdpick label{display:flex;gap:6px;align-items:flex-start;text-align:left}.kan .tk .bdpick label small{display:block}
+.kan .tk textarea,.kan .tk select{width:100%;box-sizing:border-box}.kan .tk .tick{display:flex;gap:6px;align-items:center;font-size:.85em;opacity:.85}
+.qbar{border:1px solid #8883;border-radius:8px;padding:8px 10px;margin:8px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .kan .col.waiting .tk{border-color:#e6a700}.kan .col.doing .tk{border-color:#3794ff}.kan .col.done .tk{background:#142D24;border-color:#39775A;color:#e6f0ea}.kan .col.blocked .tk{border-style:dashed;opacity:.8}
 .versions{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}.versions .card{margin:6px 0;border-color:var(--vscode-panel-border,#555)}.versions .card.here{border-color:#39775A}.versions .big{font-size:15px}
 .try{border-color:#39775A}.try select{margin:4px 6px 0 0}
@@ -391,6 +398,93 @@ function drawIdea() {
   }
   return box;
 }
+let bdPick = null, bdTicks = [], bdAsk = {};
+function bdPicker(x) {
+  const p = bdPick, box = el("div", { className: "bdpick" });
+  const opt = (mode, label, about, extra) => {
+    const r = el("input", { type: "radio", name: "who", checked: p.mode === mode });
+    r.onchange = () => { p.mode = mode; draw(); };
+    box.append(el("label", {}, r, el("span", {}, el("b", { textContent: label }), el("small", { textContent: about ? "  " + about : "" }))));
+    if (extra && p.mode === mode) box.append(extra);
+  };
+  const choose = (key, names) => {
+    if (names.indexOf(p[key]) < 0) p[key] = names[0];
+    const s = el("select", {}, ...names.map((n) => el("option", { value: n, textContent: n })));
+    s.value = p[key];
+    s.onchange = () => { p[key] = s.value; };
+    return s;
+  };
+  box.append(el("b", { textContent: "Who should do this?" }));
+  opt("auto", "Let ZingZao pick", (x.pick.mode === "quick" ? "Short team: " : "Full team: ") + x.pick.why);
+  opt("team", "Full team", "brainstorm, plan, build, test, review");
+  opt("quick", "Short team", "build, test, review");
+  if ((bdata.agents || []).length) opt("agent", "One of my agents", "", choose("agent", bdata.agents));
+  if ((bdata.workflows || []).length) opt("workflow", "One of my workflows", "", choose("workflow", bdata.workflows));
+  const note = el("textarea", { value: p.note, rows: 2, placeholder: x.failed ? "What should they do differently this time?" : "Anything they should know? For example: keep it simple, don't touch the colours" });
+  note.oninput = () => { p.note = note.value; };
+  box.append(note, el("div", { className: "bar" },
+    el("button", { className: "on", textContent: "Start", onclick: () => { send({ type: "h-give", id: x.id, stay: true, how: { mode: p.mode === "auto" ? x.pick.mode : p.mode, agent: p.agent, workflow: p.workflow, note: p.note } }); } }),
+    el("button", { textContent: "Cancel", onclick: () => { bdPick = null; draw(); } })));
+  return box;
+}
+function bdCard(c, x) {
+  const t = el("div", { className: "tk" }, el("span", { textContent: x.title }), el("small", { textContent: x.kind + " · " + x.id + (x.note ? " · " + x.note : "") }));
+  const see = (label, on) => el("button", { className: on ? "on" : "", textContent: label, onclick: () => { tab = "swarm"; swNew = false; swRun = x.run; draw(); } });
+  if (x.cost) t.append(el("small", { textContent: x.cost }));
+  if (x.failed) t.append(el("small", { className: "why", textContent: x.failed }));
+  if (x.progress) t.append(el("progress", { max: 100, value: x.progress.pct }), el("b", { textContent: x.progress.pct + "%" }), el("small", { textContent: x.progress.label }),
+    el("small", {}, el("span", { textContent: "step " + x.progress.step + " of " + x.progress.of }), x.progress.since ? el("span", { className: "since", textContent: "" }) : ""), see("Watch"));
+  if (x.progress && x.progress.since) t.querySelector(".since").dataset.since = x.progress.since;
+  if (x.review) {
+    const v = x.review;
+    if (v.image) t.append(el("img", { src: v.image, alt: "What it looks like: " + x.title }));
+    if (v.summary) t.append(el("div", { className: "sum", textContent: v.summary }));
+    v.warns.forEach((w) => t.append(el("small", { className: "why", textContent: w })));
+    t.append(el("small", { textContent: v.files + (v.files === 1 ? " file will change" : " files will change") }));
+    t.append(el("button", { className: "on", textContent: v.approve, onclick: () => send({ type: "s-decide", id: x.run, action: "approve" }) }));
+    if (bdAsk[x.run] === undefined) t.append(el("button", { textContent: "Ask for changes", onclick: () => { bdAsk[x.run] = ""; draw(); } }));
+    else {
+      const a = el("textarea", { value: bdAsk[x.run], rows: 2, placeholder: "What should they change?" });
+      a.oninput = () => { bdAsk[x.run] = a.value; };
+      t.append(a, el("button", { textContent: "Send it back", onclick: () => { const note = (bdAsk[x.run] || "").trim(); if (!note) return; delete bdAsk[x.run]; send({ type: "s-decide", id: x.run, action: "revise", note }); draw(); } }),
+        el("button", { textContent: "Cancel", onclick: () => { delete bdAsk[x.run]; draw(); } }));
+    }
+    t.append(see("See everything"));
+  } else if (x.run && !x.progress && !x.give) t.append(see("Look and decide", true));
+  if (x.give) {
+    if (bdPick && bdPick.id === x.id) t.append(bdPicker(x));
+    else {
+      t.append(el("button", { className: "on", textContent: x.failed ? "Try again differently" : "Give to agents", onclick: () => { bdPick = { id: x.id, mode: "auto", agent: "", workflow: "", note: "" }; draw(); } }));
+      if (x.failed && x.run) t.append(see("See what happened"));
+      if (x.kind !== "plan") t.append(el("button", { textContent: "I did it", onclick: () => send({ type: "b-done", id: x.id, kind: x.kind }) }));
+      if (!bdata.queue) {
+        const n = bdTicks.indexOf(x.id), box = el("input", { type: "checkbox", checked: n >= 0 });
+        box.onchange = () => { bdTicks = bdTicks.filter((i) => i !== x.id); if (box.checked) bdTicks.push(x.id); draw(); };
+        t.append(el("label", { className: "tick" }, box, el("span", { textContent: n >= 0 ? "number " + (n + 1) + " in the queue" : "add to a queue" })));
+      }
+    }
+  }
+  return t;
+}
+function bdQueue() {
+  const q = bdata.queue;
+  if (q) return el("div", { className: "qbar" },
+    el("b", { textContent: "Queue: " + q.items.length + (q.items.length === 1 ? " task left." : " tasks left.") }),
+    el("span", { className: q.paused ? "warn" : "", textContent: q.paused || "One at a time. The next starts when you approve the last." }),
+    ...(q.paused ? [el("button", { className: "on", textContent: "Carry on", onclick: () => send({ type: "b-queue-resume" }) })] : []),
+    el("button", { textContent: "Cancel the queue", onclick: () => send({ type: "b-queue-clear" }) }));
+  if (!bdTicks.length) return "";
+  return el("div", { className: "qbar" },
+    el("b", { textContent: bdTicks.length + (bdTicks.length === 1 ? " task ticked." : " tasks ticked.") }),
+    el("button", { className: "on", textContent: "Do these in order", onclick: () => send({ type: "b-queue", ids: bdTicks }) }),
+    el("button", { textContent: "Clear", onclick: () => { bdTicks = []; draw(); } }));
+}
+setInterval(() => {
+  document.querySelectorAll(".since[data-since]").forEach((s) => {
+    const n = Math.max(0, Math.round(Date.now() / 1000 - s.dataset.since));
+    s.textContent = " · " + (n < 60 ? n + "s" : Math.floor(n / 60) + "m " + (n % 60) + "s");
+  });
+}, 1000);
 function drawBoard(rows) {
   if (!bdata) { rows.push(el("div", { className: "empty", textContent: "Reading your tasks…" })); return; }
   if (!bdata.folder) { rows.push(el("div", { className: "empty", textContent: "Open a folder first (File > Open Folder)." })); return; }
@@ -412,17 +506,12 @@ function drawBoard(rows) {
     after.onchange = () => { bdForm.after = after.value; };
   }
   rows.push(el("div", { className: "bar" }, title, text, after, el("button", { className: "on", textContent: bdata.beads ? "Add task" : "Add bug", onclick: () => { if (bdForm.title.trim()) send({ type: "b-add", title: bdForm.title, text: bdForm.text, after: bdata.beads ? bdForm.after : "" }); } })));
+  rows.push(bdQueue());
   const q = $("q").value.trim().toLowerCase();
   rows.push(el("div", { className: "kan" }, ...bdata.columns.map((c) => {
     const cards = c.cards.filter((x) => !q || (x.id + " " + x.title + " " + x.kind).toLowerCase().includes(q));
     return el("div", { className: "col " + c.id }, el("b", { textContent: c.title + (cards.length ? "  " + cards.length : "") }),
-      ...cards.map((x) => {
-        const t = el("div", { className: "tk" }, el("span", { textContent: x.title }), el("small", { textContent: x.kind + " · " + x.id + (x.note ? " · " + x.note : "") }));
-        if (x.give) t.append(el("button", { className: "on", textContent: "Give to agents", onclick: () => send({ type: "h-give", id: x.id }) }));
-        if (x.run) t.append(el("button", { className: c.id === "waiting" ? "on" : "", textContent: c.id === "waiting" ? "Look and decide" : "Watch", onclick: () => { tab = "swarm"; swNew = false; swRun = x.run; draw(); } }));
-        if (x.give && x.kind !== "plan") t.append(el("button", { textContent: "I did it", onclick: () => send({ type: "b-done", id: x.id, kind: x.kind }) }));
-        return t;
-      }));
+      ...cards.map((x) => bdCard(c, x)));
   })));
   const flip = (key, label, about) => {
     const box = el("input", { type: "checkbox", checked: bdata.settings[key] === true });
@@ -854,7 +943,8 @@ $("search").onclick = () => { data = null; draw(); send({ type: "load", query: $
 $("connect").onclick = () => send({ type: "connect" });
 $("viewer").onclick = () => send({ type: "viewer" });
 window.addEventListener("message", (e) => {
-  if (e.data.kind === "board") { const j = JSON.stringify(e.data); if (j === bdJson) return; bdJson = j; bdata = e.data; if (tab !== "board") return; return draw(); }
+  if (e.data.kind === "board") { const j = JSON.stringify(e.data); if (j === bdJson) return; bdJson = j; bdata = e.data; if (tab !== "board") return; const a = document.activeElement; if (a && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && a.type !== "checkbox" && a.type !== "radio")) && $("list").contains(a)) return; return draw(); }
+  if (e.data.kind === "board-given") { bdPick = null; bdTicks = []; if (tab === "board") draw(); return; }
   if (e.data.kind === "board-added") { bdForm = { title: "", text: "", after: "" }; return; }
   if (e.data.kind === "grill") {
     const d = e.data;
@@ -942,13 +1032,17 @@ function open(context, deps) {
       if (m.beads) { try { tasks = beads.list(cwd); } catch (e) { m.error = e.message; } }
       let h = {}; try { if (trail.config(cwd)) h = trail.snapshot(cwd, home); } catch (_) {}
       m.columns = kanban.columns({ work: h.work, plan: h.plan, claims: h.claims, runs: swarm.list(cwd), beads: tasks });
+      m.agents = myagents.list(cwd).filter((a) => ["builder", "bugfixer"].includes(a.role)).map((a) => a.name);
+      m.workflows = workflows.list(cwd).map((w) => w.name);
+      m.queue = queue.get(cwd);
     }
     panel.webview.postMessage(m);
   };
-  let runsWere = "";
+  let runsWere = "", wantTab = "";
+  panel.zingGoto = (t) => { wantTab = t; panel.webview.postMessage({ kind: "goto", tab: t }); };
   const postSwarm = () => {
-    if (cwd) { try { swarm.settle(cwd); } catch (_) {} }
-    const now = cwd ? JSON.stringify(swarm.list(cwd).map((r) => [r.id, r.status, r.ticket])) : "";
+    if (cwd) { try { swarm.settle(cwd); if (vscode.workspace.isTrusted !== false) queue.tick(cwd, queue.deps(home)); } catch (_) {} }
+    const now = cwd ? JSON.stringify([queue.get(cwd), swarm.list(cwd).map((r) => [r.id, r.status, r.ticket, r.agents.map((a) => a.agent + a.status).join()])]) : "";
     if (now !== runsWere) { runsWere = now; postBoard(); }
     const demoPath = demo.defaultDir(home);
     panel.webview.postMessage({ kind: "swarm", folder: !!cwd, ready: swarm.ready(), runs: cwd ? swarm.list(cwd) : [], agents: cwd ? myagents.list(cwd) : [], workflows: cwd ? workflows.list(cwd) : [], templates: workflows.TEMPLATES, isDemo: !!cwd && path.resolve(cwd).toLowerCase() === path.resolve(demoPath).toLowerCase() });
@@ -956,7 +1050,20 @@ function open(context, deps) {
 
   panel.webview.onDidReceiveMessage(async (m) => {
     try {
+      if (wantTab) { panel.webview.postMessage({ kind: "goto", tab: wantTab }); wantTab = ""; }
       if (m.type === "s-poll") return postSwarm();
+      if (m.type === "b-queue" && cwd && Array.isArray(m.ids) && m.ids.length) {
+        if (vscode.workspace.isTrusted === false) return vscode.window.showInformationMessage("ZingZao: trust this folder first. The swarm runs agents and this folder's test command.");
+        if (!swarm.ready()) return vscode.window.showInformationMessage("ZingZao: open the Agent swarm tab and press Set up LangGraph first.");
+        const pick = await vscode.window.showWarningMessage("Do these " + m.ids.length + " tasks in order?", { modal: true, detail: "The agents take them one at a time. Each one stops and waits for your approval, and the next starts only after you approve. If you turn one down or it doesn't work out, the queue stops.\n\nReal agents are Claude Code and use your plan. Practice agents are free and scripted." }, "Real agents", "Practice agents");
+        if (pick !== "Real agents" && pick !== "Practice agents") return;
+        queue.set(cwd, m.ids.filter((x) => typeof x === "string"), pick === "Real agents" ? "claude" : "practice");
+        panel.webview.postMessage({ kind: "board-given" });
+        postSwarm();
+        return postBoard();
+      }
+      if (m.type === "b-queue-resume" && cwd) { queue.resume(cwd); postSwarm(); return postBoard(); }
+      if (m.type === "b-queue-clear" && cwd) { queue.clear(cwd); return postBoard(); }
       if (m.type === "b-load") return postBoard();
       if (m.type === "b-setting" && ["waitWhenBusy", "testsOneAtATime"].includes(m.key)) {
         fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
@@ -1182,11 +1289,18 @@ function open(context, deps) {
         let e = trail.get(cwd, m.id);
         if (!e && beads.enabled(cwd)) e = beads.list(cwd).find((b) => b.id === m.id) || null;
         if (!e) return;
-        const pick = await vscode.window.showWarningMessage("Give " + e.id + " to the agents?", { modal: true, detail: e.title + "\n\nThey claim it, work on it in a copy of this folder, and ask you before anything changes. If you approve, it is marked done. If you reject, it goes back in the list.\n\nReal agents are Claude Code and use your plan. Practice agents are free and scripted." }, "Real agents", "Practice agents");
+        const how = m.how && typeof m.how === "object" ? m.how : {}, opts = { home };
+        if (how.mode === "quick") opts.quick = true;
+        else if (how.mode === "agent" && typeof how.agent === "string" && how.agent) opts.solo = how.agent;
+        else if (how.mode === "workflow" && typeof how.workflow === "string" && how.workflow) opts.workflow = how.workflow;
+        if (typeof how.note === "string") opts.note = how.note;
+        const whom = opts.solo ? "Your agent " + opts.solo + " does it." : opts.workflow ? "Your workflow " + opts.workflow + " does it." : opts.quick ? "The short team does it: builder, your tests, reviewer." : "The full team does it.";
+        const pick = await vscode.window.showWarningMessage("Give " + e.id + " to the agents?", { modal: true, detail: e.title + "\n\n" + whom + " They claim it, work on it in a copy of this folder, and ask you before anything changes. If you approve, it is marked done. If you reject, it goes back in the list.\n\nReal agents are Claude Code and use your plan. Practice agents are free and scripted." }, "Real agents", "Practice agents");
         if (pick !== "Real agents" && pick !== "Practice agents") return;
-        const s = swarm.give(cwd, e.id, pick === "Real agents" ? "claude" : "practice", {}, { home });
+        const s = swarm.give(cwd, e.id, pick === "Real agents" ? "claude" : "practice", {}, opts);
         postSwarm();
-        panel.webview.postMessage({ kind: "goto", tab: "swarm", run: s.id });
+        if (m.stay === true) { panel.webview.postMessage({ kind: "board-given" }); postBoard(); }
+        else panel.webview.postMessage({ kind: "goto", tab: "swarm", run: s.id });
         return await load("");
       }
       if (m.type === "h-release" && cwd && typeof m.id === "string") { try { trail.release(cwd, m.id, "", "released from the hub"); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); } return await load(""); }

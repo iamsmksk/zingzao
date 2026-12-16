@@ -1,0 +1,227 @@
+// The Board as the one screen to work from: choose who does a task, watch them, approve, queue, and see what happened.
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const kanban = require("../extension/kanban");
+const queue = require("../extension/queue");
+const notify = require("../extension/notify");
+const swarm = require("../extension/swarm");
+const trail = require("../extension/trail");
+const demo = require("../extension/demo");
+const myagents = require("../extension/myagents");
+const workflows = require("../extension/workflows");
+
+const who = (agent, status = "done", more = {}) => ({ agent, status, title: agent, summary: "", log: [], ...more });
+const run = (agents, more = {}) => ({ id: "run-a", ticket: "t-1", status: "running", started: 1000, agents, solo: "", quick: false, workflow: null, error: "", ...more });
+const bead = (more = {}) => ({ id: "t-1", title: "Add a due date", text: "", status: "in_progress", holder: "swarm", blockedBy: [], ...more });
+const cardIn = (col, src) => kanban.columns(src).find((c) => c.id === col).cards[0];
+
+test("a small task gets the short team, a big one gets everyone, and both say why", () => {
+  const small = kanban.suggest("Make the Add button bigger", "");
+  assert.strictEqual(small.mode, "quick");
+  assert.ok(small.why);
+  assert.strictEqual(kanban.suggest("Redesign the whole page", "").mode, "team");
+  assert.strictEqual(kanban.suggest("Add due dates", "x".repeat(400)).mode, "team");
+  assert.strictEqual(cardIn("todo", { beads: [bead({ status: "open", holder: "", title: "Make the title blue" })] }).pick.mode, "quick");
+});
+
+test("progress counts finished steps and says who is working", () => {
+  const at = (agents, more) => kanban.progress(run(agents, more));
+  assert.deepStrictEqual([at([]).pct, at([]).of], [0, 5]);
+  assert.deepStrictEqual(at([who("brainstorm-user", "working")]), { pct: 0, step: 1, of: 5, label: "Brainstorming how to do it", since: 1000 });
+  assert.deepStrictEqual(at([who("brainstorm-user"), who("planner"), who("builder", "working")]), { pct: 40, step: 3, of: 5, label: "Builder is writing the code", since: 1000 });
+  assert.strictEqual(at([who("brainstorm-user"), who("planner"), who("builder"), who("tester", "working")]).pct, 60);
+  assert.strictEqual(cardIn("doing", { beads: [bead()], runs: [run([who("builder", "working")], { quick: true })] }).progress.label, "Builder is writing the code");
+});
+test("when the tests fail the bar holds and says why", () => {
+  const p = kanban.progress(run([who("builder"), who("tester"), who("bugfixer", "working")], { quick: true }));
+  assert.deepStrictEqual([p.of, p.step, p.label], [3, 2, "Bug fixer is fixing what went wrong"]);
+});
+test("one agent, and a workflow, count their own steps", () => {
+  assert.strictEqual(kanban.progress(run([who("agent:ui", "working")], { solo: "ui" })).of, 2);
+  const w = kanban.progress(run([who("step:0"), who("step:1", "working")], { workflow: { steps: [{ type: "build" }, { type: "test" }, { type: "check" }] } }));
+  assert.deepStrictEqual([w.pct, w.step, w.of], [33, 2, 3]);
+});
+
+test("1: a card waiting for you carries the picture, the summary and any warning", () => {
+  const approval = { kind: "final", files: [{ file: "a.js", change: "modified" }, { file: "old.js", change: "deleted" }], review: "Adds the button.", tests: { ran: true, output: "" },
+    checks: { yours: { status: "fail" }, look: { status: "ok", images: { after: "data:image/png;base64,AAA" } } } };
+  const c = cardIn("waiting", { beads: [bead()], runs: [run([], { status: "waiting", approval })] });
+  assert.strictEqual(c.review.image, "data:image/png;base64,AAA");
+  assert.strictEqual(c.review.summary, "Adds the button.");
+  assert.strictEqual(c.review.approve, "Approve anyway");
+  assert.match(c.review.warns.join(" | "), /your tests/i);
+  assert.match(c.review.warns.join(" | "), /DELETE old.js/);
+});
+test("1: if the agents are asking a question, the card does not offer Approve", () => {
+  assert.ok(!cardIn("waiting", { beads: [bead()], runs: [run([], { status: "waiting", approval: { kind: "question" } })] }).review);
+});
+
+test("2: you are told once when a run starts needing you, and not about ones that already were", () => {
+  let runs = [run([], { id: "old", status: "waiting", approval: { kind: "final" } })];
+  const said = [], check = notify.watcher(() => runs, () => "Add a due date", (m) => said.push(m));
+  check();
+  assert.deepStrictEqual(said, []);
+  runs = [...runs, run([], { id: "new" })]; check();
+  runs[1].status = "waiting"; runs[1].approval = { kind: "final" }; check(); check();
+  assert.deepStrictEqual(said, ["“Add a due date” is ready to look at"]);
+  runs[1].status = "running"; runs[1].approval = null; check();
+  runs[1].status = "waiting"; runs[1].approval = { kind: "question" }; check();
+  assert.strictEqual(said[1], "“Add a due date”: the agents have a question for you");
+  runs[1].status = "running"; check();
+  runs[1].status = "gave-up"; check();
+  assert.strictEqual(said[2], "“Add a due date” didn’t work out. The Board says why");
+});
+
+function world(ids, blocked = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "queue-")), runs = [], given = [];
+  const deps = {
+    list: () => runs, settle: () => {},
+    ready: (r, id) => !(blocked[id] && !runs.some((x) => x.ticket === blocked[id] && x.status === "deployed")),
+    give: (r, id, runner) => { given.push(id + " " + runner); const x = { id: "run-" + id, ticket: id, status: "running" }; runs.push(x); return x; },
+  };
+  queue.set(root, ids, "practice");
+  return { root, runs, given, tick: () => queue.tick(root, deps), state: () => queue.get(root) };
+}
+test("3: queued tasks go one at a time, and the next waits for your approval of the last", () => {
+  const w = world(["a", "b"]);
+  w.tick(); w.tick();
+  assert.deepStrictEqual(w.given, ["a practice"]);
+  w.runs[0].status = "waiting"; w.tick();
+  assert.strictEqual(w.given.length, 1);
+  w.runs[0].status = "deployed"; w.tick();
+  assert.deepStrictEqual(w.given, ["a practice", "b practice"]);
+  w.runs[1].status = "deployed"; w.tick();
+  assert.strictEqual(w.state(), null);
+});
+test("3: if you reject one, the queue stops and waits for you", () => {
+  const w = world(["a", "b"]);
+  w.tick(); w.runs[0].status = "rejected"; w.tick(); w.tick();
+  assert.deepStrictEqual(w.given, ["a practice"]);
+  assert.match(w.state().paused, /turned down/);
+  queue.resume(w.root); w.tick();
+  assert.deepStrictEqual(w.given, ["a practice", "b practice"]);
+});
+test("3: a task that needs another queued one is done after it, whatever order you ticked them", () => {
+  const w = world(["b", "a"], { b: "a" });
+  w.tick();
+  assert.deepStrictEqual(w.given, ["a practice"]);
+});
+test("3: nothing starts while something else is already with the agents", () => {
+  const w = world(["a"]);
+  w.runs.push({ id: "other", ticket: "z", status: "waiting" }); w.tick();
+  assert.deepStrictEqual(w.given, []);
+});
+test("3: if it can't start a task it stops and says why, instead of trying forever", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "queue-"));
+  queue.set(root, ["a"], "claude");
+  queue.tick(root, { list: () => [], settle() {}, ready: () => true, give: () => { throw new Error("LangGraph is not set up yet."); } });
+  assert.match(queue.get(root).paused, /LangGraph/);
+});
+
+test("5: a task that didn't work out goes back to To do and says why", () => {
+  const agents = [who("builder"), who("tester", "done", { summary: "Tests fail.", log: ["✖ the date is shown next to the todo (3ms)"] }), who("bugfixer"), who("tester", "done", { summary: "Tests fail.", log: ["✖ the date is shown next to the todo (2ms)"] })];
+  const c = cardIn("todo", { beads: [bead({ status: "open", holder: "" })], runs: [run(agents, { status: "gave-up" })] });
+  assert.strictEqual(c.failed, "Tests failed 2 times: the date is shown next to the todo");
+});
+test("5: a crash says what crashed, even while the task is still marked as the agents'", () => {
+  const c = cardIn("todo", { beads: [bead()], runs: [run([], { status: "failed", error: "Claude Code did not finish: usage limit reached" })] });
+  assert.match(c.failed, /usage limit reached/);
+  assert.ok(c.give);
+});
+test("5: only the latest try counts", () => {
+  const c = cardIn("doing", { beads: [bead()], runs: [run([], { id: "run-2", started: 2000 }), run([], { id: "run-1", status: "failed", error: "old" })] });
+  assert.ok(!c.failed);
+});
+
+test("6: a finished task says how many agents and how long, not counting the time it waited for you", () => {
+  const agents = [who("builder", "done", { start: 1000, end: 1070 }), who("tester", "done", { start: 1070, end: 1080 }), who("reviewer", "done", { start: 1080, end: 1125 }), who("deployer", "done", { start: 9000, end: 9002 })];
+  const c = cardIn("done", { beads: [bead({ status: "closed" })], runs: [run(agents, { status: "deployed" })] });
+  assert.strictEqual(c.cost, "3 agents, 2 minutes");
+});
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "boardgive-"));
+process.env.ZING_SWARM_WORK = tmp();
+const env = { ZING_SWARM_DELAY: "0", ZING_SWARM_RETRY_WAIT: "0", ZING_SWARM_LOOK: "0" };
+const opts = { skip: (!swarm.ready() && "LangGraph is not set up") || (process.platform !== "win32" && "the sandbox is Windows only"), timeout: 240000 };
+test.afterEach(() => swarm.stopAll());
+async function give(how, before) {
+  const d = path.join(tmp(), "p");
+  await demo.create(d);
+  if (before) before(d);
+  const id = trail.add(d, { kind: "bug", title: "there is no way to clear ticked todos", text: "Add clearDone, with a test.", by: "you" }).id;
+  const s = swarm.give(d, id, "practice", env, how);
+  for (let i = 0; i < 500; i++) {
+    const r = swarm.read(d, s.id);
+    if (!["starting", "running"].includes(r.status)) return { d, id, r };
+    await new Promise((x) => setTimeout(x, 300));
+  }
+  assert.fail("never finished");
+}
+test("the short team is builder, tests and reviewer: no brainstorming, no planner", opts, async () => {
+  const { r } = await give({ quick: true });
+  assert.strictEqual(r.status, "waiting", r.error);
+  assert.strictEqual(r.quick, true);
+  const names = r.agents.map((a) => a.agent);
+  assert.ok(names.includes("builder") && names.includes("tester") && names.includes("reviewer"), names.join());
+  assert.ok(!names.some((n) => n.startsWith("brainstorm") || n === "planner"), names.join());
+});
+test("a task can go to one of your own agents", opts, async () => {
+  const { r, id } = await give({ solo: "fixer" }, (d) => myagents.save(d, { name: "fixer", role: "builder", skills: [], join: false, job: "Make small fixes." }));
+  assert.strictEqual(r.status, "waiting", r.error);
+  assert.deepStrictEqual([r.solo, r.ticket], ["fixer", id]);
+});
+test("a task can go to one of your workflows", opts, async () => {
+  const { r, id } = await give({ workflow: "just-build" }, (d) => workflows.save(d, { name: "just-build", steps: [{ type: "build", do: "Do the task." }, { type: "test" }] }));
+  assert.strictEqual(r.status, "waiting", r.error);
+  assert.strictEqual(r.ticket, id);
+  assert.ok(r.agents.some((a) => a.agent.startsWith("step:")));
+});
+test("4: what you say while giving the task reaches the agents", opts, async () => {
+  const { r } = await give({ quick: true, note: "keep it simple, don't touch the colours" });
+  assert.match(r.goal, /clear ticked todos[\s\S]*keep it simple, don't touch the colours/);
+});
+test("5: a task whose agents crashed can be given again", opts, async () => {
+  const d = path.join(tmp(), "p");
+  await demo.create(d);
+  const id = trail.add(d, { kind: "bug", title: "x", by: "you" }).id;
+  trail.claim(d, id, "swarm");
+  const dir = path.join(d, ".zing", "swarm", "run-dead-0001");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "ticket.json"), JSON.stringify({ id, settled: "" }));
+  fs.writeFileSync(path.join(dir, "events.jsonl"), [{ t: 1, type: "run-start", goal: "x", runner: "practice", pid: 0 }, { t: 2, type: "run-end", status: "failed", error: "boom", retry: true }].map((e) => JSON.stringify(e)).join("\n") + "\n");
+  const s = swarm.give(d, id, "practice", env, { quick: true });
+  assert.notStrictEqual(s.id, "run-dead-0001");
+});
+
+test("6: a bug from the Harness stays on the Board in Done after you approve it, though the Harness no longer lists it as open", () => {
+  const agents = [who("builder", "done", { start: 1000, end: 1030 }), who("tester", "done", { start: 1030, end: 1040 })];
+  const goal = "Fix this bug from the project's trail (BUG-0002): Make the Add button bigger\n\nOnly the Add button.";
+  const c = cardIn("done", { work: { bugs: [] }, runs: [run(agents, { status: "deployed", ticket: "BUG-0002", goal })] });
+  assert.deepStrictEqual(c, { id: "BUG-0002", title: "Make the Add button bigger", kind: "bug", cost: "2 agents, under a minute" });
+  assert.strictEqual(cardIn("done", { runs: [run(agents, { status: "undone", ticket: "BUG-0002", goal })] }), undefined);
+});
+
+test("a run that was mistaken for stopped while it was starting up still closes its bug once you approve it", () => {
+  const fs = require("fs"), os = require("os"), path = require("path");
+  const swarm = require("../extension/swarm"), trail = require("../extension/trail");
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "zing-settle-"));
+  try {
+    fs.mkdirSync(path.join(d, ".zing"));
+    fs.copyFileSync(path.join(__dirname, "..", "extension", "trail.js"), path.join(d, ".zing", "trail.js"));
+    const bug = trail.add(d, { kind: "bug", title: "Make the Add button bigger", text: "x", by: "you" });
+    const id = "run-mxqrvh5w-8g5m", dir = path.join(d, ".zing", "swarm", id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "ticket.json"), JSON.stringify({ id: bug.id }));
+    swarm.settle(d); // no process and no events yet: reads as stopped
+    assert.strictEqual(trail.states(d)[bug.id], "open");
+    const ev = [{ t: 1, type: "run-start", goal: "g", runner: "practice", pid: 1 }, { t: 2, type: "run-end", status: "deployed" }];
+    fs.writeFileSync(path.join(dir, "events.jsonl"), ev.map((e) => JSON.stringify(e)).join("\n") + "\n");
+    swarm.settle(d);
+    assert.strictEqual(trail.states(d)[bug.id], "fixed");
+    swarm.settle(d);
+    assert.strictEqual(trail.states(d)[bug.id], "fixed");
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});

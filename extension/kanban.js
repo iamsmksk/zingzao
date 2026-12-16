@@ -1,29 +1,122 @@
 // One board over everything a project has to do: harness tickets, beads tasks and what the swarm is doing with them.
-// Nothing is stored here. The columns are worked out each time from where the truth already is.
+// Nothing is stored here. The columns, the progress and the notes on each card are worked out from where the truth already is.
+const { titleOf } = require("./notify");
 const COLUMNS = [["todo", "To do"], ["blocked", "Blocked"], ["doing", "Being worked on"], ["waiting", "Waiting for you"], ["done", "Done"]];
+
+const BIG = /\b(redesign|rewrite|refactor|rebuild|whole|entire|everything|migrate|architecture|app|login|database)\b/i;
+function suggest(title, text) {
+  const all = (title || "") + " " + (text || "");
+  if (BIG.test(all)) return { mode: "team", why: "this sounds like a big change, so it is worth planning first" };
+  if (all.length > 260) return { mode: "team", why: "there is a lot in this one, so it is worth planning first" };
+  return { mode: "quick", why: "this looks small: a builder, your tests and a reviewer are enough" };
+}
+
+const STAGE = { planner: 1, builder: 2, tester: 3, bugfixer: 3, reviewer: 4 };
+const SAYS = { planner: "Planner is writing the plan", builder: "Builder is writing the code", tester: "Tester is running your tests", bugfixer: "Bug fixer is fixing what went wrong", reviewer: "Reviewer is checking the work" };
+const STEP_SAYS = { tryout: "Trying out whether it can work", think: "Looking into it", prototype: "Making a prototype", build: "Builder is writing the code", team: "Builders are writing the code", test: "Running your tests", check: "Checking the work", ask: "Getting ready to ask you" };
+function progress(run) {
+  const agents = run.agents || [];
+  let of, at = 0, label = "Getting started";
+  const steps = run.workflow && run.workflow.steps;
+  for (const a of agents) {
+    let i = null, says = "";
+    if (steps) {
+      const m = /^step:(\d+)/.exec(a.agent);
+      if (m && steps[+m[1]]) { i = +m[1]; says = STEP_SAYS[steps[i].type]; }
+    } else if (run.solo) {
+      if (a.agent.startsWith("agent:")) { i = 0; says = run.solo + " is working on it"; }
+      else if (a.agent === "tester" || a.agent === "bugfixer") { i = 1; says = SAYS[a.agent]; }
+    } else {
+      const stage = a.agent.startsWith("brainstorm") ? 0 : STAGE[a.agent];
+      if (stage !== undefined) { i = run.quick ? Math.max(0, stage - 2) : stage; says = stage === 0 ? "Brainstorming how to do it" : SAYS[a.agent]; }
+    }
+    if (i === null) continue;
+    at = i;
+    if (says) label = says;
+  }
+  of = steps ? steps.length : run.solo ? 2 : run.quick ? 3 : 5;
+  return { pct: Math.round((at / of) * 100), step: at + 1, of, label, since: run.started };
+}
+
+function review(run) {
+  const a = run.approval;
+  if (!a || a.kind !== "final") return null;
+  const warns = [], c = a.checks || {}, t = a.tests || {};
+  if (c.yours && c.yours.status === "fail") warns.push("They changed your tests, and your tests as they were fail on this work.");
+  else if (c.yours && c.yours.status !== "pass") warns.push("They changed your tests, and your own version could not be run.");
+  if (!t.ran) warns.push("Not tested: nothing was run to check this work.");
+  else if ((t.output || "").includes("could read files on this computer")) warns.push("The tests ran in the basic sandbox.");
+  const gone = (a.files || []).filter((f) => f.change === "deleted").map((f) => f.file);
+  if (gone.length) warns.push("This will DELETE " + gone.join(", "));
+  if (c.look && c.look.status === "ok" && (c.look.errors || []).length) warns.push("The page showed an error when it was tried.");
+  return {
+    image: (c.look && c.look.status === "ok" && c.look.images && c.look.images.after) || "",
+    summary: String(a.review || ""), files: (a.files || []).length, warns,
+    approve: c.yours && c.yours.status === "fail" ? "Approve anyway" : "Approve",
+  };
+}
+
+function failure(run) {
+  if (run.status === "failed") return "It stopped: " + (String(run.error || "").slice(0, 220) || "something went wrong");
+  if (run.status === "stopped") return "You stopped it before it finished.";
+  if (run.status !== "gave-up") return "";
+  const agents = run.agents || [];
+  const bad = agents.filter((a) => a.agent === "tester" && /^Tests fail/.test(a.summary || ""));
+  if (bad.length) {
+    const m = /✖ (.+?)(?: \([\d.]+m?s\))?\s*$/m.exec((bad[bad.length - 1].log || []).join("\n"));
+    return "Tests failed " + (bad.length === 1 ? "once" : bad.length + " times") + (m && m[1] !== "failing tests:" ? ": " + m[1].slice(0, 160) : "");
+  }
+  const no = agents.filter((a) => /^reviewer/.test(a.agent) && /^Changes requested/.test(a.summary || "")).pop();
+  if (no) return "The reviewer wasn’t happy: " + no.summary.replace(/^Changes requested\.\s*/, "").slice(0, 220);
+  return "The agents couldn’t get it to work.";
+}
+
+function cost(run) {
+  const worked = (run.agents || []).filter((a) => a.agent !== "deployer" && a.end);
+  if (!worked.length) return "";
+  const n = new Set(worked.map((a) => a.agent)).size;
+  const secs = Math.max(...worked.map((a) => a.end)) - Math.min(run.started || Infinity, ...worked.map((a) => a.start || Infinity));
+  const time = secs < 60 ? "under a minute" : Math.round(secs / 60) === 1 ? "1 minute" : Math.round(secs / 60) + " minutes";
+  return n + (n === 1 ? " agent, " : " agents, ") + time;
+}
 
 function columns(src) {
   const out = Object.fromEntries(COLUMNS.map(([id]) => [id, []]));
-  const runs = src.runs || [], claims = (src.claims || []).filter((c) => c.role === "build");
-  const place = (card, holder, blockedBy, done) => {
-    const waiting = runs.find((r) => r.ticket === card.id && r.status === "waiting");
-    const working = runs.find((r) => r.ticket === card.id && ["starting", "running"].includes(r.status));
-    if (done) return out.done.push(card);
-    if (waiting) return out.waiting.push({ ...card, run: waiting.id, note: "the agents are finished and want your answer" });
-    if (working) return out.doing.push({ ...card, run: working.id, note: "the agents are on it" });
-    if (holder) return out.doing.push({ ...card, note: holder === "swarm" ? "the agents have it" : holder + " is on it" });
+  const runs = [...(src.runs || [])].sort((a, b) => (b.started || Infinity) - (a.started || Infinity) || 0);
+  const claims = (src.claims || []).filter((c) => c.role === "build");
+  const place = (card, holder, blockedBy, done, text) => {
+    const mine = runs.filter((r) => r.ticket === card.id);
+    const waiting = mine.find((r) => r.status === "waiting");
+    const working = mine.find((r) => ["starting", "running"].includes(r.status));
+    if (done) {
+      const kept = mine.find((r) => r.status === "deployed");
+      return out.done.push(kept && cost(kept) ? { ...card, cost: cost(kept) } : card);
+    }
+    if (waiting) { const look = review(waiting); return out.waiting.push({ ...card, run: waiting.id, note: look ? "the agents are finished and want your answer" : "the agents need a word with you", ...(look ? { review: look } : {}) }); }
+    if (working) return out.doing.push({ ...card, run: working.id, progress: progress(working) });
+    const failed = mine.length ? failure(mine[0]) : "";
+    if (holder && !(failed && holder === "swarm")) return out.doing.push({ ...card, note: holder === "swarm" ? "the agents have it" : holder + " is on it" });
     if (blockedBy && blockedBy.length) return out.blocked.push({ ...card, note: "waiting for: " + blockedBy.join(", ") });
-    out.todo.push({ ...card, give: true });
+    out.todo.push({ ...card, give: true, pick: suggest(card.title, text), ...(failed ? { failed, run: mine[0].id } : {}) });
   };
   const held = (id) => (claims.find((c) => c.target === id) || {}).by || "";
   const work = src.work || {};
-  (work.bugs || []).forEach((b) => place({ id: b.id, title: b.title, kind: "bug" }, held(b.id), null, false));
-  (work.followups || []).forEach((f) => place({ id: f.id, title: f.title, kind: "follow-up" }, held(f.id), null, false));
-  ((src.plan || {}).items || []).forEach((p) => place({ id: p.id, title: p.title, kind: "plan" }, held(p.id), null, p.passes || p.closed));
+  (work.bugs || []).forEach((b) => place({ id: b.id, title: b.title, kind: "bug" }, held(b.id), null, false, b.text));
+  (work.followups || []).forEach((f) => place({ id: f.id, title: f.title, kind: "follow-up" }, held(f.id), null, false, f.text));
+  ((src.plan || {}).items || []).forEach((p) => place({ id: p.id, title: p.title, kind: "plan" }, held(p.id), null, p.passes || p.closed, ""));
   const beads = src.beads || [], name = (id) => (beads.find((b) => b.id === id) || { title: id }).title;
-  beads.forEach((b) => place({ id: b.id, title: b.title, kind: "beads" }, b.status === "in_progress" ? b.holder || "someone" : "", b.blockedBy.map(name), b.status === "closed"));
+  beads.forEach((b) => place({ id: b.id, title: b.title, kind: "beads" }, b.status === "in_progress" ? b.holder || "someone" : "", b.blockedBy.map(name), b.status === "closed", b.text));
+  // A bug or follow-up that was fixed drops out of the Harness's open work. What the agents finished still belongs in Done.
+  const KINDS = { BUG: "bug", FUP: "follow-up" };
+  const shown = new Set(Object.values(out).flat().map((c) => c.id));
+  for (const r of runs) {
+    const kind = KINDS[String(r.ticket || "").split("-")[0]];
+    if (r.status !== "deployed" || !kind || shown.has(r.ticket)) continue;
+    shown.add(r.ticket);
+    out.done.unshift({ id: r.ticket, title: titleOf(r), kind, ...(cost(r) ? { cost: cost(r) } : {}) });
+  }
   out.done = out.done.slice(0, 30);
   return COLUMNS.map(([id, title]) => ({ id, title, cards: out[id] }));
 }
 
-module.exports = { columns };
+module.exports = { columns, suggest, progress, review, failure, cost };

@@ -682,6 +682,14 @@ A step with `"together": true` joins the group of the step above it (max 3). `wo
 - **Reading and sending from tests.** The Low-integrity sandbox blocks writes only; an agent-written test could read user files and send them out. Plain `node` gate commands now run in an AppContainer with no capabilities. Other commands keep the Low-integrity sandbox and are labelled as such.
 - **Regression suite.** `tests/test_redteam.py` holds the attacks. Add one whenever a new way for agent output to run or be read is introduced.
 
+### 10.2p Working from the Board (0.48.0)
+
+- Card contents (progress, review, failure reason, cost, suggested team) are derived in `extension/kanban.js` from swarm runs on each load.
+- The short team is a `quick` marker file in the run folder; the graph then starts at the builder. The suggestion between short and full team is a fixed rule, not a model call, and its reason is shown before the run starts.
+- `extension/queue.js` keeps the queue in `.zing/swarm/queue.json`. A run that ends any way other than deployed pauses it.
+- `extension/notify.js` polls run states for the open folder, shows the notifications and ticks the queue, so both work with the hub closed.
+- A task whose run failed or was stopped keeps its claim for Resume; giving it again releases the claim first.
+
 ### 10.3 Ideas considered and left out
 
 | Idea | Why left out |

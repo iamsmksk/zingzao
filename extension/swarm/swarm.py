@@ -1070,6 +1070,11 @@ def build_graph(ctx: Ctx, runner):
         g.add_conditional_edges("solo", after_solo, [END, "tester", "help"])
     elif ctx.whatif and ctx.whatif["node"] != "brainstorm":
         g.add_edge(START, ctx.whatif["node"])
+    elif (ctx.dir / "quick").is_file():
+        # The short team, for small tasks: straight to the builder. The task itself is the plan.
+        g.add_node("quickstart", lambda s: {"plan": {"summary": s["goal"][:600], "tasks": []}})
+        g.add_edge(START, "quickstart")
+        g.add_edge("quickstart", "builder")
     else:
         g.add_conditional_edges(START, fan_out, ["brainstorm"])
     g.add_edge("brainstorm", "planner")

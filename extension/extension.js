@@ -1014,6 +1014,7 @@ function follow(editor) {
 
 function activate(context) {
   require("./terminal").register(vscode, context);
+  require("./notify").start(vscode, context, require("os").homedir(), () => { showHubPanel(context); if (hubPanel && hubPanel.zingGoto) hubPanel.zingGoto("board"); });
   store = context;
   keepClineOnRight();
   loadProvider();

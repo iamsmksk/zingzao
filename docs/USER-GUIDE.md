@@ -227,6 +227,17 @@ Any think, prototype, build or check step can be given to one of your agents, wi
 
 **What the agents' tests are allowed to do** (changed in 0.47.2). Agents write tests, and those tests run before you approve anything, so they run locked up. If your test command is run by node (for example `node --test`), the tests cannot read your files, cannot change them and have no internet. Other test commands (pytest, npm scripts) run in a basic sandbox that stops them changing your files but not reading them or going online; the Approve card tells you when that was the case. Agents also never load Claude Code settings or hooks from the folder they work in.
 
+**Working from the Board** (added in 0.48.0).
+
+- **Choose who does it.** Press **Give to agents** on a task and pick: *Let ZingZao pick* (it says which team and why), the *full team*, the *short team* (builder, your tests, reviewer), one of your own agents, or one of your workflows.
+- **Say something while giving it.** The box under the choices is for things like `keep it simple, don't touch the colours`.
+- **Watch it move.** While the agents work, the card shows a line from 0 to 100%, who is working right now, and for how long. The percentage is steps finished.
+- **Approve from the card.** When they are done, the card shows the picture of the page, what they did, and **Approve** / **Ask for changes**. **See everything** opens the full view with the code.
+- **Get told.** ZingZao shows a message when a task is ready to look at, when the agents have a question, and when something didn't work out. You don't need to have the hub open.
+- **Do several in order.** Tick *add to a queue* on the tasks you want and press **Do these in order**. They go one at a time, and the next starts only after you approve the last. If you turn one down or one fails, the queue stops until you press **Carry on**.
+- **See why it failed.** A task that didn't work out comes back to To do with the reason on it and a **Try again differently** button.
+- **See what it cost.** A finished task says how many agents worked on it and for how long.
+
 **A full-size terminal** (added in 0.47.1). Click the `>_` icon in the icon strip on the left. PowerShell opens as a tab, in your project folder. Clicking the icon again takes you back to the same terminal.
 
 **Before you approve: your tests, and a picture** (added in 0.47.0).

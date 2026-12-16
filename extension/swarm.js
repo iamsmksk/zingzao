@@ -59,6 +59,7 @@ function start(root, goal, runner, env = {}, opts = {}) {
   if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, "*\n");
   fs.writeFileSync(path.join(dir, "agents.json"), JSON.stringify(team, null, 1));
   if (flow) fs.writeFileSync(path.join(dir, "workflow.json"), JSON.stringify(flow, null, 1));
+  if (opts.quick && !flow && !opts.solo) fs.writeFileSync(path.join(dir, "quick"), "");
   if (opts.ticket) fs.writeFileSync(path.join(dir, "ticket.json"), JSON.stringify({ id: opts.ticket, settled: "" }));
   return { id, child: launch(root, id, ["--runner", runner, "--goal=" + goal], env) };
 }
@@ -115,7 +116,26 @@ function told(root, id, agent) {
 }
 
 // Hands an open bug, follow-up or plan item from the trail to the swarm. The ticket is claimed first, so no other agent takes it.
+// What the person said while handing the task over goes at the end of the goal, and is never the part that gets cut off.
+function withNote(goal, opts) {
+  const note = String(opts.note || "").trim().slice(0, 1200);
+  const tail = note ? "\n\nThe person added this when they gave you the task:\n" + note : "";
+  return goal.slice(0, 4000 - tail.length) + tail;
+}
+
+// Agents that crashed or were stopped still hold their task, so that the run can be resumed. Giving it again lets go first.
+function letGo(root, ticket) {
+  const mine = list(root).filter((r) => r.ticket === ticket);
+  if (!mine.length || mine.some((r) => ["starting", "running", "waiting"].includes(r.status))) return;
+  if (!mine.some((r) => ["failed", "stopped"].includes(r.status))) return;
+  if (isBead(root, ticket)) {
+    const b = beads.list(root).find((x) => x.id === ticket);
+    if (b && b.status === "in_progress" && b.holder === "swarm") beads.unclaim(root, ticket, "swarm");
+  } else if (trail.claims(root).some((c) => c.target === ticket && c.role === "build" && c.by === "swarm")) trail.release(root, ticket, "swarm", "given to the agents again");
+}
+
 function give(root, ticket, runner, env = {}, opts = {}) {
+  letGo(root, ticket);
   if (isBead(root, ticket)) return giveBead(root, ticket, runner, env, opts);
   const e = trail.get(root, ticket);
   if (!e || !["bug", "followup", "spec"].includes(e.kind)) throw new Error("Only a bug, a follow-up or a plan item can be given to the agents.");
@@ -126,7 +146,7 @@ function give(root, ticket, runner, env = {}, opts = {}) {
   const kind = { bug: "Fix this bug", followup: "Do this follow-up", spec: "Build this plan item" }[e.kind];
   let goal = kind + " from the project's trail (" + e.id + "): " + e.title + (e.text ? "\n\n" + e.text : "");
   if (e.contract) goal += "\n\nIt is done when:\n" + e.contract.acceptance.map((x) => "- " + x).join("\n") + (e.contract.files ? "\nOnly change these files: " + e.contract.files.join(", ") : "");
-  try { return start(root, goal.slice(0, 4000), runner, env, { ...opts, ticket: e.id }); }
+  try { return start(root, withNote(goal, opts), runner, env, { ...opts, ticket: e.id }); }
   catch (err) { try { trail.release(root, e.id, "swarm", "the agents could not start"); } catch (_) {} throw err; }
 }
 
@@ -138,7 +158,7 @@ function giveBead(root, id, runner, env, opts) {
   if (b.holder) throw new Error(b.holder === "swarm" ? id + " is already with the agents." : id + " is already claimed by " + b.holder + ".");
   beads.claim(root, id, "swarm");
   const goal = "Do this task from the project's task list (" + id + "): " + b.title + (b.text ? "\n\n" + b.text : "");
-  try { return start(root, goal.slice(0, 4000), runner, env, { ...opts, ticket: id }); }
+  try { return start(root, withNote(goal, opts), runner, env, { ...opts, ticket: id }); }
   catch (err) { try { beads.unclaim(root, id, "swarm"); } catch (_) {} throw err; }
 }
 
@@ -179,7 +199,8 @@ function settle(root) {
   for (const run of names) {
     const file = path.join(home, run, "ticket.json");
     let t; try { t = JSON.parse(fs.readFileSync(file, "utf8")); } catch (_) { continue; }
-    if (t.settled && !(t.settled === "deployed")) continue;
+    // "stopped" and "failed" are not the last word: a run reads as stopped for a moment while it starts, and a failed one can be resumed.
+    if (t.settled && !["deployed", "stopped", "failed"].includes(t.settled)) continue;
     if (isBead(root, t.id)) { try { changed = settleBead(root, run, file, t) || changed; } catch (_) {} continue; }
     const r = read(root, run), e = trail.get(root, t.id);
     if (!e || r.status === t.settled) continue;
@@ -246,7 +267,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 function read(root, id) {
   if (!RUN_ID.test(id)) throw new Error("Bad run id.");
   const dir = path.join(root, ".zing", "swarm", id);
-  const r = { id, goal: "", runner: "", status: "starting", error: "", errorKind: "", retryable: false, memory: "", ticket: "", whatif: null, points: [], stats: null, agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
+  const r = { id, quick: fs.existsSync(path.join(dir, "quick")), goal: "", runner: "", status: "starting", error: "", errorKind: "", retryable: false, memory: "", ticket: "", whatif: null, points: [], stats: null, agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
   let raw = "";
   try { raw = fs.readFileSync(path.join(dir, "events.jsonl"), "utf8"); } catch (_) {}
   const open = {};
