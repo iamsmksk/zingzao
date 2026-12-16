@@ -2,47 +2,47 @@
 
 Newest first. Full details; the index is in TRAIL.md.
 
-### LOOP-0009 · 2026-12-14T15:06:37+05:30 · demo
+### LOOP-0009 · 2026-12-16T07:48:17+05:30 · demo
 **Loop moved to learn**
 
-hash: `ef352bbcabb6`
+hash: `40297236a915`
 
-### LOOP-0008 · 2026-12-14T15:06:36+05:30 · demo
+### LOOP-0008 · 2026-12-16T07:48:17+05:30 · demo
 **Loop moved to log**
 
-hash: `b8deb31d65d1`
+hash: `7a331387bd1f`
 
-### LOOP-0007 · 2026-12-14T15:06:36+05:30 · demo
+### LOOP-0007 · 2026-12-16T07:48:16+05:30 · demo
 **Loop moved to verify**
 
-hash: `9b3ddd4aae52`
+hash: `ccd55796b1c0`
 
-### LOOP-0006 · 2026-12-14T15:06:35+05:30 · demo
+### LOOP-0006 · 2026-12-16T07:48:15+05:30 · demo
 **Loop moved to build**
 
-hash: `0406adbee9cf`
+hash: `25521b7c510d`
 
-### LOOP-0005 · 2026-12-14T15:06:35+05:30 · demo
+### LOOP-0005 · 2026-12-16T07:48:14+05:30 · demo
 **Loop moved to verify**
 
-hash: `3a5215cbf8c9`
+hash: `4427bc6ae340`
 
-### LOOP-0004 · 2026-12-14T15:06:35+05:30 · demo
+### LOOP-0004 · 2026-12-16T07:48:14+05:30 · demo
 **Loop moved to build**
 
-hash: `8d5f3eec97de`
+hash: `d2b94c457bd5`
 
-### LOOP-0003 · 2026-12-14T15:06:35+05:30 · demo
+### LOOP-0003 · 2026-12-16T07:48:14+05:30 · demo
 **Loop moved to verify**
 
-hash: `01162d05d4eb`
+hash: `7e8bd6f23a00`
 
-### LOOP-0002 · 2026-12-14T15:06:34+05:30 · demo
+### LOOP-0002 · 2026-12-16T07:48:13+05:30 · demo
 **Loop moved to build**
 
-hash: `491d69bf5295`
+hash: `1b442f0a96dc`
 
-### LOOP-0001 · 2026-12-14T15:06:34+05:30 · demo
+### LOOP-0001 · 2026-12-16T07:48:12+05:30 · demo
 **Loop moved to plan**
 
-hash: `c2969afb0f06`
+hash: `ff3f6871fdde`

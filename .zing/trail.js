@@ -92,12 +92,18 @@ function add(root, input) {
     if (input.from) { if (!exists(input.from)) throw new Error("from must be an existing trail ID, not " + clean(input.from, 40)); entry.from = input.from; }
     if (kind === "followup" && !entry.from) throw new Error("A follow-up needs from=<trail id> (--from) so it is never orphaned.");
     if (input.due) { if (!/^\d{4}-\d\d-\d\d$/.test(input.due) || isNaN(Date.parse(input.due))) throw new Error("due must be YYYY-MM-DD."); entry.due = input.due; }
+    if (input.contract !== undefined && input.contract !== null) {
+      if (kind !== "spec") throw new Error("Only a spec entry can carry a contract.");
+      const errs = validate("Contract", input.contract); if (errs.length) throw new Error("contract: " + errs.join("; "));
+      entry.contract = JSON.parse(JSON.stringify(input.contract));
+    }
     if (input.tokens !== undefined && input.tokens !== null && input.tokens !== "") { const t = Number(input.tokens); if (!Number.isInteger(t) || t < 0) throw new Error("tokens must be a whole number (and only pass it when you know the real count)."); entry.tokens = t; }
     if (input.updates) { if (!exists(input.updates)) throw new Error("No entry " + clean(input.updates, 40) + " to update."); entry.updates = input.updates; }
     if (input.state && /^[a-z]{3,12}$/.test(input.state)) entry.state = input.state;
     entry.hash = hashOf(entry);
     fs.appendFileSync(dirs(root).log, JSON.stringify(entry) + "\n");
     try { render(root); } catch (_) {}
+    try { emitSpan(root, entry); } catch (_) {}
     return entry;
   });
 }
@@ -203,9 +209,10 @@ function rulesBlock() {
   return [RULES_START, "## Harness trail (ZingZao)",
     "Verifiable log in `.zing/`. Read `.zing/ACTIVE.md` first. Look up before you search or re-debug: `node .zing/trail.js list --q <word>` or `--ref file:<path>`. Read a knowledge map index if one exists (docs/project-knowledge, docs/codebase, .onboard, .context).",
     "- Log outcomes, not transcripts (title 140 chars, text 400 words): `node .zing/trail.js add <kind> \"title\" --text \"...\" --ref <ID|mem:|file:|commit:|chat:|skill:> --by <you>`. Kinds: bug research idea impl memory decision spec followup lookup review knowledge note question.",
-    "- Spec part = `spec`, its work = `impl` with `--ref <SPC id>`. `followup` needs `--from <id>` (+ `--due YYYY-MM-DD`). Close with `status <id> done --note \"evidence\"`. Research needs `--source <url>`.",
-    "- Prove by command: `gate <id>`, then an independent `review --verdict pass|fail`. Loop `stage plan|build|verify|log|learn` has a round cap; at the cap log a `decision` and ask. Same failure twice: make it a test or rule.",
-    "- Several agents: `claim <ID> --by <you> [--role review]` before starting an item (refused if held, or if you built it and want to review it); `release <ID> --by <you>` when done. Stuck on a choice only the person can make: `add question \"...\"`, then carry on elsewhere.",
+    "- Work = `impl --ref <SPC id>`. `followup` needs `--from <id>` (+ `--due YYYY-MM-DD`). Close with `status <id> done --note \"evidence\"`. Research needs `--source <url>`.",
+    "- Prove by command: `gate <id>`, then an independent `review --verdict pass|fail`. `stage plan|build|verify|log|learn` has a round cap; at the cap log a `decision` and ask. Same failure twice: make it a test or rule.",
+    "- Plan: `plan` lists items with contracts (accept, gate, files); `plan next` gives the next. An item passes with an impl, a passing gate and a review by a different agent.",
+    "- Several agents: `claim <ID> --by <you> [--role review]` before starting (refused if held, or if you built it and want to review); `release <ID> --by <you>` when done. Refused edit = no claim, or you are a reviewer. A choice only the person can make: `add question \"...\"`, carry on elsewhere.",
     "- `--tokens N` only if you know the real count. Never edit trail.jsonl; `verify` detects it.", RULES_END, ""].join("\n");
 }
 
@@ -288,6 +295,7 @@ function audit(root, home) {
     row("Inspectable: independent review", rows("review").length > 0, rows("review").length ? rows("review").length + " reviews logged." : "No independent review logged yet.", true),
     row("Node.js on the PATH", nodeOnPath(), nodeOnPath() ? "Agents and hooks can run .zing/trail.js." : "node was not found. Agents and hooks need Node.js (nodejs.org) to run .zing/trail.js."),
     row("Instruction files stay small", instructionTokens(root) <= 2000, "CLAUDE.md, AGENTS.md and GEMINI.md add up to about " + instructionTokens(root) + " tokens read at every session start (budget 2000). Move detail into docs the agent reads on demand."),
+    row("Clean state", claims(root).length === 0, claims(root).length ? claims(root).length + " claim(s) still held: " + claims(root).map((c) => c.id).slice(0, 4).join(", ") + ". Release them before ending a session." : "No claims left open.", false),
     row("Cited research", !v.uncited || !v.uncited.length, v.uncited && v.uncited.length ? v.uncited.length + " research entries have no source: " + v.uncited.join(", ") : "Every research entry has a source."),
   ];
 }
@@ -319,6 +327,58 @@ const cleanEnv = () => { const e = { ...process.env }; delete e.NODE_TEST_CONTEX
 const defaultRun = (command, cwd, ms) => new Promise((resolve) => {
   require("child_process").exec(command, { cwd, timeout: ms, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env: cleanEnv() }, (err, stdout, stderr) => resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, out: String(stdout || "") + String(stderr || "") }));
 });
+
+// ---- enforcement: a Claude Code PreToolUse hook that refuses edits that break the rules (opt-in, no model) ----
+const linkOf = (base) => { try { const l = JSON.parse(fs.readFileSync(path.join(base, ".zing", "link.json"), "utf8")); return l && typeof l.agent === "string" ? l : null; } catch (_) { return null; } };
+const enforcing = (root) => !!(((config(root) || {}).enforce || {}).claims);
+function setEnforce(root, on) {
+  const cfg = config(root); if (!cfg) throw new Error("Set up the harness first.");
+  cfg.enforce = { ...(cfg.enforce || {}), claims: !!on };
+  fs.writeFileSync(dirs(root).cfg, JSON.stringify(cfg, null, 2) + "\n");
+  return !!on;
+}
+// Decides one file edit. Allowed: anything inside .zing or .claude. Refused: an edit outside your own workspace, an edit by an
+// agent that holds only a review claim, and an edit by an agent that has claimed nothing.
+function guard(root, base, input) {
+  if (!enforcing(root)) return { allow: true };
+  const ti = (input && input.tool_input) || {}, p = ti.file_path || ti.notebook_path;
+  if (!p || typeof p !== "string") return { allow: true };
+  const abs = path.resolve((input && input.cwd) || base, p);
+  const low = (x) => (process.platform === "win32" ? x.toLowerCase() : x);
+  const inside = (dir, f) => { const r = path.relative(low(path.resolve(dir)), low(f)); return r !== "" && !r.startsWith("..") && !path.isAbsolute(r); };
+  // .zing and .claude are always fine, except in a workspace (those live under .zing/worktrees): there only your own .zing counts.
+  const link = linkOf(base), inWt = inside(path.join(root, WT_DIR), abs);
+  if ((inside(path.join(base, ".zing"), abs) && (link || !inWt)) || inside(path.join(base, ".claude"), abs) || (inside(path.join(root, ".zing"), abs) && !inWt)) return { allow: true };
+  if (link && !inside(base, abs)) return { allow: false, why: "You are agent " + link.agent + ", working in " + base + ". Edit only inside that folder, not " + abs + "." };
+  const mine = claims(root).filter((c) => !link || c.by === link.agent);
+  const builds = mine.filter((c) => c.role === "build");
+  if (builds.length) {
+    const scopes = builds.map((c) => { const sp = get(root, c.target); return sp && sp.kind === "spec" && sp.contract && sp.contract.files && sp.contract.files.length ? sp.contract.files : null; });
+    if (scopes.every(Boolean)) {
+      const rel = path.relative(base, abs).split(path.sep).join("/"), all = [].concat(...scopes);
+      if (!matchesAny(all, rel)) return { allow: false, why: "Your claimed item's contract only allows these files: " + all.join(", ") + ". " + rel + " is outside it. Ask the person to widen the contract, or take another item." };
+    }
+    return { allow: true };
+  }
+  if (mine.length) return { allow: false, why: "You hold only a review claim, and reviewers do not edit code. Log what you found with add review or add bug, or ask the builder." };
+  noteGuardBlock(root);
+  return { allow: false, why: "Claim an item before you edit: node .zing/trail.js claim <SPC or FUP id> --by <your name>. (ZingZao rule enforcement is on.)" };
+}
+const GUARD_MATCHER = "Edit|Write|MultiEdit|NotebookEdit";
+function guardHookState(root) {
+  try { return JSON.stringify((JSON.parse(fs.readFileSync(path.join(root, ".claude", "settings.json"), "utf8").replace(/^﻿/, "")).hooks || {}).PreToolUse || []).includes(".zing/trail.js"); } catch (_) { return false; }
+}
+function installGuardHook(root) {
+  if (guardHookState(root)) return false;
+  const file = path.join(root, ".claude", "settings.json");
+  let cfg = {};
+  if (fs.existsSync(file)) { try { cfg = JSON.parse(fs.readFileSync(file, "utf8").replace(/^﻿/, "")); } catch (_) { throw new Error(".claude/settings.json is not valid JSON, so it was left alone."); } }
+  cfg.hooks = cfg.hooks || {};
+  cfg.hooks.PreToolUse = (cfg.hooks.PreToolUse || []).concat([{ matcher: GUARD_MATCHER, hooks: [{ type: "command", command: TRAIL_CMD + "guard" }] }]);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n");
+  return true;
+}
 
 // ---- several agents: claims, questions for the person, separate workspaces ----
 const ROLE_NODE = { build: "build", review: "verify" };
@@ -364,13 +424,14 @@ const WT_DIR = path.join(".zing", "worktrees");
 const agentName = (n) => { const s = String(n == null ? "" : n).trim().toLowerCase(); if (!/^[a-z0-9][a-z0-9-]{1,23}$/.test(s)) throw new Error("Use 2 to 24 letters, digits or dashes for the agent name."); return s; };
 const samePath = (a, b) => { const x = path.resolve(a), y = path.resolve(b); return process.platform === "win32" ? x.toLowerCase() === y.toLowerCase() : x === y; };
 // One git worktree per agent, so two agents never edit the same files. Each gets a link back to this folder's trail.
-function worktreeAdd(root, name) {
+function worktreeAdd(root, name, opts) {
+  opts = opts || {};
   name = agentName(name);
   if (!fs.existsSync(path.join(root, ".git"))) throw new Error("This folder is not a git repository, so agent workspaces are not possible.");
   try { git(root, ["rev-parse", "--verify", "HEAD"]); } catch (_) { throw new Error("Make a first commit before creating agent workspaces."); }
   const dir = path.join(root, WT_DIR, name);
   if (fs.existsSync(dir)) throw new Error("A workspace named " + name + " already exists.");
-  try { git(root, ["worktree", "add", "-b", "zing/" + name, dir]); } catch (e) { throw new Error("git could not create the workspace: " + String((e.stderr || e.message) || "").trim().split("\n")[0]); }
+  try { git(root, ["worktree", "add", "-b", "zing/" + name, dir].concat(opts.from ? [String(opts.from)] : [])); } catch (e) { throw new Error("git could not create the workspace: " + String((e.stderr || e.message) || "").trim().split("\n")[0]); }
   try {
     const ex = path.join(root, ".git", "info", "exclude"); fs.mkdirSync(path.dirname(ex), { recursive: true });
     let cur = ""; try { cur = fs.readFileSync(ex, "utf8"); } catch (_) {}
@@ -383,7 +444,18 @@ function worktreeAdd(root, name) {
     const from = path.join(root, f), to = path.join(dir, f);
     if (fs.existsSync(from) && !fs.existsSync(to)) { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); }
   }
+  if (opts.agent && ["claude", "codex", "gemini", "cline"].includes(opts.agent)) {
+    // Read once by ZingZao when this folder opens: it opens that agent and puts the role prompt in its chat box.
+    fs.writeFileSync(path.join(dir, ".zing", "startup.json"), JSON.stringify({ agent: opts.agent, role: opts.role || "builder", prompt: agentPrompt(opts.role || "builder", name) }) + "\n");
+  }
   return { name, dir, branch: "zing/" + name };
+}
+
+// The role text an agent starts with. Fixed templates, so nothing a person types ends up as an instruction.
+function agentPrompt(role, name) {
+  const n = agentName(name), c = "node .zing/trail.js";
+  if (role === "reviewer") return "You are the reviewer agent " + n + ", working in a fresh context in your own workspace (branch zing/" + n + ", started from the builder's work). Read .zing/ACTIVE.md. Do not edit code. Take a review claim: " + c + " claim <IMP or SPC id> --by " + n + " --role review (it is refused for whoever built the work). Compare against the main branch, run the gates (" + c + " gate <id>), then log " + c + " add review \"<requirement>: <result>\" --verdict pass|fail --ref <ids> --text \"evidence\" --by " + n + ". Log defects as bug entries. Release your claim when done. Ask the person with an add question entry instead of guessing.";
+  return "You are the builder agent " + n + ", working in your own workspace (branch zing/" + n + "). Read .zing/ACTIVE.md. Before you start, take one item: " + c + " claim <SPC or FUP id> --by " + n + " (refused if someone holds it). Work only inside this folder, test first, run the gates (" + c + " gate <id>), log each change as an impl entry with --ref, commit on your branch, then release your claim. Do not merge: the person merges after an independent review. Ask with an add question entry instead of guessing.";
 }
 function worktreeList(root) {
   if (!fs.existsSync(path.join(root, ".git"))) return [];
@@ -399,6 +471,36 @@ function worktreeList(root) {
   });
   return mine;
 }
+// Merge an agent's branch the careful way (idea from no-mistakes): refuse without a claim and a passing review from a different
+// agent, merge in a disposable workspace, run every gate on the merged result, and only then move this folder's branch forward.
+async function worktreeMerge(root, name, by, run) {
+  name = agentName(name);
+  const w = worktreeList(root).find((x) => x.name === name);
+  if (!w) throw new Error("No workspace named " + name + ".");
+  const dirty = (cwd) => git(cwd, ["status", "--porcelain", "--untracked-files=no"]).split("\n").filter(Boolean).filter((l) => !l.slice(3).replace(/^"/, "").startsWith(".zing/"));
+  if (dirty(root).length) throw new Error("This folder has uncommitted changes to tracked files. Commit or stash them first.");
+  if (dirty(w.dir).length) throw new Error(name + " has uncommitted changes. Ask the agent to commit them first.");
+  if (!w.ahead) throw new Error("Nothing to merge: " + w.branch + " has no new commits.");
+  const rows = readAll(root).filter((e) => !e._bad);
+  if (!rows.some((e) => e.kind === "claim" && e.by === name && e.node === "build")) throw new Error(name + " never claimed an item, so nothing says what this work is for. It has to claim first.");
+  let lastImpl = -1; rows.forEach((e, i) => { if (e.kind === "impl" && e.by === name) lastImpl = i; });
+  if (!rows.some((e, i) => e.kind === "review" && e.verdict === "pass" && e.by !== name && i > lastImpl)) throw new Error("No passing review from a different agent after " + name + "'s last implementation entry. Have a reviewer check it and log add review --verdict pass.");
+  const tmp = path.join(root, WT_DIR, "_merge-" + name);
+  if (fs.existsSync(tmp)) throw new Error("A merge check for " + name + " is already in progress or was interrupted. Remove the folder " + tmp + " (git worktree remove --force) and try again.");
+  let ident = []; try { if (!git(root, ["config", "user.email"]).trim()) throw new Error("none"); } catch (_) { ident = ["-c", "user.name=ZingZao", "-c", "user.email=zingzao@localhost"]; }
+  git(root, ["worktree", "add", "--detach", tmp, "HEAD"]);
+  try {
+    try { git(tmp, ident.concat(["merge", "--no-ff", "-m", "Merge " + w.branch, w.branch])); }
+    catch (e) { let files = ""; try { files = git(tmp, ["diff", "--name-only", "--diff-filter=U"]).trim().split("\n").filter(Boolean).join(", "); } catch (_) {} throw new Error("The merge has conflicts" + (files ? " in " + files : "") + ". Nothing was changed. Ask the agent to merge the main branch into its workspace and resolve them."); }
+    const g = await prePush(root, by || "merge", run, tmp);
+    if (!g.ok) throw new Error("A gate failed on the merged result (" + g.results.filter((r) => !r.ok).map((r) => r.entry).join(", ") + "). Nothing was changed.");
+    const sha = git(tmp, ["rev-parse", "HEAD"]).trim();
+    try { git(root, ["merge", "--ff-only", sha]); } catch (_) { throw new Error("The main branch moved while the check ran. Nothing was changed; try again."); }
+    const e = add(root, { kind: "impl", title: "Merged " + w.branch + " into the main branch", text: "Gates passed on the merged result before the branch moved.", by: by || "merge", refs: ["commit:" + sha.slice(0, 10)], node: "build" });
+    return { sha: sha.slice(0, 10), entry: e.id, branch: w.branch };
+  } finally { try { git(root, ["worktree", "remove", "--force", tmp]); } catch (_) {} }
+}
+
 function worktreeRemove(root, name) {
   name = agentName(name);
   const w = worktreeList(root).find((x) => x.name === name);
@@ -465,7 +567,7 @@ function snapshot(root, home) {
   return {
     enabled: true, config: cfg, verify: verify(root), counts, total: rows.length, lastBy, lastGate,
     stage: loops.length ? loops[loops.length - 1].stage : null, rounds: loops.filter((e) => e.stage === "plan").length, loop: loopConfig(root),
-    repeats: repeats(root), knowledge: knowledge(root), hooks: hookState(root), pushGate: pushGateState(root), claims: claims(root), questions: questions(root), worktrees: worktreeList(root), audit: audit(root, home),
+    repeats: repeats(root), knowledge: knowledge(root), hooks: hookState(root), pushGate: pushGateState(root), claims: claims(root), questions: questions(root), worktrees: worktreeList(root), enforce: enforcing(root), guardHook: guardHookState(root), plan: plan(root), instincts: instincts(root), observeHook: observeHookState(root), telemetry: !!telemetryConfig(root), audit: audit(root, home),
     work: work(root), cost: cost(root), skills: skillSummary(root, home), states: stateMap(rows),
     entries: rows.slice(-300).reverse(), kinds: KIND_NAMES,
   };
@@ -562,6 +664,8 @@ function activeText(root, node) {
   specs.slice(0, 3).forEach((x) => head.push("- " + x.id + " (not implemented): " + x.title));
   const qs = questions(root); if (qs.length && !node) { head.push("Needs the person (" + qs.length + "): do not guess."); qs.slice(0, 3).forEach((q) => head.push("- " + q.id + ": " + q.title)); }
   const held = claims(root); if (held.length) head.push("Claimed: " + held.slice(0, 5).map((c) => c.id + " " + c.by + " has " + c.target + " (" + c.role + ")").join("; "));
+  const pl = plan(root); if (pl.total) head.push("Plan: " + pl.passed + " of " + pl.total + " items pass" + (pl.next ? "; next: " + pl.next.id + " " + pl.next.title.slice(0, 60) : ""));
+  const dg = rows.filter((e) => e.kind === "note" && /^Digest of /.test(e.title)).slice(-1)[0]; if (dg && !node) head.push("Earlier work: " + dg.id + " " + dg.title);
   const gate = rows.filter((e) => e.kind === "gate").slice(-1).filter((e) => /FAILED/.test(e.title));
   if (gate.length && (!node || node === "verify")) head.push("Last gate FAILED: " + gate[0].id + " " + gate[0].title);
   if (!node) {
@@ -618,12 +722,370 @@ function checkpoint(root, why, by = "hook") {
   return add(root, { kind: "session", title: "Checkpoint (" + clean(why, 30) + "): " + fresh.length + " new entries", text: "head " + rows[rows.length - 1].hash.slice(0, 16), by });
 }
 
+// ---- contracts: typed schemas shared by the CLI, the REST server and Python (Pydantic) ----
+const ID_RE = "^[A-Z]+-\\d{4,}$", NAME_RE = "^[A-Za-z0-9][A-Za-z0-9._-]{0,29}$", GATE_RE = "^[a-z0-9-]{1,24}$";
+const strList = (max, n) => ({ type: "array", items: { type: "string", minLength: 1, maxLength: max }, maxItems: n });
+const CONTRACTS = {
+  Contract: {
+    description: "What a plan item must deliver: what goes in, what comes out, how it is accepted, and which files it may touch.",
+    type: "object", additionalProperties: false, required: ["acceptance"],
+    properties: {
+      inputs: strList(200, 10), outputs: strList(200, 10),
+      acceptance: { ...strList(200, 10), minItems: 1 },
+      gate: { type: "string", pattern: GATE_RE },
+      files: strList(120, 20),
+      review: { type: "boolean" },
+    },
+  },
+  Entry: {
+    description: "One line of the trail (.zing/trail/trail.jsonl).",
+    type: "object", additionalProperties: false, required: ["id", "ts", "kind", "title", "text", "by", "node", "rev", "sources", "refs", "prev", "hash"],
+    properties: {
+      id: { type: "string", pattern: ID_RE }, ts: { type: "string", maxLength: 40 }, kind: { type: "string", enum: Object.keys(KINDS) },
+      title: { type: "string", maxLength: 140 }, text: { type: "string" }, by: { type: "string", maxLength: 30 }, node: { type: "string", maxLength: 20 },
+      rev: { type: "string", maxLength: 12 }, sources: { type: "array", items: { type: "string", maxLength: 300 } }, refs: { type: "array", items: { type: "string", maxLength: 120 } },
+      prev: { type: "string", pattern: "^[0-9a-f]{64}$" }, hash: { type: "string", pattern: "^[0-9a-f]{64}$" },
+      stage: { type: "string", enum: STAGES }, verdict: { type: "string", enum: ["pass", "fail"] }, confidence: { type: "string", enum: ["high", "medium", "low"] },
+      from: { type: "string", pattern: ID_RE }, due: { type: "string", pattern: "^\\d{4}-\\d\\d-\\d\\d$" }, tokens: { type: "integer", minimum: 0 },
+      updates: { type: "string", pattern: ID_RE }, state: { type: "string", pattern: "^[a-z]{3,12}$" }, contract: { $ref: "Contract" },
+    },
+  },
+  AddInput: {
+    description: "Log a trail entry (REST: POST /api/entries).",
+    type: "object", additionalProperties: false, required: ["kind", "title"],
+    properties: {
+      kind: { type: "string", enum: Object.keys(KINDS).filter((k) => !["status", "loop", "session", "gate"].includes(k)) }, title: { type: "string", minLength: 1, maxLength: 140 },
+      text: { type: "string", maxLength: 4000 }, by: { type: "string", pattern: NAME_RE }, node: { type: "string", maxLength: 20 },
+      refs: { type: "array", items: { type: "string", maxLength: 120 }, maxItems: 10 }, sources: { type: "array", items: { type: "string", maxLength: 300 }, maxItems: 20 },
+      verdict: { type: "string", enum: ["pass", "fail"] }, confidence: { type: "string", enum: ["high", "medium", "low"] },
+      from: { type: "string", pattern: ID_RE }, due: { type: "string", pattern: "^\\d{4}-\\d\\d-\\d\\d$" }, tokens: { type: "integer", minimum: 0 }, contract: { $ref: "Contract" },
+    },
+  },
+  PlanItem: {
+    description: "Add a plan item (a spec entry with a contract). REST: POST /api/plan.",
+    type: "object", additionalProperties: false, required: ["title", "contract"],
+    properties: { title: { type: "string", minLength: 1, maxLength: 140 }, text: { type: "string", maxLength: 4000 }, by: { type: "string", pattern: NAME_RE }, contract: { $ref: "Contract" } },
+  },
+  ClaimInput: {
+    description: "Take an item before working on it. REST: POST /api/claim.",
+    type: "object", additionalProperties: false, required: ["id", "by"],
+    properties: { id: { type: "string", pattern: ID_RE }, by: { type: "string", pattern: NAME_RE }, role: { type: "string", enum: ["build", "review"] } },
+  },
+  ReleaseInput: {
+    description: "Give an item back. REST: POST /api/release.",
+    type: "object", additionalProperties: false, required: ["id"],
+    properties: { id: { type: "string", pattern: ID_RE }, by: { type: "string", pattern: NAME_RE }, note: { type: "string", maxLength: 400 } },
+  },
+  AnswerInput: {
+    description: "Answer a question an agent asked. REST: POST /api/answer.",
+    type: "object", additionalProperties: false, required: ["id", "text"],
+    properties: { id: { type: "string", pattern: ID_RE }, text: { type: "string", minLength: 1, maxLength: 2000 }, by: { type: "string", pattern: NAME_RE } },
+  },
+  StatusInput: {
+    description: "Close or reopen an item. REST: POST /api/status.",
+    type: "object", additionalProperties: false, required: ["id", "state"],
+    properties: { id: { type: "string", pattern: ID_RE }, state: { type: "string", pattern: "^[a-z]{3,12}$" }, note: { type: "string", maxLength: 400 }, by: { type: "string", pattern: NAME_RE } },
+  },
+};
+
+// A small JSON Schema checker (type, enum, pattern, length, range, items, required, properties, additionalProperties, $ref).
+function checkValue(schema, v, p, errs) {
+  const s = typeof schema.$ref === "string" ? CONTRACTS[schema.$ref] : schema;
+  if (s.enum && !s.enum.includes(v)) return errs.push(p + " must be one of: " + s.enum.join(", "));
+  if (s.type === "string") {
+    if (typeof v !== "string") return errs.push(p + " must be text");
+    if (s.minLength != null && v.length < s.minLength) errs.push(p + " is too short");
+    if (s.maxLength != null && v.length > s.maxLength) errs.push(p + " is longer than " + s.maxLength + " characters");
+    if (s.pattern && !new RegExp(s.pattern).test(v)) errs.push(p + " has the wrong format");
+  } else if (s.type === "integer") {
+    if (!Number.isInteger(v)) return errs.push(p + " must be a whole number");
+    if (s.minimum != null && v < s.minimum) errs.push(p + " must be at least " + s.minimum);
+  } else if (s.type === "boolean") {
+    if (typeof v !== "boolean") errs.push(p + " must be true or false");
+  } else if (s.type === "array") {
+    if (!Array.isArray(v)) return errs.push(p + " must be a list");
+    if (s.minItems != null && v.length < s.minItems) errs.push(p + " needs at least " + s.minItems + " item(s)");
+    if (s.maxItems != null && v.length > s.maxItems) errs.push(p + " can have at most " + s.maxItems + " items");
+    if (s.items) v.forEach((x, i) => checkValue(s.items, x, p + "[" + i + "]", errs));
+  } else if (s.type === "object") {
+    if (!v || typeof v !== "object" || Array.isArray(v)) return errs.push(p + " must be an object");
+    (s.required || []).forEach((k) => { if (v[k] === undefined) errs.push(p + "." + k + " is required"); });
+    Object.keys(v).forEach((k) => {
+      if (v[k] === undefined) return;
+      if (s.properties && s.properties[k]) checkValue(s.properties[k], v[k], p + "." + k, errs);
+      else if (s.additionalProperties === false) errs.push(p + "." + k + " is not a known field");
+    });
+  }
+}
+function validate(name, value) {
+  if (!CONTRACTS[name]) throw new Error("No contract named " + name + ".");
+  const errs = []; checkValue({ $ref: name }, value, name, errs); return errs;
+}
+// JSON Schema documents, with $ref rewritten to the standard #/$defs form.
+function exportSchemas() {
+  const fix = (x) => Array.isArray(x) ? x.map(fix) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, k === "$ref" ? "#/$defs/" + v : fix(v)])) : x;
+  const out = {};
+  for (const [name, s] of Object.entries(CONTRACTS)) out[name] = { $schema: "https://json-schema.org/draft/2020-12/schema", title: name, ...fix(s), $defs: { Contract: fix(CONTRACTS.Contract) } };
+  return out;
+}
+// Python source with one Pydantic v2 model per contract (needs pydantic 2.x). Generated, never hand-edited.
+function pydanticSource() {
+  const kw = new Set(["from", "class", "def", "in", "is", "not", "and", "or", "pass", "import", "global", "return", "if", "else", "for", "while", "with", "as", "del", "try", "lambda", "None"]);
+  const q = (s) => JSON.stringify(s);
+  const typeOf = (s) => {
+    if (s.$ref) return s.$ref;
+    if (s.enum) return "Literal[" + s.enum.map(q).join(", ") + "]";
+    if (s.type === "boolean") return "bool";
+    if (s.type === "integer") return s.minimum != null ? "Annotated[int, Field(ge=" + s.minimum + ")]" : "int";
+    if (s.type === "array") return "List[" + typeOf(s.items || { type: "string" }) + "]";
+    const c = []; if (s.minLength != null) c.push("min_length=" + s.minLength); if (s.maxLength != null) c.push("max_length=" + s.maxLength); if (s.pattern) c.push('pattern=r"' + s.pattern + '"');
+    return c.length ? "Annotated[str, StringConstraints(" + c.join(", ") + ")]" : "str";
+  };
+  const lines = ["# Generated by ZingZao (node .zing/trail.js contracts). Do not edit: change the contracts in trail.js and regenerate.", "# Needs pydantic 2.x.", "from __future__ import annotations", "", "import json", "from pathlib import Path", "from typing import Annotated, Iterator, List, Literal, Optional", "", "from pydantic import BaseModel, ConfigDict, Field, StringConstraints", ""];
+  for (const [name, s] of Object.entries(CONTRACTS)) {
+    lines.push("", "class " + name + "(BaseModel):", "    " + q(s.description).replace(/^"|"$/g, '"""').replace(/\\"/g, '"'), "    model_config = ConfigDict(extra=" + q(s.additionalProperties === false ? "forbid" : "ignore") + ", populate_by_name=True)");
+    for (const [k, f] of Object.entries(s.properties)) {
+      const req = (s.required || []).includes(k), field = kw.has(k) ? k + "_" : k, extra = [];
+      if (f.type === "array") { if (f.minItems != null) extra.push("min_length=" + f.minItems); if (f.maxItems != null) extra.push("max_length=" + f.maxItems); }
+      if (kw.has(k)) extra.push("alias=" + q(k));
+      const t = typeOf(f);
+      if (req) lines.push("    " + field + ": " + t + (extra.length ? " = Field(" + extra.join(", ") + ")" : ""));
+      else lines.push("    " + field + ": Optional[" + t + "] = Field(default=None" + (extra.length ? ", " + extra.join(", ") : "") + ")");
+    }
+  }
+  lines.push("", "", "def read_trail(path: str = \".zing/trail/trail.jsonl\") -> Iterator[Entry]:", "    \"\"\"Yield every trail entry, validated. Raises on an entry that does not match the contract.\"\"\"", "    for line in Path(path).read_text(encoding=\"utf-8\").splitlines():", "        if line.strip():", "            yield Entry.model_validate(json.loads(line))", "");
+  return lines.join(String.fromCharCode(10));
+}
+function writeContracts(root) {
+  const dir = path.join(dirs(root).zing, "contracts"); fs.mkdirSync(dir, { recursive: true });
+  const schemas = exportSchemas();
+  for (const [name, s] of Object.entries(schemas)) fs.writeFileSync(path.join(dir, name + ".schema.json"), JSON.stringify(s, null, 2) + "\n");
+  fs.writeFileSync(path.join(dir, "models.py"), pydanticSource());
+  return { dir, files: Object.keys(schemas).map((n) => n + ".schema.json").concat(["models.py"]) };
+}
+
+// ---- the plan: a long-horizon feature list where "passes" has to be earned (idea from Anthropic's long-running agent harness) ----
+function globRe(g) {
+  let r = ""; for (let i = 0; i < g.length; i++) { const c = g[i]; if (c === "*" && g[i + 1] === "*") { r += ".*"; i++; if (g[i + 1] === "/") i++; } else if (c === "*") r += "[^/]*"; else if (c === "?") r += "[^/]"; else r += c.replace(/[.+^${}()|[\]\\]/g, "\\$&"); }
+  return new RegExp("^" + r + "$");
+}
+const matchesAny = (globs, rel) => globs.some((g) => globRe(g).test(rel));
+
+function plan(root) {
+  const rows = readAll(root).filter((e) => !e._bad), st = stateMap(rows), cfg = config(root) || {};
+  const gateName = (id) => { const g = (cfg.gates || []).find((x) => x.id === id); return g ? (g.name || g.id) : id; };
+  const held = claims(root).filter((c) => c.role === "build");
+  const items = rows.filter((e) => e.kind === "spec" && e.contract).map((spec) => {
+    const c = spec.contract, impls = rows.map((e, i) => ({ e, i })).filter((x) => x.e.kind === "impl" && (x.e.refs || []).some((r) => refId(r) === spec.id));
+    const last = impls.length ? impls[impls.length - 1].i : -1, why = [];
+    if (!impls.length) why.push("no implementation logged");
+    const ids = new Set([spec.id, ...impls.map((x) => x.e.id)]);
+    if (c.gate && impls.length) { const name = gateName(c.gate); if (!rows.some((e, i) => i > last && e.kind === "gate" && e.title.startsWith(name + ":") && e.title.includes("passed"))) why.push("gate " + c.gate + " has not passed since the last change"); }
+    if (c.review !== false && impls.length) {
+      const builders = new Set([...impls.map((x) => x.e.by), ...rows.filter((e) => e.kind === "claim" && e.node === "build" && (e.refs || []).some((r) => refId(r) === spec.id)).map((e) => e.by)]);
+      if (!rows.some((e, i) => i > last && e.kind === "review" && e.verdict === "pass" && !builders.has(e.by) && (e.refs || []).some((r) => ids.has(refId(r))))) why.push("no passing review from a different agent");
+    }
+    const holder = held.find((h) => h.target === spec.id);
+    return { id: spec.id, title: spec.title, contract: c, passes: !why.length, why, holder: holder ? holder.by : "", closed: !isOpen(st[spec.id]) };
+  });
+  const next = items.find((x) => !x.passes && !x.closed && !x.holder) || null;
+  return { items, passed: items.filter((x) => x.passes).length, total: items.length, next };
+}
+function addPlanItem(root, input) {
+  const errs = validate("PlanItem", input); if (errs.length) throw new Error(errs.join("; "));
+  return add(root, { kind: "spec", title: input.title, text: input.text, by: input.by || "planner", node: "plan", contract: input.contract });
+}
+
+// ---- instincts: habits seen by a hook (no model), shown with a confidence, promoted to a rule only when you approve ----
+const instinctFile = (root) => path.join(dirs(root).zing, "instincts.json");
+function readInstincts(root) { try { const j = JSON.parse(fs.readFileSync(instinctFile(root), "utf8")); return j && j.items ? j : { v: 1, items: {} }; } catch (_) { return { v: 1, items: {} }; } }
+function observe(root, base, input) {
+  const tool = input && input.tool_name, ti = (input && input.tool_input) || {}, resp = (input && input.tool_response) || {};
+  let key = null, kind = null, failed = false;
+  if (["Edit", "Write", "MultiEdit"].includes(tool) && typeof ti.file_path === "string") {
+    const rel = path.relative(base, path.resolve((input && input.cwd) || base, ti.file_path)).split(path.sep).join("/");
+    if (rel.startsWith("..") || rel.startsWith(".zing") || rel.startsWith(".claude")) return null;
+    key = "edit:" + rel; kind = "churn";
+  } else if (tool === "Bash" && typeof ti.command === "string") {
+    const first = (ti.command.trim().split(/\s+/)[0] || "").split(/[\\/]/).pop().replace(/[^A-Za-z0-9._-]/g, "").slice(0, 30); // the program name only: arguments can hold secrets
+    if (!first) return null;
+    key = "run:" + first; kind = "failing-command";
+    failed = !!(resp && typeof resp === "object" && (resp.is_error === true || resp.success === false || (Number.isInteger(resp.exitCode) && resp.exitCode !== 0) || (Number.isInteger(resp.exit_code) && resp.exit_code !== 0)));
+  } else return null;
+  return withLock(root, () => {
+    const j = readInstincts(root), it = j.items[key] || (j.items[key] = { kind, count: 0, fails: 0, first: stamp(), last: "" });
+    it.count++; if (failed) it.fails++; it.last = stamp();
+    const keys = Object.keys(j.items);
+    if (keys.length > 200) keys.sort((a, b) => j.items[a].count - j.items[b].count).slice(0, keys.length - 200).forEach((k) => delete j.items[k]);
+    fs.writeFileSync(instinctFile(root), JSON.stringify(j));
+    return key;
+  });
+}
+function noteGuardBlock(root) {
+  try { withLock(root, () => { const j = readInstincts(root), it = j.items["guard:no-claim"] || (j.items["guard:no-claim"] = { kind: "skipped-claim", count: 0, fails: 0, first: stamp(), last: "" }); it.count++; it.last = stamp(); fs.writeFileSync(instinctFile(root), JSON.stringify(j)); }); } catch (_) {}
+}
+const INSTINCT_RULES = {
+  churn: { min: 6, text: (k, it) => "`" + k.slice(5) + "` was edited " + it.count + " times. Put its behaviour under a test before changing it again, or split it." },
+  "failing-command": { min: 3, need: "fails", text: (k, it) => "`" + k.slice(4) + "` failed " + it.fails + " times. Add it as a gate in .zing/harness.json or write down the fix in the rules." },
+  "skipped-claim": { min: 3, text: (k, it) => "Edits were refused " + it.count + " times for a missing claim. Claim an item first: node .zing/trail.js claim <id> --by <name>." },
+};
+function instincts(root) {
+  const j = readInstincts(root);
+  return Object.entries(j.items).map(([key, it]) => {
+    const r = INSTINCT_RULES[it.kind]; if (!r || it.dismissed) return null;
+    const n = r.need === "fails" ? it.fails : it.count; if (n < r.min) return null;
+    return { key, kind: it.kind, count: it.count, fails: it.fails, confidence: Math.min(1, Math.round((n / (r.min * 2)) * 100) / 100), promoted: !!it.promoted, suggestion: r.text(key, it) };
+  }).filter(Boolean).sort((a, b) => b.confidence - a.confidence).slice(0, 8);
+}
+const INSTINCT_START = "<!-- zingzao-instincts:start -->", INSTINCT_END = "<!-- zingzao-instincts:end -->";
+// Writes one approved line into the agent rule files. Only called from a button the person presses.
+function promoteInstinct(root, key, by) {
+  const found = instincts(root).find((x) => x.key === key);
+  if (!found) throw new Error("That instinct is not strong enough yet, or no longer exists.");
+  const line = "- " + found.suggestion;
+  let wrote = [];
+  for (const f of ["CLAUDE.md", "AGENTS.md", "GEMINI.md"]) {
+    const p = path.join(root, f); let text; try { text = fs.readFileSync(p, "utf8"); } catch (_) { continue; }
+    if (text.includes(line)) continue;
+    if (text.includes(INSTINCT_START)) text = text.replace(INSTINCT_END, () => line + "\n" + INSTINCT_END);
+    else text = text.replace(/\s*$/, "\n\n") + INSTINCT_START + "\n## Learned habits (ZingZao, approved by you)\n" + line + "\n" + INSTINCT_END + "\n";
+    fs.writeFileSync(p, text); wrote.push(f);
+  }
+  withLock(root, () => { const j = readInstincts(root); if (j.items[key]) { j.items[key].promoted = true; fs.writeFileSync(instinctFile(root), JSON.stringify(j)); } });
+  const e = add(root, { kind: "decision", title: "Promoted a learned habit to the rules", text: found.suggestion, by: by || "you", refs: ["file:" + (wrote[0] || "CLAUDE.md")] });
+  return { wrote, entry: e.id };
+}
+function dismissInstinct(root, key) {
+  withLock(root, () => { const j = readInstincts(root); if (j.items[key]) { j.items[key].dismissed = true; fs.writeFileSync(instinctFile(root), JSON.stringify(j)); } });
+}
+const OBSERVE_MATCHER = "Edit|Write|MultiEdit|Bash";
+const observeHookState = (root) => { try { return JSON.stringify((JSON.parse(fs.readFileSync(path.join(root, ".claude", "settings.json"), "utf8").replace(/^﻿/, "")).hooks || {}).PostToolUse || []).includes(".zing/trail.js"); } catch (_) { return false; } };
+function installObserveHook(root) {
+  if (observeHookState(root)) return false;
+  const file = path.join(root, ".claude", "settings.json");
+  let cfg = {};
+  if (fs.existsSync(file)) { try { cfg = JSON.parse(fs.readFileSync(file, "utf8").replace(/^﻿/, "")); } catch (_) { throw new Error(".claude/settings.json is not valid JSON, so it was left alone."); } }
+  cfg.hooks = cfg.hooks || {};
+  cfg.hooks.PostToolUse = (cfg.hooks.PostToolUse || []).concat([{ matcher: OBSERVE_MATCHER, hooks: [{ type: "command", command: TRAIL_CMD + "observe" }] }]);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n");
+  return true;
+}
+
+// ---- memory: a deterministic digest of older entries (importance and merging, no model) ----
+function compact(root, by, keep = 40) {
+  const rows = readAll(root).filter((e) => !e._bad);
+  let from = 0; rows.forEach((e, i) => { if (e.kind === "note" && /^Digest of /.test(e.title)) from = i + 1; });
+  const to = rows.length - keep;
+  if (to - from < 20) return null;
+  const slice = rows.slice(from, to);
+  const keepKinds = ["decision", "bug", "review", "research", "memory"];
+  const counts = Object.entries(slice.reduce((a, e) => { a[e.kind] = (a[e.kind] || 0) + 1; return a; }, {})).map(([k, v]) => v + " " + k).join(", ");
+  const failed = slice.filter((e) => e.kind === "gate" && /FAILED/.test(e.title)).length;
+  const lines = ["Covers " + slice[0].id + " to " + slice[slice.length - 1].id + ": " + counts + (failed ? "; " + failed + " failed gate runs" : "") + ".", "Key items:"];
+  let words = lines.join(" ").split(/\s+/).length;
+  for (const e of slice.filter((x) => keepKinds.includes(x.kind))) { const l = "- " + e.id + " " + e.title.slice(0, 90) + (e.verdict ? " (" + e.verdict + ")" : ""); words += l.split(/\s+/).length; if (words > 360) { lines.push("- (more: use list --kind)"); break; } lines.push(l); }
+  const text = lines.join(String.fromCharCode(10));
+  return add(root, { kind: "note", title: "Digest of " + slice.length + " entries (" + slice[0].id + " to " + slice[slice.length - 1].id + ")", text, by: by || "compact", refs: ["id:" + slice[0].id, "id:" + slice[slice.length - 1].id] });
+}
+
+// ---- tracking: optional OpenTelemetry export (OTLP over HTTP/JSON) so a trace tool such as a self-hosted Langfuse can show the run ----
+const pendingSpans = new Set();
+function telemetryConfig(root) {
+  const t = (config(root) || {}).telemetry || {};
+  const url = process.env.ZING_OTLP_ENDPOINT || t.otlp;
+  if (!url || !/^https?:\/\/\S+$/.test(url)) return null;
+  const headers = {}; String(process.env.ZING_OTLP_HEADERS || "").split(",").forEach((kv) => { const i = kv.indexOf("="); if (i > 0) headers[kv.slice(0, i).trim()] = kv.slice(i + 1).trim(); });
+  return { url: url.replace(/\/$/, "") + (/\/v1\/traces$/.test(url) ? "" : "/v1/traces"), headers, service: clean(t.service || "zingzao", 40) };
+}
+function spanFor(root, e, service) {
+  const h = (s, n) => crypto.createHash("sha256").update(s).digest("hex").slice(0, n);
+  const ms = Date.parse(e.ts) || Date.now(), at = String(BigInt(ms) * 1000000n);
+  const attr = (k, v) => ({ key: k, value: typeof v === "number" ? { intValue: String(v) } : { stringValue: String(v) } });
+  return { resourceSpans: [{ resource: { attributes: [attr("service.name", service)] }, scopeSpans: [{ scope: { name: "zingzao.trail" }, spans: [{
+    traceId: h("zing:" + path.basename(root) + ":round" + rounds(root), 32), spanId: e.hash.slice(0, 16), name: e.kind + " " + e.id, kind: 1, startTimeUnixNano: at, endTimeUnixNano: at,
+    attributes: [attr("gen_ai.agent.name", e.by), attr("gen_ai.operation.name", e.kind), attr("zing.trail.id", e.id), attr("zing.trail.kind", e.kind), attr("zing.trail.hash", e.hash), attr("zing.node", e.node || ""), attr("zing.title", e.title)].concat(e.verdict ? [attr("zing.verdict", e.verdict)] : []),
+  }] }] }] };
+}
+function emitSpan(root, e) {
+  const t = telemetryConfig(root); if (!t) return;
+  let u; try { u = new URL(t.url); } catch (_) { return; }
+  const payload = JSON.stringify(spanFor(root, e, t.service));
+  const p = new Promise((resolve) => {
+    const req = require(u.protocol === "https:" ? "https" : "http").request(u, { method: "POST", timeout: 2500, headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload), ...t.headers } }, (res) => { res.resume(); res.on("end", resolve); });
+    req.on("error", resolve); req.on("timeout", () => { req.destroy(); resolve(); });
+    req.end(payload);
+  }).then(() => pendingSpans.delete(p));
+  pendingSpans.add(p);
+}
+const flushTelemetry = () => Promise.all([...pendingSpans]);
+
+// ---- the REST server and the browser board (localhost only, token needed) ----
+function boardPage(nonce) {
+  return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>ZingZao board</title><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'nonce-' + nonce + '\'; style-src \'nonce-' + nonce + '\'; connect-src \'self\'">' +
+    '<style nonce="' + nonce + '">body{font:14px system-ui,sans-serif;margin:0;padding:16px;background:#1e1e1e;color:#ddd}h1{font-size:18px}h2{font-size:14px;margin:18px 0 6px;color:#9cdcfe}.card{border:1px solid #444;border-radius:6px;padding:8px 10px;margin:6px 0}.ok{border-color:#3fb950}.bad{border-color:#f85149}small{color:#999;display:block}code{color:#ce9178}button{margin-left:8px}input{background:#252526;color:#ddd;border:1px solid #555;padding:3px 6px}pre{white-space:pre-wrap;color:#bbb}</style></head><body><h1>ZingZao board</h1><div id="r">Loading…</div>' +
+    '<script nonce="' + nonce + '">' +
+    'const tok=new URLSearchParams(location.hash.slice(1)).get("t")||"";' +
+    'const api=(p,o)=>fetch(p,Object.assign({headers:{Authorization:"Bearer "+tok,"Content-Type":"application/json"}},o||{})).then(r=>r.json().then(j=>{if(!r.ok)throw new Error((j.error||r.status)+(j.details?": "+j.details.join("; "):""));return j}));' +
+    'const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};' +
+    'async function draw(){const r=document.getElementById("r");r.textContent="";let s;try{s=await api("/api/state")}catch(e){r.textContent="Could not load: "+e.message+". Open this page from the hub button so the token is in the address.";return}' +
+    'const h=(t)=>r.append(el("h2",0,t));const card=(t,sub,c)=>{const d=el("div","card "+(c||""));d.append(el("b",0,t));if(sub)d.append(el("small",0,sub));r.append(d);return d};' +
+    'card("Trail: "+(s.verify.ok?"verified, "+s.verify.count+" entries":"BROKEN"),s.loop.goal||"",s.verify.ok?"ok":"bad");' +
+    'h("Plan: "+s.plan.passed+" of "+s.plan.total+" pass");s.plan.items.forEach(i=>{const d=card((i.passes?"✓ ":"○ ")+i.id+"  "+i.title,(i.holder?"held by "+i.holder+" · ":"")+(i.passes?"all proof present":i.why.join("; ")),i.passes?"ok":"");d.append(el("small",0,"accept: "+i.contract.acceptance.join(" | ")+(i.contract.files?" · files: "+i.contract.files.join(", "):"")))});' +
+    'if(s.plan.next)card("Next up: "+s.plan.next.id+"  "+s.plan.next.title);' +
+    'h("Questions for you ("+s.questions.length+")");s.questions.forEach(q=>{const d=card(q.id+"  "+q.title,q.text+" Asked by "+q.by,"bad");const i=el("input");i.placeholder="your answer";const b=el("button",0,"Answer");b.onclick=async()=>{try{await api("/api/answer",{method:"POST",body:JSON.stringify({id:q.id,text:i.value,by:"you"})});draw()}catch(e){alert(e.message)}};d.append(i,b)});' +
+    'h("Claims ("+s.claims.length+")");s.claims.forEach(c=>{const d=card(c.id+"  "+c.by+" has "+c.target,c.role);const b=el("button",0,"Release");b.onclick=async()=>{await api("/api/release",{method:"POST",body:JSON.stringify({id:c.id})});draw()};d.append(b)});' +
+    'h("Open work");s.work.followups.forEach(f=>card(f.id+"  "+f.title,(f.due?"due "+f.due+(f.overdue?" OVERDUE":""):"no due date"),f.overdue?"bad":""));s.work.bugs.forEach(b=>card(b.id+"  "+b.title,"open bug","bad"));' +
+    'h("Habits seen (instincts)");s.instincts.forEach(i=>card(i.suggestion,"confidence "+i.confidence+" · "+i.kind));if(!s.instincts.length)r.append(el("small",0,"None strong enough yet."));' +
+    'h("Latest entries");const l=await api("/api/entries?limit=25");l.forEach(e=>card(e.id+"  "+e.title,e.ts.slice(0,16).replace("T"," ")+" · "+e.by));' +
+    'h("Agent brief (what agents read first)");r.append(el("pre",0,s.brief))}' +
+    'draw();setInterval(draw,15000)</script></body></html>';
+}
+
+function serve(root, opts = {}) {
+  const http = require("http");
+  const token = opts.token || crypto.randomBytes(18).toString("hex");
+  const hostOk = (h) => /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(String(h || ""));
+  const out = (res, code, body, type, extra) => { res.writeHead(code, { "Content-Type": type || "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...(extra || {}) }); res.end(typeof body === "string" ? body : JSON.stringify(body)); };
+  const authed = (req) => { const m = /^Bearer (.+)$/.exec(String(req.headers.authorization || "")); if (!m) return false; const a = Buffer.from(m[1]), b = Buffer.from(token); return a.length === b.length && crypto.timingSafeEqual(a, b); };
+  const readBody = (req) => new Promise((resolve, reject) => { let n = 0; const parts = []; req.on("data", (c) => { n += c.length; if (n > 65536) { reject(new Error("The request is too large.")); req.destroy(); } else parts.push(c); }); req.on("end", () => { try { resolve(parts.length ? JSON.parse(Buffer.concat(parts).toString("utf8")) : {}); } catch (_) { reject(new Error("The request body is not JSON.")); } }); });
+  const need = (name, body) => { const errs = validate(name, body); if (errs.length) { const e = new Error("invalid"); e.details = errs; e.status = 400; throw e; } return body; };
+  const server = http.createServer(async (req, res) => {
+    try {
+      if (!hostOk(req.headers.host)) return out(res, 403, { error: "bad host" });
+      const u = new URL(req.url, "http://localhost"), p = u.pathname, m = req.method;
+      if (m === "GET" && p === "/") { const nonce = crypto.randomBytes(12).toString("hex"); return out(res, 200, boardPage(nonce), "text/html; charset=utf-8"); }
+      if (!p.startsWith("/api/")) return out(res, 404, { error: "not found" });
+      if (!authed(req)) return out(res, 401, { error: "A token is needed (Authorization: Bearer <token>)." });
+      if (m === "GET" && p === "/api/health") return out(res, 200, { ok: true });
+      if (m === "GET" && p === "/api/state") { const v = verify(root); return out(res, 200, { brief: activeText(root), loop: loopConfig(root), plan: plan(root), claims: claims(root), questions: questions(root), work: work(root), instincts: instincts(root), verify: { ok: v.ok, count: v.count, head: v.head } }); }
+      if (m === "GET" && p === "/api/entries") return out(res, 200, list(root, { kind: u.searchParams.get("kind") || undefined, q: u.searchParams.get("q") || undefined, node: u.searchParams.get("node") || undefined, ref: u.searchParams.get("ref") || undefined, since: u.searchParams.get("since") || undefined, status: u.searchParams.get("status") || undefined, limit: Math.min(200, Number(u.searchParams.get("limit")) || 20) }));
+      let g = /^\/api\/entries\/([A-Z]+-\d{4,})$/.exec(p);
+      if (m === "GET" && g) { const e = get(root, g[1]); return e ? out(res, 200, e) : out(res, 404, { error: "not found" }); }
+      if (m === "GET" && p === "/api/contracts") return out(res, 200, exportSchemas());
+      if (m === "GET" && p === "/api/contracts/pydantic") return out(res, 200, pydanticSource(), "text/x-python; charset=utf-8");
+      if (m === "POST") {
+        const b = await readBody(req);
+        if (p === "/api/entries") { need("AddInput", b); return out(res, 201, add(root, { ...b, by: b.by || "api" })); }
+        if (p === "/api/plan") { need("PlanItem", b); return out(res, 201, addPlanItem(root, b)); }
+        if (p === "/api/claim") { need("ClaimInput", b); return out(res, 201, claim(root, b.id, b.by, b.role)); }
+        if (p === "/api/release") { need("ReleaseInput", b); return out(res, 201, release(root, b.id, b.by || "", b.note)); }
+        if (p === "/api/answer") { need("AnswerInput", b); return out(res, 201, answer(root, b.id, b.text, b.by || "you")); }
+        if (p === "/api/status") { need("StatusInput", b); return out(res, 201, setStatus(root, b.id, b.state, b.note, b.by || "api")); }
+      }
+      return out(res, 404, { error: "not found" });
+    } catch (e) { out(res, e.status || (/already claimed|different agent/.test(e.message) ? 409 : 400), { error: e.message, ...(e.details ? { details: e.details } : {}) }); }
+  });
+  return new Promise((resolve, reject) => { server.on("error", reject); server.listen(opts.port || 0, "127.0.0.1", () => { const port = server.address().port; resolve({ url: "http://127.0.0.1:" + port + "/", port, token, close: () => new Promise((r) => server.close(r)) }); }); });
+}
+
 // Command line, used by agents from inside a project folder.
 async function cli(argv) {
   const base = path.basename(__dirname) === ".zing" ? path.dirname(__dirname) : process.cwd();
   let root = base; // inside an agent workspace, .zing/link.json points back to the folder that owns the trail
   try { const l = JSON.parse(fs.readFileSync(path.join(base, ".zing", "link.json"), "utf8")); if (l && typeof l.root === "string" && fs.existsSync(path.join(l.root, ".zing", "trail", "trail.jsonl"))) root = l.root; } catch (_) {}
-  const FLAGS = { refs: "showRefs", "allow-long": "allowLong" };
+  const FLAGS = { refs: "showRefs", "allow-long": "allowLong", "no-review": "noReview" };
+  const LISTS = { ref: "refs", source: "sources", accept: "accept", files: "files", in: "inputs", out: "outputs" };
   const [cmd, ...rest] = argv, opt = { refs: [] }, pos = [], NL = String.fromCharCode(10);
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
@@ -632,7 +1094,7 @@ async function cli(argv) {
     if (FLAGS[k]) { opt[FLAGS[k]] = true; continue; }
     if (i + 1 >= rest.length) continue;
     const v = rest[++i];
-    if (k === "ref") opt.refs.push(v); else if (k === "source") (opt.sources = opt.sources || []).push(v); else opt[k] = v;
+    if (LISTS[k]) (opt[LISTS[k]] = opt[LISTS[k]] || []).push(v); else opt[k] = v;
   }
   const show = (e) => console.log(e.id + " | " + e.ts.slice(0, 16).replace("T", " ") + " | " + e.by + " | " + e.title + (opt.showRefs && (e.refs || []).length ? " | refs: " + e.refs.join(", ") : ""));
   if (cmd === "add") { const e = add(root, { kind: pos[0], title: pos[1], text: opt.text, by: opt.by, node: opt.node, refs: opt.refs, cwd: base, sources: opt.sources, verdict: opt.verdict, confidence: opt.confidence, from: opt.from, due: opt.due, tokens: opt.tokens, allowLong: opt.allowLong }); return console.log("logged " + e.id); }
@@ -649,6 +1111,28 @@ async function cli(argv) {
   if (cmd === "repeats") { const r = repeats(root); return console.log(r.length ? r.map((x) => x.what + " x" + x.count + " (" + x.ids.join(", ") + ")").join(NL) : "no repeats"); }
   if (cmd === "stage") { const e = setStage(root, pos[0], opt.by); return console.log("logged " + e.id); }
   if (cmd === "prepush") { const r = await prePush(root, opt.by, undefined, base); r.results.forEach((x) => console.log((x.ok ? "ok    " : "FAIL  ") + x.title + " (" + x.entry + ")")); if (!r.ok) console.error("Push blocked by a failing gate. Fix it, or skip once with ZING_SKIP_PUSHGATE=1 git push."); process.exitCode = r.ok ? 0 : 1; return; }
+  if (cmd === "guard") {
+    // Claude Code runs this before an edit and passes the tool call as JSON on stdin. Exit 2 refuses the edit and shows the reason to the agent.
+    let input = {}; try { input = JSON.parse(fs.readFileSync(0, "utf8")); } catch (_) {}
+    let d = { allow: true }; try { d = guard(root, base, input); } catch (_) {}
+    if (!d.allow) { console.error("ZingZao: edit refused. " + d.why); process.exitCode = 2; }
+    return;
+  }
+  if (cmd === "plan") {
+    if (pos[0] === "add") {
+      const contract = { acceptance: opt.accept || [] }; if (opt.inputs) contract.inputs = opt.inputs; if (opt.outputs) contract.outputs = opt.outputs; if (opt.gate) contract.gate = opt.gate; if (opt.files) contract.files = opt.files; if (opt.noReview) contract.review = false;
+      const e = addPlanItem(root, { title: pos[1], text: opt.text, by: opt.by, contract }); return console.log("logged " + e.id);
+    }
+    const pl = plan(root);
+    if (pos[0] === "next") return console.log(pl.next ? pl.next.id + "  " + pl.next.title + "  accept: " + pl.next.contract.acceptance.join(" | ") + (pl.next.contract.files ? "  files: " + pl.next.contract.files.join(", ") : "") : "nothing left to start");
+    return console.log(pl.total ? ["Plan: " + pl.passed + " of " + pl.total + " items pass"].concat(pl.items.map((x) => (x.passes ? "pass " : "open ") + x.id + " " + x.title + (x.holder ? " [held by " + x.holder + "]" : "") + (x.passes ? "" : " - " + x.why.join("; ")))).join(NL) : "no plan items yet. Add one: plan add \"title\" --accept \"what proves it\" [--gate id] [--files glob]");
+  }
+  if (cmd === "observe") { let input = {}; try { input = JSON.parse(fs.readFileSync(0, "utf8")); } catch (_) {} try { observe(root, base, input); } catch (_) {} return; }
+  if (cmd === "instincts") { const l = instincts(root); return console.log(l.length ? l.map((x) => x.key + "  confidence " + x.confidence + (x.promoted ? " (in the rules)" : "") + "  " + x.suggestion).join(NL) : "no habits strong enough yet"); }
+  if (cmd === "compact") { const e = compact(root, opt.by, Number(opt.keep) || 40); return console.log(e ? "logged " + e.id : "nothing worth compacting yet"); }
+  if (cmd === "contracts") { const r = writeContracts(root); return console.log("wrote " + r.files.join(", ") + " to " + r.dir); }
+  if (cmd === "serve") { const r = await serve(root, { port: Number(opt.port) || 0 }); console.log("ZingZao board and REST API: " + r.url + "#t=" + r.token + NL + "Token (Authorization: Bearer): " + r.token + NL + "Local only. Stop with Ctrl+C."); return new Promise(() => {}); }
+  if (cmd === "merge") { const r = await worktreeMerge(root, pos[0], opt.by); return console.log("merged " + r.branch + " at " + r.sha + " (" + r.entry + ")"); }
   if (cmd === "claim") { const e = claim(root, pos[0], opt.by, opt.role); return console.log("logged " + e.id + ": " + e.title); }
   if (cmd === "release") { const e = release(root, pos[0], opt.by, opt.note); return console.log("logged " + e.id); }
   if (cmd === "claims") { const c = claims(root); return console.log(c.length ? c.map((x) => x.id + " " + x.by + " has " + x.target + " (" + x.role + ")").join(NL) : "no open claims"); }
@@ -658,10 +1142,12 @@ async function cli(argv) {
     "  add <kind> \"title\" [--text t] [--ref ID|mem:|file:|commit:|chat:|skill:|url:]... [--by name] [--node n] [--from ID] [--due YYYY-MM-DD] [--tokens N] [--source URL]... [--confidence c] [--verdict pass|fail] [--allow-long]",
     "  list [--kind k] [--q word] [--ref r] [--since YYYY-MM-DD] [--status open|done] [--node n] [--limit n] [--refs]   show ID   status <ID> <state> [--note t]",
     "  claim <ID> --by name [--role build|review]   release <ID> --by name   claims   answer <QST id> \"text\"",
+    "  guard (Claude Code PreToolUse hook; reads JSON on stdin)   merge <workspace name>",
+    "  plan [add \"title\" --accept t... [--gate id] [--files glob]... [--in t] [--out t] [--no-review] | next]   instincts   compact [--keep n]   contracts   serve [--port n]",
     "  brief [--node id]   work   cost   skills   check   checkpoint <why>   verify   repeats   stage <" + STAGES.join("|") + ">   gate <id>",
     "kinds: " + Object.keys(KINDS).join(", ")].join(NL));
 }
 
-module.exports = { claims, claim, release, questions, answer, worktreeAdd, worktreeList, worktreeRemove, pushGateState, installPushGate, prePush, files, timeline, work, cost, activeText, skillUsage, skillSummary, check, checkpoint, setStatus, loopConfig, repeats, knowledge, installHooks, audit, brief, rounds, KINDS, STAGES, add, list, get, verify, render, setup, config, runGate, setStage, snapshot, detectGates };
+module.exports = { CONTRACTS, validate, exportSchemas, pydanticSource, writeContracts, plan, addPlanItem, observe, instincts, promoteInstinct, dismissInstinct, installObserveHook, observeHookState, compact, emitSpan, flushTelemetry, telemetryConfig, serve, globRe, agentPrompt, guard, setEnforce, enforcing, installGuardHook, guardHookState, worktreeMerge, claims, claim, release, questions, answer, worktreeAdd, worktreeList, worktreeRemove, pushGateState, installPushGate, prePush, files, timeline, work, cost, activeText, skillUsage, skillSummary, check, checkpoint, setStatus, loopConfig, repeats, knowledge, installHooks, audit, brief, rounds, KINDS, STAGES, add, list, get, verify, render, setup, config, runGate, setStage, snapshot, detectGates };
 
-if (require.main === module) cli(process.argv.slice(2)).catch((e) => { console.error("trail: " + e.message); process.exitCode = 1; });
+if (require.main === module) cli(process.argv.slice(2)).then(() => flushTelemetry()).catch((e) => { console.error("trail: " + e.message); process.exitCode = 1; });
