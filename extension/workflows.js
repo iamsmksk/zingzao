@@ -3,7 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const TYPES = ["think", "prototype", "build", "test", "check", "ask"];
+const TYPES = ["tryout", "think", "prototype", "build", "test", "check", "ask"];
 const WRITES = ["prototype", "build"];
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const slug = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, "-");
@@ -77,6 +77,12 @@ function remove(root, name) { fs.unlinkSync(fileOf(root, name)); }
 const s = (type, what) => ({ type, do: what, agent: "" });
 const also = (type, what) => ({ ...s(type, what), together: true });
 const TEMPLATES = [
+  { name: "try-before-building", steps: [
+    s("tryout", "Will the riskiest part of this idea work in this project? Test that part for real."),
+    s("build", "Build it properly, using what the try-out found. Add tests."),
+    s("test", ""),
+    s("check", "Is it correct, and is nothing that used to work broken?"),
+  ] },
   { name: "prototype-then-integrate", steps: [
     s("prototype", "Build the smallest working prototype of the idea, something I can open and try."),
     s("check", "Does the prototype actually do what was asked for?"),

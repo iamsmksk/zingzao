@@ -340,7 +340,7 @@ function swAgents(rows) {
   rows.push(el("div", { className: "bar" }, el("button", { textContent: "New agent", onclick: () => { swForm = { name: "", job: "", role: "builder", skills: [], join: false, find: "" }; draw(); } })));
 }
 let swFlow = "", swEdit = null, swBusy = false;
-const SW_STEP = { think: ["Think", "looks around and reports"], prototype: ["Prototype", "makes something to try"], build: ["Build", "changes your project"], test: ["Test", "runs your tests"], check: ["Check", "judges the work"], ask: ["You", "try it, then decide"] };
+const SW_STEP = { tryout: ["Try-out", "tests if it will work"], think: ["Think", "looks around and reports"], prototype: ["Prototype", "makes something to try"], build: ["Build", "changes your project"], test: ["Test", "runs your tests"], check: ["Check", "judges the work"], ask: ["You", "try it, then decide"] };
 function swFlowClass(run, steps, i) {
   if (!run) return "node";
   const all = run.agents.filter((a) => a.agent === "step:" + i), a = all[all.length - 1];
@@ -351,7 +351,8 @@ function swFlowClass(run, steps, i) {
   }
   if (!a) return "node missing";
   if (a.status === "working") return "node work";
-  if (a.status !== "done" || a.summary.indexOf("Tests fail") === 0 || a.summary.indexOf("Changes requested") === 0) return "node fail";
+  if (a.summary.indexOf("Needs to know:") === 0) return "node wait";
+  if (a.status !== "done" || ["Tests fail", "Changes requested", "It won't work"].some((w) => a.summary.indexOf(w) === 0)) return "node fail";
   return "node good";
 }
 function swFlowGraph(steps, run) {
@@ -486,6 +487,25 @@ function swStepCard(run) {
       el("button", { textContent: "Stop here", onclick: () => send({ type: "s-decide", id: run.id, action: "reject" }) })),
     el("small", { textContent: "This is saved. You can close ZingZao and come back to it another day." }));
 }
+function swQuestionCard(run) {
+  const a = run.approval;
+  const note = el("textarea", { value: swNote, placeholder: a.tryout ? "Or say what to try instead" : "Type your answer" });
+  note.oninput = () => { swNote = note.value; };
+  return el("div", { className: "card" },
+    el("b", { textContent: a.tryout ? "The try-out found a problem. Nothing has been built yet." : "An agent has a question for you, and no other agent could answer it." }),
+    el("div", { className: "hstat", textContent: a.question }),
+    note,
+    el("div", { className: "bar" },
+      el("button", { className: "on", textContent: a.tryout ? "Try again with this" : "Send answer", onclick: () => { send({ type: "s-decide", id: run.id, action: "revise", note: swNote }); if (swNote.trim()) swNote = ""; } }),
+      el("button", { textContent: a.tryout ? "Carry on anyway" : "Let the agent decide", onclick: () => send({ type: "s-decide", id: run.id, action: "approve" }) }),
+      el("button", { textContent: "Stop here", onclick: () => send({ type: "s-decide", id: run.id, action: "reject" }) })));
+}
+function swHandoff(h) {
+  const list = (label, items) => items.length ? [el("b", { textContent: label }), el("ul", {}, ...items.map((x) => el("li", { textContent: x })))] : [];
+  return el("details", {}, el("summary", { textContent: "Handoff" + (h.unsure.length ? "  (not sure about " + h.unsure.length + (h.unsure.length === 1 ? " thing)" : " things)") : "") }),
+    el("div", { className: "hstat", textContent: h.did }),
+    ...list("Files it touched", h.files), ...list("What it assumed", h.assumed), ...list("What it is not sure about", h.unsure));
+}
 function drawSwarm(rows) {
   if (!sw) { rows.push(el("div", { className: "empty", textContent: "Looking for agent runs…" })); return; }
   if (!sw.folder) { rows.push(el("div", { className: "empty", textContent: "Open a folder first (File > Open Folder). The agents work on the folder you have open." })); return; }
@@ -520,12 +540,16 @@ function drawSwarm(rows) {
   if (run) {
     rows.push(el("div", { className: "hstat" }, el("b", { className: run.status === "deployed" ? "ok" : ["failed", "gave-up"].indexOf(run.status) >= 0 ? "bad" : run.status === "waiting" ? "warn" : "", textContent: (SW_STATUS[run.status] || run.status) + "  " }), el("span", { textContent: run.goal + (run.runner === "practice" ? "  (practice agents)" : "") })));
     if (run.error) rows.push(el("pre", { textContent: run.error }));
+    if (run.canRetry) rows.push(el("div", { className: "bar" },
+      el("button", { className: "on", textContent: "Retry from where it stopped", onclick: () => send({ type: "s-retry", id: run.id }) }),
+      el("span", { className: "tag", textContent: "The steps that already finished are kept." })));
     if (run.active) rows.push(el("div", { className: "bar" }, el("button", { textContent: "Stop the agents", onclick: () => send({ type: "s-stop", id: run.id }) })));
     if (!run.active && (run.canUndo || run.hasResult)) rows.push(el("div", { className: "bar" },
       run.canUndo ? el("button", { textContent: "Undo this run", title: "Puts your files back as they were before these changes were added", onclick: () => send({ type: "s-undo", id: run.id }) }) : "",
       run.hasResult ? el("button", { textContent: "See what the agents made", title: "Their files are kept, whether you approved them or not", onclick: () => send({ type: "s-results", id: run.id }) }) : ""));
     if (run.status === "waiting" && run.approval && run.approval.kind === "step") rows.push(swStepCard(run));
-    if (run.status === "waiting" && run.approval && run.approval.kind !== "step") {
+    if (run.status === "waiting" && run.approval && run.approval.kind === "question") rows.push(swQuestionCard(run));
+    if (run.status === "waiting" && run.approval && run.approval.kind === "final") {
       const t = run.approval.tests, note = el("textarea", { value: swNote, placeholder: "Nearly right? Say what to change, for example: call it clearTicked instead" });
       note.oninput = () => { swNote = note.value; };
       rows.push(el("div", { className: "card" },
@@ -548,6 +572,7 @@ function drawSwarm(rows) {
       const last = a.log.length ? a.log[a.log.length - 1] : "";
       const r = row(a.title, a.status === "working" ? last || "thinking…" : a.summary, a.status + (a.end ? " · " + Math.max(1, Math.round(a.end - a.start)) + "s" : ""));
       if ((swAgent === a.agent || a.status === "working") && a.log.length) r.firstChild.append(el("pre", { className: "log", textContent: a.log.join(String.fromCharCode(10)) }));
+      if (a.handoff) r.firstChild.append(swHandoff(a.handoff));
       rows.push(r);
     });
   } else {
@@ -695,6 +720,7 @@ function open(context, deps) {
         return postSwarm();
       }
       if (m.type === "s-decide" && cwd && typeof m.id === "string") { swarm.decide(cwd, m.id, String(m.action), typeof m.note === "string" ? m.note : "", {}, Number.isInteger(m.pick) ? m.pick : null); return postSwarm(); }
+      if (m.type === "s-retry" && cwd && typeof m.id === "string") { swarm.retry(cwd, m.id); return postSwarm(); }
       if (m.type === "s-undo" && cwd && typeof m.id === "string") {
         if (!(await confirm("Undo this run?", "The files these agents changed go back to how they were before you approved. If you have edited any of them since, nothing is touched. The agents' version stays saved.", "Undo"))) return;
         swarm.undo(cwd, m.id);

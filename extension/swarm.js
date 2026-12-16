@@ -88,7 +88,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 function read(root, id) {
   if (!RUN_ID.test(id)) throw new Error("Bad run id.");
   const dir = path.join(root, ".zing", "swarm", id);
-  const r = { id, goal: "", runner: "", status: "starting", error: "", agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
+  const r = { id, goal: "", runner: "", status: "starting", error: "", errorKind: "", retryable: false, agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
   let raw = "";
   try { raw = fs.readFileSync(path.join(dir, "events.jsonl"), "utf8"); } catch (_) {}
   const open = {};
@@ -96,14 +96,19 @@ function read(root, id) {
     let e; try { e = JSON.parse(line); } catch (_) { continue; }
     if (e.type === "run-start") Object.assign(r, { goal: e.goal, runner: e.runner, pid: e.pid, workDir: e.work || "", solo: e.solo || "", workflow: e.workflow || null, started: e.t, status: "running" });
     else if (e.type === "resume") r.pid = e.pid;
+    else if (e.type === "retry") {
+      Object.assign(r, { status: "running", error: "", errorKind: "", retryable: false, approval: null, pid: null });
+      r.agents.forEach((a) => { if (a.status === "working") a.status = "stopped"; });
+    }
+    else if (e.type === "handoff" && open[e.agent]) open[e.agent].handoff = { did: e.did, files: e.files, assumed: e.assumed, unsure: e.unsure };
     else if (e.type === "agent-start") { const a = { agent: e.agent, title: e.title, status: "working", summary: "", log: [], start: e.t, end: null }; r.agents.push(a); open[e.agent] = a; }
     else if (e.type === "agent-log" && open[e.agent]) open[e.agent].log.push(e.text);
     else if (e.type === "tests" && open.tester && e.tail) open.tester.log.push(e.tail.slice(-600));
     else if (e.type === "agent-end" && open[e.agent]) Object.assign(open[e.agent], { status: e.status, summary: e.summary, end: e.t });
     else if (e.type === "answer") r.answer = e.text;
-    else if (e.type === "approval") { r.status = "waiting"; r.approval = { kind: e.kind || "final", step: e.step, title: e.title || "", folder: e.folder || "", options: e.options || null, files: e.files, review: e.review, decisions: e.decisions || [], tests: e.tests || { ran: false, command: "", output: "" } }; }
+    else if (e.type === "approval") { r.status = "waiting"; r.approval = { kind: e.kind || "final", question: e.question || "", tryout: !!e.tryout, step: e.step, title: e.title || "", folder: e.folder || "", options: e.options || null, files: e.files, review: e.review, decisions: e.decisions || [], tests: e.tests || { ran: false, command: "", output: "" } }; }
     else if (e.type === "decision") { r.status = "running"; r.approval = null; }
-    else if (e.type === "run-end") Object.assign(r, { status: e.status, error: e.error || "" });
+    else if (e.type === "run-end") Object.assign(r, { status: e.status, error: e.error || "", errorKind: e.kind || "", retryable: !!e.retry });
   }
   // A workflow that is waiting for the person has saved itself to disk and has no process. It can wait for days.
   r.parked = !!r.workflow && r.status === "waiting" && !children.has(id);
@@ -116,6 +121,9 @@ function read(root, id) {
       r.agents.forEach((a) => { if (a.status === "working") a.status = "stopped"; });
     }
   }
+  // A run can pick up where it left off if it failed in a way that allows it, or was cut off before it began deploying.
+  r.canRetry = !r.active && !!r.workDir && fs.existsSync(path.join(r.workDir)) && fs.existsSync(path.join(dir, "graph.db")) && fs.existsSync(path.join(dir, "base.json"))
+    && ((r.status === "failed" && r.retryable) || (r.status === "stopped" && !r.agents.some((a) => a.agent === "deployer")));
   r.hasResult = fs.existsSync(r.resultDir);
   r.canUndo = !r.active && r.status !== "undone" && fs.existsSync(path.join(dir, "backup", "manifest.json"));
   if (r.approval) { try { r.diff = fs.readFileSync(path.join(dir, "changes.diff"), "utf8").slice(0, 60000); } catch (_) {} }
@@ -168,6 +176,16 @@ function decide(root, id, action, note = "", env = {}, pick = null) {
   return r.parked ? launch(root, id, ["--resume", "--runner", r.runner], env) : null;
 }
 
+// Carries on with a run that failed or was stopped, from the last step that finished.
+function retry(root, id, env = {}) {
+  const r = read(root, id);
+  if (!r.canRetry) throw new Error("There is nothing to retry for that run. Start it again.");
+  if (list(root).some((x) => x.active)) throw new Error("Another run is working in this folder right now. Wait for it to finish first.");
+  if (!ready()) throw new Error("LangGraph is not set up yet. Press Set up LangGraph first.");
+  fs.appendFileSync(path.join(root, ".zing", "swarm", id, "events.jsonl"), JSON.stringify({ t: Date.now() / 1000, type: "retry" }) + "\n");
+  return launch(root, id, ["--retry", "--runner", r.runner], env);
+}
+
 // Stops only a swarm that this window started, together with the agents it launched.
 function stop(id) {
   const child = children.get(id);
@@ -178,4 +196,4 @@ function stop(id) {
 
 function stopAll() { for (const id of [...children.keys()]) { try { stop(id); } catch (_) {} } }
 
-module.exports = { ready, install, draft, start, read, list, decide, undo, stop, stopAll, venvPython };
+module.exports = { ready, install, draft, start, read, list, decide, retry, undo, stop, stopAll, venvPython };

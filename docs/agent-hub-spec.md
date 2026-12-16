@@ -631,6 +631,16 @@ A step with `"together": true` joins the group of the step above it (max 3). `wo
 
 **Verified:** graph tests including that parallel agents overlap in time, one objection sending a group back, tests alongside checks, and picking or revising one contestant. One real run from a typed sentence: two prototypes and later two reviewers in parallel, deployed in 104 s. **Not built:** parallel build steps (needs merging), nested groups.
 
+### 10.2i Added in 0.42.0: try-outs, retry, sorted errors, handoffs, agents asking for help
+
+- **Try-out step** (`tryout`), adapted from the MIT-licensed "spike" skill in Hermes Agent (itself adapted from get-shit-done): an agent writes `tryout/run.js` or `tryout/run.py` in its own copy, the runner executes it in the Low-integrity sandbox (120 s), and a second read-only call gives a typed `Verdict` from the code and its real output. The copy is deleted; the verdict is kept in `tryout-<step>.md` and the step notes. `wont-work` interrupts before the next step.
+- **Retry:** every run, not only workflows, now checkpoints to `graph.db` and keeps its work copy under `~/.zingzao/swarm-work/`. `--retry` invokes the graph with no input, which continues after the last completed node. Offered for failed runs and for stopped runs that had not started deploying; never after the deployer has started. Work copies of failed runs are removed after 7 days.
+- **Error kinds:** `slow` (one automatic retry), `busy` (three, after 20/60/120 s), `limit`, `login`, `other` (no automatic retry). Classified from the error text, so an unfamiliar message falls through to `other`, which is still retryable by hand.
+- **Handoff contract:** working agents end with `{did, assumed, unsure, blocked}`. `files` is computed from the folder before and after the agent ran, not taken from the agent. An answer without the JSON becomes a handoff with only `did`.
+- **Asking for help:** `blocked` first goes to a read-only helper agent; if it cannot answer, the graph interrupts with `kind: "question"`. At most two questions to the person per step. Prototypes in a race cannot ask.
+
+**Verified:** 19 tests against the real graph with scripted agents and injected failures, a click-through of the hub page, and one real run: a try-out that ran its own edge cases, then a build with a deliberately missing email address, which asked for it and deployed after the answer (75 s).
+
 ### 10.3 Ideas considered and left out
 
 | Idea | Why left out |

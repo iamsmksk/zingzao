@@ -76,6 +76,12 @@ In the **Agent swarm** tab, scroll to **My agents** and press **New agent**. Giv
 
 In the **Agent swarm** tab, scroll to **Workflows**, press **New workflow**, then **prototype then integrate** and **Save workflow**. Press **Run**, type an idea (for example *a button that clears all ticked todos*), choose **Practice agents** to try it free, and run it. It will stop twice for you: once to try the prototype, once to approve the finished work.
 
+### Try an idea before building it
+
+In **New workflow** choose **try before building** and save it. Its first step is a **Try-out**: an agent writes a tiny experiment, it is really run in a sandbox, and you get a verdict (*it works*, *it works with limits*, or *it won't work*) before anything is built. If the answer is no, it stops and asks you what to do. Try-outs are most interesting with real agents, for example with the task *save my todos so they are still there after I close the page*.
+
+While agents work, open **Handoff** under any of them to see what it did, what it assumed and what it is not sure about. If an agent is missing something only you know, you get a question card. If a run fails, press **Retry from where it stopped**.
+
 ### Try a race
 
 In **New workflow** choose **race two ideas**, save it and run it with **Practice agents**. Two prototypes are made at the same time and you pick one. At the end the tests and two checks run at the same time.
