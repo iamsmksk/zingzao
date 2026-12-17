@@ -690,6 +690,10 @@ A step with `"together": true` joins the group of the step above it (max 3). `wo
 - `extension/notify.js` polls run states for the open folder, shows the notifications and ticks the queue, so both work with the hub closed.
 - A task whose run failed or was stopped keeps its claim for Resume; giving it again releases the claim first.
 
+### 10.2r Board cards: details, priority, notes, holding (0.50.0)
+
+`extension/cardmeta.js` keeps, per card id, a priority (low, medium, high, critical), a due date (YYYY-MM-DD, checked as a real date), up to 30 notes of 600 characters, the time the card was first seen, a hold flag and a reset time, in `.zing/swarm/board.json` (git-ignored). `kanban.columns` takes `meta` and `now` and puts each card in a column by what is true of it: a held card, or one whose newest runs are three failures in a row since the reset time (stopped runs skipped, a turned-down or deployed run ends the streak), goes to Blocked and cannot be given. Cards sort by priority within a column. `swarm.give` adds the card's notes to the goal (`opts.cardNotes`, kept ahead of the typed note, which stays last). The queue skips a held or parked task. Hand-finishing a task by drag is allowed only from To do or a held or parked card, never for plan items.
+
 ### 10.2q Teaching the agents (0.49.0)
 
 - `extension/lessons.js` keeps the person's notes in `.zing/lessons.json`. Notes are grouped by the words they share (no model call). A group is suggested at 3, or at once for a `remember:` note. Rules are written only on approval, to `.zing/steering/learned.md` (the house-rules folder the swarm already reads), newest 20 only. Agent output never becomes a note: only words the person typed.

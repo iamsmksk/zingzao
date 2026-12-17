@@ -200,7 +200,7 @@ test("6: a bug from the Harness stays on the Board in Done after you approve it,
   const agents = [who("builder", "done", { start: 1000, end: 1030 }), who("tester", "done", { start: 1030, end: 1040 })];
   const goal = "Fix this bug from the project's trail (BUG-0002): Make the Add button bigger\n\nOnly the Add button.";
   const c = cardIn("done", { work: { bugs: [] }, runs: [run(agents, { status: "deployed", ticket: "BUG-0002", goal })] });
-  assert.deepStrictEqual(c, { id: "BUG-0002", title: "Make the Add button bigger", kind: "bug", cost: "2 agents, under a minute" });
+  assert.deepStrictEqual({ id: c.id, title: c.title, kind: c.kind, cost: c.cost }, { id: "BUG-0002", title: "Make the Add button bigger", kind: "bug", cost: "2 agents, under a minute" });
   assert.strictEqual(cardIn("done", { runs: [run(agents, { status: "undone", ticket: "BUG-0002", goal })] }), undefined);
 });
 
@@ -224,4 +224,38 @@ test("a run that was mistaken for stopped while it was starting up still closes 
     swarm.settle(d);
     assert.strictEqual(trail.states(d)[bug.id], "fixed");
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("the notes on a card go to the agents with the task, before what was typed when giving it", () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "cardnotes-"));
+  require("../extension/cardmeta").addNote(d, "t-1", "keep the colours", "you", 1);
+  const g = swarm.withNote("Do this task: Login", { note: "use quick mode please", cardNotes: require("../extension/cardmeta").notesText(d, "t-1") });
+  assert.match(g, /notes on this task[\s\S]*- keep the colours[\s\S]*use quick mode please$/i);
+  assert.ok(swarm.withNote("g".repeat(5000), { cardNotes: "- x".repeat(500), note: "LAST" }).endsWith("LAST"));
+  assert.ok(swarm.withNote("g".repeat(5000), { cardNotes: "- x".repeat(500), note: "LAST" }).length <= 4000);
+});
+
+test("the queue does not hand out a task that is on hold or parked", () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "qhold-"));
+  const cm = require("../extension/cardmeta");
+  const real = queue.deps(d);
+  const bead = { id: "t-1", title: "x", text: "", status: "open", blockedBy: [], holder: "" };
+  const b = require("../extension/beads"), was = { enabled: b.enabled, list: b.list };
+  b.enabled = () => true; b.list = () => [bead];
+  try {
+    assert.strictEqual(real.ready(d, "t-1"), true);
+    cm.hold(d, "t-1");
+    assert.strictEqual(real.ready(d, "t-1"), false);
+  } finally { b.enabled = was.enabled; b.list = was.list; }
+});
+
+test("a note written on a card reaches the agents in the goal of the run", opts, async () => {
+  const d = path.join(tmp(), "p");
+  await demo.create(d);
+  const id = trail.add(d, { kind: "bug", title: "there is no way to clear ticked todos", text: "Add clearDone, with a test.", by: "you" }).id;
+  require("../extension/cardmeta").addNote(d, id, "Keep it the same blue as the logo", "you");
+  const s = swarm.give(d, id, "practice", env, { quick: true, note: "go small" });
+  let goal = "";
+  for (let i = 0; i < 200 && !goal; i++) { goal = swarm.read(d, s.id).goal; if (!goal) await new Promise((x) => setTimeout(x, 200)); }
+  assert.match(goal, /Keep it the same blue as the logo[\s\S]*go small$/);
 });

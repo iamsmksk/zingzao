@@ -47,3 +47,57 @@ test("a task that others wait for says how many it unlocks, and stops saying it 
   const finished = { ...src, beads: src.beads.map((b) => (b.id === "t-2" ? { ...b, status: "closed" } : b)) };
   assert.strictEqual(card(finished, "t-1").unlocks, undefined);
 });
+
+// ---- 0.50.0: priority, due date, who, age, history, holding, and stopping after repeated failures
+const fail = (id, started, status = "failed") => ({ id, ticket: "t-1", status, started, error: "boom", agents: [] });
+const NOW = Date.UTC(2026, 11, 20, 12, 0, 0);
+const one = (extra) => ({ beads: [{ id: "t-1", title: "Login", status: "open", holder: "", blockedBy: [] }], now: NOW, ...extra });
+const cardOf = (s, id = "t-1") => kanban.columns(s).flatMap((c) => c.cards.map((x) => ({ ...x, col: c.id }))).find((x) => x.id === id);
+
+test("cards in a column are put in priority order, and a card says its priority and due date", () => {
+  const s = { now: NOW, beads: ["a", "b", "c", "d"].map((id) => ({ id, title: id, status: "open", holder: "", blockedBy: [] })),
+    meta: { a: { priority: "low" }, b: { priority: "critical" }, c: {}, d: { priority: "high", due: "2026-12-19" } } };
+  assert.deepStrictEqual(kanban.columns(s).find((c) => c.id === "todo").cards.map((x) => x.id), ["b", "d", "c", "a"]);
+  const d = cardOf(s, "d");
+  assert.deepStrictEqual([d.priority, d.due, d.late], ["high", "2026-12-19", true]);
+  assert.strictEqual(cardOf(s, "c").priority, "medium");
+  assert.strictEqual(cardOf({ ...s, meta: { c: { due: "2026-12-20" } } }, "c").late, false);
+});
+
+test("three failures in a row park a task in Blocked and it can no longer be given, until you let it go", () => {
+  const runs = [fail("r1", 100), fail("r2", 200), fail("r3", 300)];
+  const c = cardOf(one({ runs }));
+  assert.strictEqual(c.col, "blocked");
+  assert.ok(!c.give);
+  assert.strictEqual(c.parked, true);
+  assert.match(c.note, /failed 3 times in a row/);
+  assert.strictEqual(cardOf(one({ runs: runs.slice(0, 2) })).col, "todo");
+  assert.strictEqual(cardOf(one({ runs: [fail("r1", 100), { ...fail("r2", 200), status: "deployed" }, fail("r3", 300), fail("r4", 400)] })).col, "todo");
+  assert.strictEqual(cardOf(one({ runs, meta: { "t-1": { resetAt: 350 * 1000 } } })).col, "todo");
+  assert.strictEqual(cardOf(one({ runs: [...runs, fail("r4", 400, "stopped")] })).col, "blocked");
+});
+
+test("a card you put on hold sits in Blocked and says so", () => {
+  const c = cardOf(one({ meta: { "t-1": { hold: true } } }));
+  assert.deepStrictEqual([c.col, c.held, !!c.give], ["blocked", true, false]);
+  assert.match(c.note, /on hold/);
+});
+
+test("a card says who has it, how long it has been on the board, how many notes, and its history", () => {
+  const meta = { "t-1": { seen: NOW - 2 * 3600 * 1000, notes: [{ at: 1, by: "you", text: "x" }, { at: 2, by: "you", text: "y" }] } };
+  const c = cardOf(one({ meta, runs: [{ ...fail("r1", 100), status: "rejected" }, fail("r2", 200)] }));
+  assert.strictEqual(c.age, "2 hours");
+  assert.strictEqual(c.notes, 2);
+  assert.deepStrictEqual(c.history.map((h) => h.run), ["r2", "r1"]);
+  assert.match(c.history[0].text, /boom/);
+  assert.match(c.history[1].text, /turned it down/i);
+  const held = cardOf({ beads: [{ id: "t-1", title: "L", status: "in_progress", holder: "codex", blockedBy: [] }], now: NOW });
+  assert.strictEqual(held.who, "codex");
+  assert.strictEqual(cardOf(one({ runs: [{ id: "r", ticket: "t-1", status: "running", started: 1, agents: [], solo: "fixer" }] })).who, "fixer");
+  assert.strictEqual(cardOf(one()).who, "");
+});
+
+test("the details of a task come with its card", () => {
+  const c = cardOf({ beads: [{ id: "t-1", title: "L", text: "Use the existing blue.", status: "open", holder: "", blockedBy: [] }], now: NOW });
+  assert.strictEqual(c.text, "Use the existing blue.");
+});

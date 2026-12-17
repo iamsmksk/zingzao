@@ -122,7 +122,8 @@ function told(root, id, agent) {
 // What the person said while handing the task over goes at the end of the goal, and is never the part that gets cut off.
 function withNote(goal, opts) {
   const note = String(opts.note || "").trim().slice(0, 1200);
-  const tail = note ? "\n\nThe person added this when they gave you the task:\n" + note : "";
+  const cardNotes = String(opts.cardNotes || "").trim().slice(0, 1800);
+  const tail = (cardNotes ? "\n\n" + cardNotes : "") + (note ? "\n\nThe person added this when they gave you the task:\n" + note : "");
   return goal.slice(0, 4000 - tail.length) + tail;
 }
 
@@ -138,6 +139,7 @@ function letGo(root, ticket) {
 }
 
 function give(root, ticket, runner, env = {}, opts = {}) {
+  opts = { ...opts, cardNotes: require("./cardmeta").notesText(root, ticket) };
   if (/^\s*remember\s*[:\-–]/i.test(String(opts.note || ""))) { try { require("./lessons").note(root, opts.note); } catch (_) {} }
   letGo(root, ticket);
   if (isBead(root, ticket)) return giveBead(root, ticket, runner, env, opts);
@@ -408,4 +410,4 @@ function stop(id) {
 
 function stopAll() { for (const id of [...children.keys()]) { try { stop(id); } catch (_) {} } }
 
-module.exports = { ready, install, ask, grill, draft, whatif, told, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };
+module.exports = { ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };

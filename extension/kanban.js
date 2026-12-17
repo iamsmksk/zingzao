@@ -80,7 +80,44 @@ function cost(run) {
   return n + (n === 1 ? " agent, " : " agents, ") + time;
 }
 
+// Three failures in a row, and the agents stop being handed the task until you let it go. Stopping it yourself or turning it down is not a failure.
+const FAIL_LIMIT = 3;
+function failStreak(runsNewestFirst, resetAt) {
+  let n = 0;
+  for (const r of runsNewestFirst) {
+    if (resetAt && (r.started || 0) * 1000 < resetAt) break;
+    if (r.status === "stopped") continue;
+    if (r.status === "failed" || r.status === "gave-up") n++;
+    else break;
+  }
+  return n;
+}
+// Why a task must not go to the agents right now: "hold" (you paused it), "parked" (it kept failing), or "" (it can go).
+function holdReason(runsForTask, m) {
+  const meta = m || {};
+  if (meta.hold) return "hold";
+  const newest = [...runsForTask].sort((a, b) => (b.started || 0) - (a.started || 0));
+  return failStreak(newest, meta.resetAt || 0) >= FAIL_LIMIT ? "parked" : "";
+}
+const RANK = { critical: 3, high: 2, medium: 1, low: 0 };
+function ago(ms) {
+  const m = Math.floor(ms / 60000);
+  if (m < 1) return "less than a minute";
+  if (m < 60) return m + (m === 1 ? " minute" : " minutes");
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + (h === 1 ? " hour" : " hours");
+  const d = Math.floor(h / 24);
+  return d + (d === 1 ? " day" : " days");
+}
+function today(now) { const d = new Date(now); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+function said(r) {
+  const f = failure(r);
+  if (f) return f;
+  return { deployed: "Done. The changes are in your folder." + (cost(r) ? " (" + cost(r) + ")" : ""), rejected: "You turned it down.", undone: "You undid it.", waiting: "Waiting for your answer.", running: "The agents are working on it.", starting: "The agents are getting started." }[r.status] || r.status;
+}
+
 function columns(src) {
+  const meta = src.meta || {}, now = src.now || Date.now();
   const out = Object.fromEntries(COLUMNS.map(([id]) => [id, []]));
   const runs = [...(src.runs || [])].sort((a, b) => (b.started || Infinity) - (a.started || Infinity) || 0);
   const claims = (src.claims || []).filter((c) => c.role === "build");
@@ -95,6 +132,9 @@ function columns(src) {
     if (waiting) { const look = review(waiting); return out.waiting.push({ ...card, run: waiting.id, note: look ? "the agents are finished and want your answer" : "the agents need a word with you", ...(look ? { review: look } : {}) }); }
     if (working) return out.doing.push({ ...card, run: working.id, progress: progress(working) });
     const failed = mine.length ? failure(mine[0]) : "";
+    const why = holdReason(mine, meta[card.id]);
+    if (why === "hold") return out.blocked.push({ ...card, held: true, note: "on hold: you paused this one" });
+    if (why === "parked") return out.blocked.push({ ...card, parked: true, note: "failed " + failStreak(mine, (meta[card.id] || {}).resetAt || 0) + " times in a row, so I stopped giving it to the agents. Press Let it try again when you have changed something.", ...(mine[0] ? { run: mine[0].id } : {}) });
     if (holder && !(failed && holder === "swarm")) return out.doing.push({ ...card, note: holder === "swarm" ? "the agents have it" : holder + " is on it" });
     if (blockedBy && blockedBy.length) return out.blocked.push({ ...card, note: "waiting for: " + blockedBy.join(", ") });
     out.todo.push({ ...card, give: true, pick: suggest(card.title, text), ...(failed ? { failed, run: mine[0].id } : {}) });
@@ -117,7 +157,25 @@ function columns(src) {
     out.done.unshift({ id: r.ticket, title: titleOf(r), kind, ...(cost(r) ? { cost: cost(r) } : {}) });
   }
   out.done = out.done.slice(0, 30);
+  const texts = {};
+  [...(work.bugs || []), ...(work.followups || []), ...beads].forEach((x) => { if (x.text) texts[x.id] = String(x.text).slice(0, 600); });
+  const decorate = (c) => {
+    const m = meta[c.id] || {}, mine = runs.filter((r) => r.ticket === c.id);
+    const live = mine.find((r) => ["starting", "running", "waiting"].includes(r.status));
+    const holder = (src.beads || []).find((b) => b.id === c.id && b.status === "in_progress") ? ((src.beads || []).find((b) => b.id === c.id).holder || "someone") : held(c.id);
+    const who = live ? live.solo || "the agents" : holder === "swarm" ? "the agents" : holder || "";
+    return {
+      ...c, who, priority: m.priority || "medium", ...(m.due ? { due: m.due, late: m.due < today(now) } : {}),
+      ...(texts[c.id] ? { text: texts[c.id] } : {}), ...(m.seen ? { age: ago(Math.max(0, now - m.seen)) } : {}),
+      ...((m.notes || []).length ? { notes: m.notes.length, noteList: m.notes.slice(-30) } : {}),
+      history: mine.slice(0, 6).map((r) => ({ run: r.id, status: r.status, at: r.started || 0, text: said(r) })),
+    };
+  };
+  for (const [id] of COLUMNS) {
+    out[id] = out[id].map(decorate);
+    if (id !== "done") out[id] = out[id].map((c, i) => [c, i]).sort((a, b) => RANK[b[0].priority] - RANK[a[0].priority] || a[1] - b[1]).map((x) => x[0]);
+  }
   return COLUMNS.map(([id, title]) => ({ id, title, cards: out[id] }));
 }
 
-module.exports = { columns, suggest, progress, review, failure, cost };
+module.exports = { columns, suggest, progress, review, failure, cost, holdReason, failStreak, FAIL_LIMIT };

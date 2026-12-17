@@ -58,7 +58,11 @@ function deps(home) {
   };
   return {
     list: swarm.list, settle: swarm.settle, busy: require("./improve").busy,
-    ready: (root, id) => !!find(root, id),
+    ready: (root, id) => {
+      if (!find(root, id)) return false;
+      let m = {}; try { m = require("./cardmeta").get(root, id); } catch (_) {}
+      return !kanban.holdReason(swarm.list(root).filter((r) => r.ticket === id), m);
+    },
     give: (root, id, runner) => {
       const t = find(root, id);
       return swarm.give(root, id, runner, {}, { home, quick: kanban.suggest(t.title, t.text).mode === "quick" });

@@ -227,6 +227,14 @@ Any think, prototype, build or check step can be given to one of your agents, wi
 
 **What the agents' tests are allowed to do** (changed in 0.47.2). Agents write tests, and those tests run before you approve anything, so they run locked up. If your test command is run by node (for example `node --test`), the tests cannot read your files, cannot change them and have no internet. Other test commands (pytest, npm scripts) run in a basic sandbox that stops them changing your files but not reading them or going online; the Approve card tells you when that was the case. Agents also never load Claude Code settings or hooks from the folder they work in.
 
+**More on every Board card** (added in 0.50.0).
+- **Details.** Click a card's title, or its Details link, to open a panel on the right. It shows the full task, what happened so far, and your notes. Escape closes it.
+- **Priority and due date.** Give a task a priority (Low, Medium, High or Critical) and an optional due date, when you add it or later in the Details panel. Critical and High tasks go to the top of their column, and a task past its date says overdue.
+- **Notes.** Write a note on a card. The next time the agents work on that task, they read your notes.
+- **Drag and drop.** Drag a card to Done (it asks first, and only for a task that is ready or on hold), to Blocked to put it on hold (it asks first), or back to To do to let it go. Drop a ready task on Being worked on to choose who does it. The agents move cards in and out of Waiting for you by themselves.
+- **Stops after three failures.** If the agents fail at the same task three times in a row, the card moves to Blocked and is not handed out again, not even by the queue. Press Let it try again when you have changed something. Stopping a run yourself, or turning it down, does not count as a failure.
+- **Who and how long.** Each card says who has it and how long it has been on the board. Use Who has it and Priority above the columns to show only some cards.
+
 **A tidier Board** (added in 0.49.1). Each column title is bold with a coloured dot, and the number of tasks in it sits in a small circle. Cards show what kind of task it is and its id as small tags. A task that other tasks are waiting for shows an "unlocks 2" tag, so you can see which one to do first. An empty column says "Nothing here".
 
 **Teaching the agents** (added in 0.49.0).

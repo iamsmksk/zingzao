@@ -9,6 +9,7 @@ const queue = require("./queue");
 const lessons = require("./lessons");
 const improve = require("./improve");
 const kanban = require("./kanban");
+const cardmeta = require("./cardmeta");
 const trail = require("./trail");
 const demo = require("./demo");
 const fs = require("fs");
@@ -50,7 +51,12 @@ svg .sub{opacity:.65;font-size:10px}
 .edge{stroke:var(--vscode-foreground,#ccc);opacity:.55;fill:none;stroke-width:1.5}
 .chip{padding:3px 9px;font-size:12px}
 .kan{display:grid;grid-template-columns:repeat(5,minmax(165px,1fr));gap:8px;overflow-x:auto;margin:10px 0}.kan .col{background:rgba(127,127,127,.07);border-radius:8px;padding:6px;min-height:90px}.kan .col>.ch{display:flex;align-items:center;gap:7px;margin:2px 4px 8px}.kan .ch .dot{width:8px;height:8px;border-radius:50%;background:#8b949e;flex:none}.kan .ch strong{font-weight:700;font-size:13px}.kan .ch .n{margin-left:auto;min-width:22px;height:22px;padding:0 6px;box-sizing:border-box;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;background:rgba(127,127,127,.25)}.kan .ch .n.zero{opacity:.45}.kan .col.doing .dot{background:#3794ff}.kan .col.waiting .dot{background:#e6a700}.kan .col.done .dot{background:#4fb286}.kan .col.blocked .dot{background:#a98bd8}.kan .col .none{opacity:.5;font-size:12px;text-align:center;padding:14px 4px}
-.kan .tk{border:1px solid var(--vscode-panel-border,#555);border-left:3px solid #8b949e;border-radius:8px;padding:8px 9px;margin-top:7px;background:var(--vscode-editor-background,#1e1e1e);box-shadow:0 1px 2px rgba(0,0,0,.25);transition:box-shadow .15s}.kan .tk:hover{box-shadow:0 3px 8px rgba(0,0,0,.35)}.kan .tk .ttl{display:block;font-weight:600;line-height:1.3}.kan .tk .meta{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:5px}.kan .tk .chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;background:rgba(127,127,127,.2)}.kan .tk .chip.unlock{background:rgba(79,178,134,.2);color:#7fd1ab}.kan .tk .tid{font-family:var(--vscode-editor-font-family,monospace);font-size:11px;opacity:.6}.kan .tk .tnote{display:block;opacity:.7;font-size:.9em;margin-top:4px}.kan .tk small{display:block;opacity:.65;margin-top:3px}.kan .tk button{margin:6px 4px 0 0;padding:3px 8px;font-size:12px}
+.kan .tk{border:1px solid var(--vscode-panel-border,#555);border-left:3px solid #8b949e;border-radius:8px;padding:8px 9px;margin-top:7px;background:var(--vscode-editor-background,#1e1e1e);box-shadow:0 1px 2px rgba(0,0,0,.25);transition:box-shadow .15s}.kan .tk:hover{box-shadow:0 3px 8px rgba(0,0,0,.35)}.kan .tk .ttl{display:block;font-weight:600;line-height:1.3}.kan .tk .meta{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:5px}.kan .tk .chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;background:rgba(127,127,127,.2)}.kan .tk .chip.prio-critical{background:#7A2B30;color:#ffd7d9}.kan .tk .chip.prio-high{background:#6b4f12;color:#ffe3a3}.kan .tk .chip.prio-low{opacity:.6}.kan .tk .chip.late{background:#7A2B30;color:#ffd7d9}
+.kan .tk[draggable=true]{cursor:grab}.kan .col.over{outline:2px dashed #3794ff;outline-offset:-3px}.kan .tk .ttl{cursor:pointer}.kan .tk .lnk{background:none;border:0;padding:0;margin:0;color:var(--vscode-textLink-foreground,#3794ff);cursor:pointer;font-size:11px}.kan .tk .age{font-size:11px;opacity:.6}
+.fbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}.fbar label{display:flex;gap:5px;align-items:center}.fbar select{width:auto}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(400px,92vw);overflow:auto;box-sizing:border-box;padding:14px 16px;background:var(--vscode-editor-background,#1e1e1e);border-left:1px solid var(--vscode-panel-border,#555);box-shadow:-6px 0 18px rgba(0,0,0,.4);z-index:20;display:flex;flex-direction:column;gap:10px}
+.drawer .chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;background:rgba(127,127,127,.2)}.drawer .meta{display:flex;flex-wrap:wrap;gap:5px;align-items:center}.drawer .tid{font-family:var(--vscode-editor-font-family,monospace);font-size:11px;opacity:.6}.drawer h3{margin:0}.drawer .x{align-self:flex-end}.drawer ul{margin:0;padding-left:18px}.drawer textarea,.drawer input,.drawer select{box-sizing:border-box;width:100%}.drawer .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.drawer .note{border-left:3px solid #8886;padding:2px 8px}.drawer .note small{opacity:.65;display:block}.drawer .det{white-space:pre-wrap;opacity:.9}
+.kan .tk .chip.unlock{background:rgba(79,178,134,.2);color:#7fd1ab}.kan .tk .tid{font-family:var(--vscode-editor-font-family,monospace);font-size:11px;opacity:.6}.kan .tk .tnote{display:block;opacity:.7;font-size:.9em;margin-top:4px}.kan .tk small{display:block;opacity:.65;margin-top:3px}.kan .tk button{margin:6px 4px 0 0;padding:3px 8px;font-size:12px}
 .shots{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}.shots figure{margin:0;flex:1 1 240px}.shots img{width:100%;border:1px solid #8884;border-radius:6px;background:#fff}.shots figcaption{opacity:.8;margin-bottom:3px}
 .alarm{border:1px solid #7A3B40;background:#2D1618;color:#f0e6e6;border-radius:8px;padding:8px 10px;margin:6px 0}
 .idea{border:1px solid #8883;border-radius:8px;padding:10px;margin:8px 0}.idea textarea,.idea input{width:100%;box-sizing:border-box;margin:6px 0}.idea .q{margin-top:10px}.idea .t{display:flex;gap:6px;align-items:center}
@@ -363,7 +369,7 @@ function swVersions(run) {
     })),
     el("small", { textContent: "Keep one and the others are turned down by themselves. One try can look better by luck, so if it is close, use Run it again unchanged." }));
 }
-let bdata = null, bdJson = "", bdForm = { title: "", text: "", after: "" };
+let bdata = null, bdJson = "", bdForm = { title: "", text: "", after: "", priority: "", due: "" };
 let gr = { step: "", idea: "", qs: [], ans: [], tasks: [], error: "" };
 function drawIdea() {
   const box = el("div", { className: "idea" });
@@ -402,7 +408,7 @@ function drawIdea() {
   }
   return box;
 }
-let bdPick = null, bdTicks = [], bdAsk = {}, lsText = {}, lsAdd = "", lsOpen = null;
+let bdPick = null, bdTicks = [], bdAsk = {}, lsText = {}, lsAdd = "", lsOpen = null, bdDetail = null, bdFilter = { who: "", prio: "" }, bdMsg = "", bdNoteText = {};
 function bdLessons() {
   const L = bdata.lessons;
   if (!L) return "";
@@ -465,9 +471,18 @@ function bdPicker(x) {
 function bdCard(c, x) {
   const t = el("div", { className: "tk" }, el("span", { className: "ttl", textContent: x.title }),
     el("div", { className: "meta" }, el("span", { className: "chip", textContent: x.kind }), el("span", { className: "tid", textContent: x.id }),
-      ...(x.unlocks ? [el("span", { className: "chip unlock", textContent: "unlocks " + x.unlocks })] : [])),
+      ...(x.priority && x.priority !== "medium" ? [el("span", { className: "chip prio-" + x.priority, textContent: x.priority })] : []),
+      ...(x.due ? [el("span", { className: "chip" + (x.late ? " late" : ""), textContent: (x.late ? "overdue " : "due ") + bdDate(x.due) })] : []),
+      ...(x.unlocks ? [el("span", { className: "chip unlock", textContent: "unlocks " + x.unlocks })] : []),
+      ...(x.notes ? [el("span", { className: "chip", textContent: x.notes + (x.notes === 1 ? " note" : " notes") })] : []),
+      el("button", { className: "lnk", textContent: "Details", onclick: () => { bdDetail = x.id; draw(); } })),
+    ...(x.age || x.who ? [el("small", { className: "age", textContent: [x.who ? "with " + x.who : "", x.age ? "on the board " + x.age : ""].filter(Boolean).join(" · ") })] : []),
     ...(x.note ? [el("small", { className: "tnote", textContent: x.note })] : []));
   const see = (label, on) => el("button", { className: on ? "on" : "", textContent: label, onclick: () => { tab = "swarm"; swNew = false; swRun = x.run; draw(); } });
+  t.querySelector(".ttl").onclick = () => { bdDetail = x.id; draw(); };
+  if (c.id !== "waiting") { t.draggable = true; t.ondragstart = (ev) => { ev.dataTransfer.setData("text/plain", x.id); ev.dataTransfer.effectAllowed = "move"; }; }
+  if (x.held) t.append(el("button", { className: "on", textContent: "Let it go", onclick: () => send({ type: "c-unblock", id: x.id }) }));
+  if (x.parked) { t.append(el("button", { className: "on", textContent: "Let it try again", onclick: () => send({ type: "c-unblock", id: x.id }) })); if (x.run) t.append(see("See what happened")); }
   if (x.cost) t.append(el("small", { textContent: x.cost }));
   if (x.failed) t.append(el("small", { className: "why", textContent: x.failed }));
   if (x.progress) t.append(el("progress", { max: 100, value: x.progress.pct }), el("b", { textContent: x.progress.pct + "%" }), el("small", { textContent: x.progress.label }),
@@ -503,6 +518,62 @@ function bdCard(c, x) {
     }
   }
   return t;
+}
+const BD_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function bdDate(s) { const p = String(s).split("-"); return BD_MONTHS[+p[1] - 1] + " " + +p[2]; }
+function bdFind(id) { for (const c of bdata.columns) for (const x of c.cards) if (x.id === id) return { card: x, col: c.id }; return null; }
+function bdSay(t) { bdMsg = t; draw(); setTimeout(() => { if (bdMsg === t) { bdMsg = ""; if (tab === "board") draw(); } }, 5000); }
+function bdDrop(to, ev) {
+  ev.preventDefault();
+  const id = ev.dataTransfer.getData("text/plain"), at = id && bdata ? bdFind(id) : null;
+  if (!at || at.col === to) return;
+  if (to === "doing" && at.card.give) { bdPick = { id, mode: "auto", agent: "", workflow: "", note: "" }; draw(); return; }
+  if (["done", "blocked", "todo"].includes(to)) { send({ type: "c-move", id, to }); return; }
+  bdSay("The agents move cards in and out of that column by themselves. To start one, drop it on Being worked on, or press Give to agents.");
+}
+function bdDrawer() {
+  const at = bdDetail && bdata ? bdFind(bdDetail) : null;
+  if (!at) return "";
+  const x = at.card, col = bdata.columns.find((c) => c.id === at.col);
+  const prio = el("select", {}, ...["critical", "high", "medium", "low"].map((p) => el("option", { value: p, textContent: p.charAt(0).toUpperCase() + p.slice(1) })));
+  prio.value = x.priority || "medium";
+  prio.onchange = () => send({ type: "c-set", id: x.id, priority: prio.value });
+  const due = el("input", { type: "date", value: x.due || "" });
+  due.onchange = () => send({ type: "c-set", id: x.id, due: due.value });
+  const draft = el("textarea", { rows: 3, value: bdNoteText[x.id] || "", placeholder: "Write a note. The agents read it the next time they work on this." });
+  draft.oninput = () => { bdNoteText[x.id] = draft.value; };
+  const d = el("div", { className: "drawer", role: "dialog", "aria-label": "Task details" },
+    el("button", { className: "x", textContent: "Close", onclick: () => { bdDetail = null; draw(); } }),
+    el("h3", { textContent: x.title }),
+    el("div", { className: "meta" }, el("span", { className: "chip", textContent: x.kind }), el("span", { className: "tid", textContent: x.id }), el("span", { className: "chip", textContent: col ? col.title : "" }),
+      ...(x.who ? [el("span", { className: "chip", textContent: "with " + x.who })] : [])),
+    ...(x.age ? [el("small", { textContent: "On the board for " + x.age + "." })] : []),
+    ...(x.text ? [el("div", { className: "det", textContent: x.text })] : [el("small", { textContent: "No more details were written for this task." })]),
+    ...(x.note ? [el("small", { textContent: x.note })] : []),
+    ...(x.failed ? [el("small", { className: "why", textContent: x.failed })] : []),
+    el("div", { className: "row2" }, el("label", {}, el("small", { textContent: "Priority" }), prio), el("label", {}, el("small", { textContent: "Due" }), due)),
+    el("b", { textContent: "What happened so far" }),
+    (x.history || []).length ? el("ul", {}, ...x.history.map((h) => el("li", { textContent: (h.at ? new Date(h.at * 1000).toLocaleString() + ": " : "") + h.text }))) : el("small", { textContent: "The agents have not worked on this yet." }),
+    el("b", { textContent: "Notes" }),
+    ...(x.noteList || []).map((n) => el("div", { className: "note" }, el("small", { textContent: n.by + " · " + new Date(n.at).toLocaleString() }), el("span", { textContent: n.text }))),
+    draft,
+    el("button", { className: "on", textContent: "Add note", onclick: () => { const text = (bdNoteText[x.id] || "").trim(); if (!text) return; bdNoteText[x.id] = ""; send({ type: "c-note", id: x.id, text }); } }));
+  if (x.give) d.append(el("button", { className: "on", textContent: "Give to agents", onclick: () => { bdPick = { id: x.id, mode: "auto", agent: "", workflow: "", note: "" }; bdDetail = null; draw(); } }),
+    el("button", { textContent: "Put on hold", onclick: () => send({ type: "c-hold", id: x.id }) }));
+  if (x.held || x.parked) d.append(el("button", { className: "on", textContent: x.parked ? "Let it try again" : "Let it go", onclick: () => send({ type: "c-unblock", id: x.id }) }));
+  return d;
+}
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && bdDetail) { bdDetail = null; draw(); } });
+function bdFilters() {
+  const names = [...new Set(bdata.columns.flatMap((c) => c.cards.map((x) => x.who)).filter(Boolean))].sort();
+  const who = el("select", {}, el("option", { value: "", textContent: "Everyone" }), el("option", { value: "__none", textContent: "Nobody yet" }), ...names.map((n) => el("option", { value: n, textContent: n })));
+  who.value = [...who.options].some((o) => o.value === bdFilter.who) ? bdFilter.who : "";
+  who.onchange = () => { bdFilter.who = who.value; draw(); };
+  const pr = el("select", {}, el("option", { value: "", textContent: "Any" }), ...["critical", "high", "medium", "low"].map((p) => el("option", { value: p, textContent: p.charAt(0).toUpperCase() + p.slice(1) })));
+  pr.value = bdFilter.prio;
+  pr.onchange = () => { bdFilter.prio = pr.value; draw(); };
+  return el("div", { className: "fbar" }, el("label", {}, el("span", { textContent: "Who has it" }), who), el("label", {}, el("span", { textContent: "Priority" }), pr),
+    ...(bdFilter.who || bdFilter.prio ? [el("button", { textContent: "Show everything", onclick: () => { bdFilter = { who: "", prio: "" }; draw(); } })] : []));
 }
 function bdQueue() {
   const q = bdata.queue;
@@ -543,16 +614,29 @@ function drawBoard(rows) {
     after.value = open.some((c) => c.id === bdForm.after) ? bdForm.after : "";
     after.onchange = () => { bdForm.after = after.value; };
   }
-  rows.push(el("div", { className: "bar" }, title, text, after, el("button", { className: "on", textContent: bdata.beads ? "Add task" : "Add bug", onclick: () => { if (bdForm.title.trim()) send({ type: "b-add", title: bdForm.title, text: bdForm.text, after: bdata.beads ? bdForm.after : "" }); } })));
+  const prioNew = el("select", { title: "How important is it?" }, el("option", { value: "", textContent: "Priority: medium" }), ...["critical", "high", "low"].map((p) => el("option", { value: p, textContent: "Priority: " + p })));
+  prioNew.value = bdForm.priority;
+  prioNew.onchange = () => { bdForm.priority = prioNew.value; };
+  const dueNew = el("input", { type: "date", value: bdForm.due, title: "Due date (optional)" });
+  dueNew.onchange = () => { bdForm.due = dueNew.value; };
+  rows.push(el("div", { className: "bar" }, title, text, after, prioNew, dueNew, el("button", { className: "on", textContent: bdata.beads ? "Add task" : "Add bug", onclick: () => { if (bdForm.title.trim()) send({ type: "b-add", title: bdForm.title, text: bdForm.text, after: bdata.beads ? bdForm.after : "", priority: bdForm.priority, due: bdForm.due }); } })));
   rows.push(bdLessons());
   rows.push(bdQueue());
   const q = $("q").value.trim().toLowerCase();
+  rows.push(bdFilters());
+  if (bdMsg) rows.push(el("div", { className: "hstat warn", textContent: bdMsg }));
+  const shown = (x) => (!q || (x.id + " " + x.title + " " + x.kind).toLowerCase().includes(q)) && (!bdFilter.who || (bdFilter.who === "__none" ? !x.who : x.who === bdFilter.who)) && (!bdFilter.prio || x.priority === bdFilter.prio);
   rows.push(el("div", { className: "kan" }, ...bdata.columns.map((c) => {
-    const cards = c.cards.filter((x) => !q || (x.id + " " + x.title + " " + x.kind).toLowerCase().includes(q));
-    return el("div", { className: "col " + c.id },
+    const cards = c.cards.filter(shown);
+    const col = el("div", { className: "col " + c.id },
       el("div", { className: "ch" }, el("span", { className: "dot" }), el("strong", { textContent: c.title }), el("span", { className: "n" + (cards.length ? "" : " zero"), textContent: String(cards.length), title: cards.length + (cards.length === 1 ? " task" : " tasks") })),
-      ...(cards.length ? cards.map((x) => bdCard(c, x)) : [el("div", { className: "none", textContent: q ? "No match" : "Nothing here" })]));
+      ...(cards.length ? cards.map((x) => bdCard(c, x)) : [el("div", { className: "none", textContent: q || bdFilter.who || bdFilter.prio ? "No match" : "Nothing here" })]));
+    col.ondragover = (ev) => { ev.preventDefault(); col.classList.add("over"); };
+    col.ondragleave = () => col.classList.remove("over");
+    col.ondrop = (ev) => { col.classList.remove("over"); bdDrop(c.id, ev); };
+    return col;
   })));
+  rows.push(bdDrawer());
   const flip = (key, label, about) => {
     const box = el("input", { type: "checkbox", checked: bdata.settings[key] === true });
     box.onchange = () => send({ type: "b-setting", key, value: box.checked });
@@ -1042,7 +1126,7 @@ window.addEventListener("message", (e) => {
   if (e.data.kind === "board") { const j = JSON.stringify(e.data); if (j === bdJson) return; bdJson = j; bdata = e.data; if (tab !== "board") return; const a = document.activeElement; if (a && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && a.type !== "checkbox" && a.type !== "radio")) && $("list").contains(a)) return; return draw(); }
   if (e.data.kind === "improve-ideas") { if (swImp && swImp.name === e.data.name) { swImp.tasks = e.data.tasks.map((t) => ({ text: t, on: false })); swImp.tasks.slice(0, 2).forEach((t) => { t.on = true; }); if (tab === "swarm") draw(); } return; }
   if (e.data.kind === "board-given") { bdPick = null; bdTicks = []; if (tab === "board") draw(); return; }
-  if (e.data.kind === "board-added") { bdForm = { title: "", text: "", after: "" }; return; }
+  if (e.data.kind === "board-added") { bdForm = { title: "", text: "", after: "", priority: "", due: "" }; return; }
   if (e.data.kind === "grill") {
     const d = e.data;
     if (d.error) { gr.error = d.error; gr.step = d.back; }
@@ -1121,14 +1205,23 @@ function open(context, deps) {
 
   const settingsFile = path.join(home, ".zingzao", "settings.json");
   const settings = () => { try { return JSON.parse(fs.readFileSync(settingsFile, "utf8")) || {}; } catch (_) { return {}; } };
+  const columnsNow = () => {
+    let tasks = [], error = "";
+    if (beads.enabled(cwd)) { try { tasks = beads.list(cwd); } catch (e) { error = e.message; } }
+    let h = {}; try { if (trail.config(cwd)) h = trail.snapshot(cwd, home); } catch (_) {}
+    const make = () => kanban.columns({ work: h.work, plan: h.plan, claims: h.claims, runs: swarm.list(cwd), beads: tasks, meta: cardmeta.all(cwd), now: Date.now() });
+    let columns = make();
+    const fresh = columns.flatMap((c) => c.cards).filter((x) => !x.age).map((x) => x.id);
+    if (fresh.length) { try { cardmeta.touch(cwd, fresh); columns = make(); } catch (_) {} }
+    return { columns, error };
+  };
   const postBoard = () => {
     const m = { kind: "board", folder: !!cwd, installed: beads.installed(), beads: beads.enabled(cwd), error: "", columns: [], settings: settings() };
     if (cwd) {
       try { swarm.settle(cwd); } catch (_) {}
-      let tasks = [];
-      if (m.beads) { try { tasks = beads.list(cwd); } catch (e) { m.error = e.message; } }
-      let h = {}; try { if (trail.config(cwd)) h = trail.snapshot(cwd, home); } catch (_) {}
-      m.columns = kanban.columns({ work: h.work, plan: h.plan, claims: h.claims, runs: swarm.list(cwd), beads: tasks });
+      const now = columnsNow();
+      m.error = now.error;
+      m.columns = now.columns;
       m.agents = myagents.list(cwd).filter((a) => ["builder", "bugfixer"].includes(a.role)).map((a) => a.name);
       m.workflows = workflows.list(cwd).map((w) => w.name);
       m.queue = queue.get(cwd);
@@ -1207,9 +1300,15 @@ function open(context, deps) {
       }
       if (m.type === "b-add" && cwd && typeof m.title === "string" && m.title.trim()) {
         const text = typeof m.text === "string" ? m.text : "";
-        if (beads.enabled(cwd)) beads.create(cwd, { title: m.title, text, after: typeof m.after === "string" && m.after ? [m.after] : [] });
-        else if (trail.config(cwd)) trail.add(cwd, { kind: "bug", title: m.title, text, by: "you" });
+        const extra = {};
+        if (typeof m.priority === "string" && m.priority) extra.priority = m.priority;
+        if (typeof m.due === "string" && m.due) extra.due = m.due;
+        try { cardmeta.validate(extra); } catch (e) { return vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        let made = "";
+        if (beads.enabled(cwd)) made = beads.create(cwd, { title: m.title, text, after: typeof m.after === "string" && m.after ? [m.after] : [] });
+        else if (trail.config(cwd)) made = (trail.add(cwd, { kind: "bug", title: m.title, text, by: "you" }) || {}).id;
         else return vscode.window.showInformationMessage("ZingZao: set up beads here, or set up the harness in the Harness tab first. One of them keeps the list.");
+        if (made && Object.keys(extra).length) { try { cardmeta.set(cwd, made, extra); } catch (_) {} }
         panel.webview.postMessage({ kind: "board-added" });
         return postBoard();
       }
@@ -1232,6 +1331,43 @@ function open(context, deps) {
         panel.webview.postMessage({ kind: "grill", done: true });
         postBoard();
         return await load("");
+      }
+      if (m.type === "c-set" && cwd && typeof m.id === "string") {
+        try { cardmeta.set(cwd, m.id, { ...(typeof m.priority === "string" ? { priority: m.priority } : {}), ...(typeof m.due === "string" ? { due: m.due } : {}) }); }
+        catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return postBoard();
+      }
+      if (m.type === "c-note" && cwd && typeof m.id === "string" && typeof m.text === "string") {
+        try { cardmeta.addNote(cwd, m.id, m.text, "you"); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return postBoard();
+      }
+      if (m.type === "c-hold" && cwd && typeof m.id === "string") {
+        const at = columnsNow().columns.flatMap((c) => c.cards.map((x) => ({ x, col: c.id }))).find((e) => e.x.id === m.id);
+        if (!at || at.col !== "todo") return vscode.window.showInformationMessage("ZingZao: only a task that is waiting to be started can be put on hold.");
+        if (!(await confirm("Put " + at.x.id + " on hold?", at.x.title + "\n\nIt moves to Blocked. The agents, and the queue, will not pick it up until you let it go.", "Put on hold"))) return;
+        try { cardmeta.hold(cwd, m.id); } catch (_) {}
+        return postBoard();
+      }
+      if (m.type === "c-unblock" && cwd && typeof m.id === "string") { try { cardmeta.release(cwd, m.id); } catch (_) {} return postBoard(); }
+      if (m.type === "c-move" && cwd && typeof m.id === "string" && ["done", "blocked", "todo"].includes(m.to)) {
+        const at = columnsNow().columns.flatMap((c) => c.cards.map((x) => ({ x, col: c.id }))).find((e) => e.x.id === m.id);
+        const say = (t) => vscode.window.showInformationMessage("ZingZao: " + t);
+        if (!at || at.col === m.to) return;
+        if (m.to === "done") {
+          if (!(at.col === "todo" || at.x.held || at.x.parked) || at.x.kind === "plan") return say("only you can finish a task by hand, and only one that is ready to start or on hold. A task that waits for another one, or that the agents are on, cannot be finished from here. Plan items finish when their tests pass.");
+          if (!(await confirm("Mark " + at.x.id + " as done?", at.x.title + "\n\nThis closes it as done by hand. Nobody has to do anything more.", "Mark as done"))) return;
+          if (at.x.kind === "beads") beads.close(cwd, at.x.id, "you", "done by hand, dragged on the board");
+          else if (/^(BUG|FUP)-[0-9]+$/.test(at.x.id)) trail.setStatus(cwd, at.x.id, at.x.id[0] === "B" ? "fixed" : "done", "dragged on the board", "you");
+          return postBoard();
+        }
+        if (m.to === "blocked") {
+          if (at.col !== "todo") return say("only a task that is waiting to be started can be put on hold.");
+          if (!(await confirm("Put " + at.x.id + " on hold?", at.x.title + "\n\nIt moves to Blocked. The agents, and the queue, will not pick it up until you let it go.", "Put on hold"))) return;
+          try { cardmeta.hold(cwd, at.x.id); } catch (_) {}
+          return postBoard();
+        }
+        if (at.x.held || at.x.parked) { try { cardmeta.release(cwd, at.x.id); } catch (_) {} return postBoard(); }
+        return say(at.col === "blocked" ? "that task is waiting for other tasks. It moves back by itself when they are done." : "the agents are on that one. Stop them in the Agent swarm tab first.");
       }
       if (m.type === "b-done" && cwd && typeof m.id === "string") {
         if (m.kind === "beads") beads.close(cwd, m.id, "you", "done by hand, from the board");
@@ -1419,6 +1555,8 @@ function open(context, deps) {
         let e = trail.get(cwd, m.id);
         if (!e && beads.enabled(cwd)) e = beads.list(cwd).find((b) => b.id === m.id) || null;
         if (!e) return;
+        const stop = kanban.holdReason(swarm.list(cwd).filter((r) => r.ticket === e.id), cardmeta.get(cwd, e.id));
+        if (stop) return vscode.window.showInformationMessage("ZingZao: " + e.id + (stop === "hold" ? " is on hold. Let it go on the Board first." : " failed " + kanban.FAIL_LIMIT + " times in a row. Press Let it try again on the Board once you have changed something."));
         const how = m.how && typeof m.how === "object" ? m.how : {}, opts = { home };
         if (how.mode === "quick") opts.quick = true;
         else if (how.mode === "agent" && typeof how.agent === "string" && how.agent) opts.solo = how.agent;
