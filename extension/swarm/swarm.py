@@ -36,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import calm
 import locked
 import look
+import rolemodel
 import sandbox
 
 from langgraph.graph import END, START, StateGraph
@@ -587,9 +588,7 @@ class ClaudeRunner:
         tools = "Read,Glob,Grep" + (",Edit,Write" if write else "")
         cmd = [self.exe, "-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--setting-sources", "",
                "--tools", tools, "--permission-mode", "acceptEdits" if write else "default"]
-        model = os.environ.get("ZING_SWARM_MODEL")
-        if ctx.whatif and ctx.whatif.get("model") and agent == ctx.whatif["agent"]:
-            model = ctx.whatif["model"]
+        model = rolemodel.pick(agent, ctx.whatif, os.environ)
         if model:
             cmd += ["--model", model]
         p = subprocess.Popen(cmd, cwd=ctx.where, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")

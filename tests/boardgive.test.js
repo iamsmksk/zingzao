@@ -298,3 +298,15 @@ test("two tasks run at once only when allowed, and the second one cannot be appr
   assert.strictEqual(end.status, "failed");
   assert.match(end.error, /was changed in your folder/);
 });
+
+// ---- 0.56.0: a model for each job
+test("the model chosen for each job reaches the agents' process, and rubbish never does", () => {
+  const swarmMod = require("../extension/swarm");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "zrm-"));
+  assert.strictEqual(swarmMod.roleModelsEnv(home), undefined, "no setting means no change");
+  fs.mkdirSync(path.join(home, ".zingzao"));
+  fs.writeFileSync(path.join(home, ".zingzao", "settings.json"), JSON.stringify({ parallel: 2, roleModels: { planning: "opus", building: "Sonnet", testing: "haiku", reviewing: "opus; rm", hacker: "opus", helper: "opus" } }));
+  assert.deepStrictEqual(JSON.parse(swarmMod.roleModelsEnv(home)), { planning: "opus", building: "sonnet", testing: "haiku" });
+  fs.writeFileSync(path.join(home, ".zingzao", "settings.json"), "{broken");
+  assert.strictEqual(swarmMod.roleModelsEnv(home), undefined);
+});

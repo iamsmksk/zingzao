@@ -606,6 +606,19 @@ function bdSnippets() {
     ...items.map((s) => el("div", { className: "steprow" }, el("b", { textContent: s.name }), el("span", { textContent: "  " + s.text }), el("button", { textContent: "Remove", onclick: () => send({ type: "sn-remove", name: s.name }) }))),
     name, text, el("div", { className: "bar" }, el("button", { textContent: "Save snippet", onclick: () => { send({ type: "sn-add", name: name.value, text: text.value }); snName = ""; snText = ""; } })));
 }
+function bdRoles() {
+  const jobs = [["planning", "Planning", "the planner and the three brainstormers"], ["building", "Building", "the builder and the bug fixer"], ["testing", "Testing", "the tester"], ["reviewing", "Reviewing", "the reviewers"]];
+  const names = [["", "Same as now"], ["haiku", "Haiku (quickest, uses least)"], ["sonnet", "Sonnet (a good all-rounder)"], ["opus", "Opus (thinks hardest, uses most)"]];
+  const have = (bdata.settings && bdata.settings.roleModels) || {};
+  return el("details", {}, el("summary", { textContent: "Which Claude model each job uses" }),
+    el("small", { textContent: "Think hard where it matters (planning, reviewing) and save usage on the routine parts (building, testing). Changes apply to the next run. Real agents only; the practice agents use no model. A task you re-run with its own model still uses that." }),
+    ...jobs.map(([key, label, about]) => {
+      const sel = el("select", {}, ...names.map(([v, t]) => el("option", { value: v, textContent: t })));
+      sel.value = have[key] || "";
+      sel.onchange = () => send({ type: "b-role", role: key, model: sel.value });
+      return el("div", { className: "steprow", title: about }, el("span", { textContent: label + ": " }), sel, el("small", { textContent: "  " + about }));
+    }));
+}
 function bdParallel() {
   const two = bdata.settings && bdata.settings.parallel === 2;
   const sel = el("select", {}, el("option", { value: "1", textContent: "One task at a time" }), el("option", { value: "2", textContent: "Two tasks at once" }));
@@ -685,6 +698,7 @@ function drawBoard(rows) {
     flip("waitWhenBusy", "Wait for a quiet moment", "An agent does not start while memory or the processor is nearly full. It waits 5 minutes at most."),
     flip("testsOneAtATime", "Run tests one at a time", "If agents in several folders want to run tests together, they take turns."),
     bdParallel()));
+  rows.push(bdRoles());
   rows.push(bdSnippets());
 }
 function swChecks(run) {
@@ -1373,6 +1387,13 @@ function open(context, deps) {
         return postBoard();
       }
       if (m.type === "sn-remove" && typeof m.name === "string") { snippets.remove(home, m.name); return postBoard(); }
+      if (m.type === "b-role" && ["planning", "building", "testing", "reviewing"].includes(m.role) && ["", "haiku", "sonnet", "opus"].includes(m.model)) {
+        const roles = { ...(settings().roleModels || {}) };
+        if (m.model) roles[m.role] = m.model; else delete roles[m.role];
+        fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+        fs.writeFileSync(settingsFile, JSON.stringify({ ...settings(), roleModels: roles }, null, 1));
+        return postBoard();
+      }
       if (m.type === "b-setting" && m.key === "parallel" && (m.value === 1 || m.value === 2)) {
         fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
         fs.writeFileSync(settingsFile, JSON.stringify({ ...settings(), parallel: m.value }, null, 1));

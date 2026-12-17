@@ -233,10 +233,24 @@ function settle(root) {
   return changed;
 }
 
+// The model the person chose for each job (planning, building, testing, reviewing), from the Board's settings file.
+// Only the three known model names and the four known jobs get through. Returns a JSON string, or undefined for "no choice".
+function roleModelsEnv(home) {
+  try {
+    const s = JSON.parse(fs.readFileSync(path.join(home || os.homedir(), ".zingzao", "settings.json"), "utf8")).roleModels;
+    const out = {};
+    for (const role of ["planning", "building", "testing", "reviewing"]) {
+      const v = s && typeof s[role] === "string" ? s[role].trim().toLowerCase() : "";
+      if (["haiku", "sonnet", "opus"].includes(v)) out[role] = v;
+    }
+    return Object.keys(out).length ? JSON.stringify(out) : undefined;
+  } catch (_) { return undefined; }
+}
+
 function launch(root, id, args, env) {
   const dir = path.join(root, ".zing", "swarm", id);
   const out = fs.openSync(path.join(dir, "process.log"), "a");
-  const child = cp.spawn(venvPython(), ["-I", SCRIPT, "--root", root, "--run", id, ...args], { cwd: dir, stdio: ["ignore", out, out], windowsHide: true, detached: process.platform !== "win32", env: { ...process.env, ...env } });
+  const child = cp.spawn(venvPython(), ["-I", SCRIPT, "--root", root, "--run", id, ...args], { cwd: dir, stdio: ["ignore", out, out], windowsHide: true, detached: process.platform !== "win32", env: { ...process.env, ...(roleModelsEnv() ? { ZING_SWARM_ROLE_MODELS: roleModelsEnv() } : {}), ...env } });
   fs.closeSync(out);
   children.set(id, child);
   child.on("exit", () => children.delete(id));
@@ -429,4 +443,4 @@ function stop(id) {
 
 function stopAll() { for (const id of [...children.keys()]) { try { stop(id); } catch (_) {} } }
 
-module.exports = { ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };
+module.exports = { roleModelsEnv, ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };
