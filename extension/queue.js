@@ -29,6 +29,7 @@ function resume(root) {
 function tick(root, deps) {
   let q = get(root);
   if (!q || q.paused) return;
+  if (deps.busy && deps.busy(root)) return; // an agent improvement is trying runs in this folder
   deps.settle(root);
   const runs = deps.list(root);
   if (q.current) {
@@ -56,7 +57,7 @@ function deps(home) {
     return e && ["open", ""].includes(trail.states(root)[id] || "") ? e : null;
   };
   return {
-    list: swarm.list, settle: swarm.settle,
+    list: swarm.list, settle: swarm.settle, busy: require("./improve").busy,
     ready: (root, id) => !!find(root, id),
     give: (root, id, runner) => {
       const t = find(root, id);

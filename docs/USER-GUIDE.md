@@ -227,6 +227,16 @@ Any think, prototype, build or check step can be given to one of your agents, wi
 
 **What the agents' tests are allowed to do** (changed in 0.47.2). Agents write tests, and those tests run before you approve anything, so they run locked up. If your test command is run by node (for example `node --test`), the tests cannot read your files, cannot change them and have no internet. Other test commands (pytest, npm scripts) run in a basic sandbox that stops them changing your files but not reading them or going online; the Approve card tells you when that was the case. Agents also never load Claude Code settings or hooks from the folder they work in.
 
+**Teaching the agents** (added in 0.49.0).
+
+- **Your corrections become rules, if you want them to.** Every time you press *Ask for changes*, ZingZao keeps your words. When you have said the same thing three times, or started a note with `remember:`, it suggests a rule on the Board, under *What you have taught the agents*. You can reword it, then press **Approve** or **No thanks**. Nothing reaches the agents until you approve it.
+- **Where an approved rule goes.** Into `.zing/steering/learned.md`, which every swarm agent already reads as your house rules. Only the newest 20 are given to the agents, so the list can't swell. **Also add to CLAUDE.md** puts the same line in your CLAUDE.md, in its own marked block, so Claude Code follows it too. **Remove** takes it out again.
+- **Is a rule working?** If you still have to say something after approving it, the rule shows how many times.
+- **Teach a rule yourself.** Type it in the box and press **Teach this rule**. It is approved at once.
+- **Improve an agent.** Under *My agents*, press **Improve** on a builder or bug fixer. You pick up to 3 tasks (it suggests ones you really gave the agents). ZingZao runs the agent on them with its job as it is now, makes one small change to the job, and runs the same tasks again. A judge compares the results without being told which is which; if only one version passed your tests, that decides it. **A tie is not a win**: the changed version is offered only if it is clearly better, or just as good and shorter. Every try runs on a copy of your project and is turned down at the end, so nothing is added to your project.
+- **You decide, and you can go back.** Nothing about the agent changes until you press **Keep the changed version**. The job it had before is saved, and **Go back to this one** restores any earlier version.
+- It runs the agent twice per task, so with real agents it uses your Claude plan. Practice agents are free.
+
 **Working from the Board** (added in 0.48.0).
 
 - **Choose who does it.** Press **Give to agents** on a task and pick: *Let ZingZao pick* (it says which team and why), the *full team*, the *short team* (builder, your tests, reviewer), one of your own agents, or one of your workflows.

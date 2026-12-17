@@ -690,6 +690,14 @@ A step with `"together": true` joins the group of the step above it (max 3). `wo
 - `extension/notify.js` polls run states for the open folder, shows the notifications and ticks the queue, so both work with the hub closed.
 - A task whose run failed or was stopped keeps its claim for Resume; giving it again releases the claim first.
 
+### 10.2q Teaching the agents (0.49.0)
+
+- `extension/lessons.js` keeps the person's notes in `.zing/lessons.json`. Notes are grouped by the words they share (no model call). A group is suggested at 3, or at once for a `remember:` note. Rules are written only on approval, to `.zing/steering/learned.md` (the house-rules folder the swarm already reads), newest 20 only. Agent output never becomes a note: only words the person typed.
+- `extension/improve.js` runs an agent's job against real tasks, old then changed, as solo trial runs (`trial` marker; the job text comes from the run's `jobs` option, not from disk). Trials are turned down at the end, so no change reaches the project. Winners: tests decide when only one version passes, otherwise a blind judge (A/B order random, no mention of which is changed). Verdict rules in `verdict()`: fewer passes never keeps; strictly better keeps; a tie keeps only if shorter. A longer job is refused when nothing failed. Changing the job needs the person's click; the previous job is saved in `.zing/agents-history/<agent>/`.
+- Judge and proposal prompts run through `swarm.py --ask`: no tools, no settings, no project files. Both mark task and output text as data, not instructions.
+- While an improvement runs the folder is marked busy (`.zing/improve/busy.json`); the Board queue, Give and New run wait.
+- Ideas taken from darwin-skill (judge outputs, strict ratchet, tie goes to the shorter, one change at a time, rollback) and claude-reflect (queue the corrections, review before applying). No code was copied.
+
 ### 10.3 Ideas considered and left out
 
 | Idea | Why left out |

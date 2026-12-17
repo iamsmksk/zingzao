@@ -52,6 +52,8 @@ function start(root, goal, runner, env = {}, opts = {}) {
   if (list(root).some((r) => r.active)) throw new Error("A swarm is already running in this folder. Stop it or answer it first.");
   const flow = opts.workflow ? workflows.get(root, opts.workflow) : null;
   const team = myagents.forRun(root, opts.home || os.homedir(), opts.solo || null, flow ? [...new Set(flow.steps.map((s) => s.agent).filter(Boolean))] : null); // throws before anything is created
+  // Improve tries a changed job without saving it: the run is given this text instead of what is on disk.
+  if (opts.jobs) for (const a of team.agents) if (typeof opts.jobs[a.name] === "string") a.job = opts.jobs[a.name].slice(0, 8000);
   const id = "run-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6);
   const dir = path.join(root, ".zing", "swarm", id);
   fs.mkdirSync(dir, { recursive: true });
@@ -59,6 +61,7 @@ function start(root, goal, runner, env = {}, opts = {}) {
   if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, "*\n");
   fs.writeFileSync(path.join(dir, "agents.json"), JSON.stringify(team, null, 1));
   if (flow) fs.writeFileSync(path.join(dir, "workflow.json"), JSON.stringify(flow, null, 1));
+  if (opts.trial) fs.writeFileSync(path.join(dir, "trial"), "");
   if (opts.quick && !flow && !opts.solo) fs.writeFileSync(path.join(dir, "quick"), "");
   if (opts.ticket) fs.writeFileSync(path.join(dir, "ticket.json"), JSON.stringify({ id: opts.ticket, settled: "" }));
   return { id, child: launch(root, id, ["--runner", runner, "--goal=" + goal], env) };
@@ -135,6 +138,7 @@ function letGo(root, ticket) {
 }
 
 function give(root, ticket, runner, env = {}, opts = {}) {
+  if (/^\s*remember\s*[:\-–]/i.test(String(opts.note || ""))) { try { require("./lessons").note(root, opts.note); } catch (_) {} }
   letGo(root, ticket);
   if (isBead(root, ticket)) return giveBead(root, ticket, runner, env, opts);
   const e = trail.get(root, ticket);
@@ -248,6 +252,18 @@ function draft(description, agents) {
   });
 }
 
+// One question to Claude with no tools and no project files. Used by Improve to propose a change and to judge two results.
+function ask(prompt, env = {}) {
+  prompt = String(prompt || "").slice(0, 60000);
+  return new Promise((resolve, reject) => {
+    const child = cp.execFile(venvPython(), ["-I", SCRIPT, "--ask"], { timeout: 190000, windowsHide: true, encoding: "utf8", env: { ...process.env, ...env } }, (e, out, err) => {
+      if (e) return reject(new Error((err || e.message).trim().slice(-500)));
+      resolve(out);
+    });
+    child.stdin.end(JSON.stringify({ prompt }));
+  });
+}
+
 function grill(root, ask, env = {}) {
   const idea = String(ask.idea || "").trim().slice(0, 4000);
   if (!idea) return Promise.reject(new Error("Write your idea first."));
@@ -267,7 +283,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 function read(root, id) {
   if (!RUN_ID.test(id)) throw new Error("Bad run id.");
   const dir = path.join(root, ".zing", "swarm", id);
-  const r = { id, quick: fs.existsSync(path.join(dir, "quick")), goal: "", runner: "", status: "starting", error: "", errorKind: "", retryable: false, memory: "", ticket: "", whatif: null, points: [], stats: null, agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
+  const r = { id, quick: fs.existsSync(path.join(dir, "quick")), trial: fs.existsSync(path.join(dir, "trial")), goal: "", runner: "", status: "starting", error: "", errorKind: "", retryable: false, memory: "", ticket: "", whatif: null, points: [], stats: null, agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
   let raw = "";
   try { raw = fs.readFileSync(path.join(dir, "events.jsonl"), "utf8"); } catch (_) {}
   const open = {};
@@ -367,6 +383,8 @@ function decide(root, id, action, note = "", env = {}, pick = null) {
   const f = path.join(root, ".zing", "swarm", id, "decision.json");
   fs.writeFileSync(f + ".tmp", JSON.stringify(options ? { action, note, pick } : { action, note }));
   fs.renameSync(f + ".tmp", f);
+  // What the person asks for again and again becomes a suggested rule, which they still have to approve.
+  if (action === "revise") { try { require("./lessons").note(root, note, { run: id }); } catch (_) {} }
   return r.parked ? launch(root, id, ["--resume", "--runner", r.runner], env) : null;
 }
 
@@ -390,4 +408,4 @@ function stop(id) {
 
 function stopAll() { for (const id of [...children.keys()]) { try { stop(id); } catch (_) {} } }
 
-module.exports = { ready, install, grill, draft, whatif, told, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };
+module.exports = { ready, install, ask, grill, draft, whatif, told, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };

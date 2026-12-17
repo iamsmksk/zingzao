@@ -6,6 +6,8 @@ const hub = require("./hub");
 const suggest = require("./whereto");
 const beads = require("./beads");
 const queue = require("./queue");
+const lessons = require("./lessons");
+const improve = require("./improve");
 const kanban = require("./kanban");
 const trail = require("./trail");
 const demo = require("./demo");
@@ -57,6 +59,8 @@ svg .sub{opacity:.65;font-size:10px}
 .kan .tk input[type=checkbox],.kan .tk input[type=radio]{width:auto;min-width:0;max-width:none;flex:none;margin:2px 0 0;padding:0}
 .kan .tk .bdpick{display:flex;flex-direction:column;gap:6px;border-top:1px solid #8883;padding-top:6px}.kan .tk .bdpick label{display:flex;gap:6px;align-items:flex-start;text-align:left}.kan .tk .bdpick label small{display:block}
 .kan .tk textarea,.kan .tk select{width:100%;box-sizing:border-box}.kan .tk .tick{display:flex;gap:6px;align-items:center;font-size:.85em;opacity:.85}
+.lesn{border:1px solid #8883;border-radius:8px;padding:8px 10px;margin:8px 0}.lesn summary{cursor:pointer}.lesn .lrow{display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap}.lesn .lrow input[type=text]{flex:1;min-width:200px}.lesn small{opacity:.8}
+.imp{border:1px solid #8883;border-radius:8px;padding:10px 12px;margin:8px 0;display:flex;flex-direction:column;gap:8px}.imp progress{width:100%}.imp .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.imp .job{white-space:pre-wrap;border:1px solid #8883;border-radius:6px;padding:6px 8px;max-height:14em;overflow:auto;font-size:.9em}.imp textarea{width:100%;box-sizing:border-box}.imp .ok{color:#6fcf97}.imp .no{color:#e08b90}
 .qbar{border:1px solid #8883;border-radius:8px;padding:8px 10px;margin:8px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .kan .col.waiting .tk{border-color:#e6a700}.kan .col.doing .tk{border-color:#3794ff}.kan .col.done .tk{background:#142D24;border-color:#39775A;color:#e6f0ea}.kan .col.blocked .tk{border-style:dashed;opacity:.8}
 .versions{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}.versions .card{margin:6px 0;border-color:var(--vscode-panel-border,#555)}.versions .card.here{border-color:#39775A}.versions .big{font-size:15px}
@@ -398,7 +402,38 @@ function drawIdea() {
   }
   return box;
 }
-let bdPick = null, bdTicks = [], bdAsk = {};
+let bdPick = null, bdTicks = [], bdAsk = {}, lsText = {}, lsAdd = "", lsOpen = null;
+function bdLessons() {
+  const L = bdata.lessons;
+  if (!L) return "";
+  const box = el("details", { className: "lesn" });
+  box.open = lsOpen === null ? L.suggested.length > 0 : lsOpen;
+  box.ontoggle = () => { lsOpen = box.open; };
+  box.append(el("summary", {}, el("b", { textContent: "What you have taught the agents" }),
+    el("small", { textContent: "   " + (L.suggested.length ? L.suggested.length + (L.suggested.length === 1 ? " new rule to look at · " : " new rules to look at · ") : "") + L.approved.length + " in use" })));
+  box.append(el("small", { textContent: "When you ask for changes, ZingZao keeps your words. Say the same thing " + L.threshold + " times, or start with remember:, and it suggests a rule. Nothing reaches the agents until you approve it." }));
+  L.suggested.forEach((x) => {
+    const t = el("input", { type: "text", value: lsText[x.id] === undefined ? x.text : lsText[x.id] });
+    t.oninput = () => { lsText[x.id] = t.value; };
+    box.append(el("div", { className: "lrow" }, el("small", { textContent: x.explicit ? "You said remember" : "You said this " + x.count + " times" }), t,
+      el("button", { className: "on", textContent: "Approve", onclick: () => send({ type: "l-approve", id: x.id, text: t.value }) }),
+      el("button", { textContent: "No thanks", onclick: () => send({ type: "l-dismiss", id: x.id }) })));
+  });
+  L.approved.forEach((x) => box.append(el("div", { className: "lrow" }, el("span", { textContent: "✓ " + x.text }),
+    x.repeats ? el("small", { className: "no", textContent: "you have still had to say this " + x.repeats + (x.repeats === 1 ? " time since" : " times since") }) : "",
+    el("button", { textContent: x.inClaudeMd ? "In CLAUDE.md" : "Also add to CLAUDE.md", disabled: x.inClaudeMd, onclick: () => send({ type: "l-claude", id: x.id }) }),
+    el("button", { textContent: "Remove", onclick: () => send({ type: "l-remove", id: x.id }) }))));
+  if (L.noticed.length) {
+    box.append(el("small", { textContent: "Asked for once or twice so far:" }));
+    L.noticed.forEach((x) => box.append(el("div", { className: "lrow" }, el("small", { textContent: x.text + "  (" + x.count + "×)" }),
+      el("button", { textContent: "Make it a rule now", onclick: () => send({ type: "l-approve", id: x.id, text: x.text }) }),
+      el("button", { textContent: "Forget it", onclick: () => send({ type: "l-dismiss", id: x.id }) }))));
+  }
+  const add = el("input", { type: "text", value: lsAdd, placeholder: "Teach a rule yourself, for example: keep it to one file" });
+  add.oninput = () => { lsAdd = add.value; };
+  box.append(el("div", { className: "lrow" }, add, el("button", { textContent: "Teach this rule", onclick: () => { const v = lsAdd.trim(); if (!v) return; lsAdd = ""; send({ type: "l-add", text: v }); } })));
+  return box;
+}
 function bdPicker(x) {
   const p = bdPick, box = el("div", { className: "bdpick" });
   const opt = (mode, label, about, extra) => {
@@ -506,6 +541,7 @@ function drawBoard(rows) {
     after.onchange = () => { bdForm.after = after.value; };
   }
   rows.push(el("div", { className: "bar" }, title, text, after, el("button", { className: "on", textContent: bdata.beads ? "Add task" : "Add bug", onclick: () => { if (bdForm.title.trim()) send({ type: "b-add", title: bdForm.title, text: bdForm.text, after: bdata.beads ? bdForm.after : "" }); } })));
+  rows.push(bdLessons());
   rows.push(bdQueue());
   const q = $("q").value.trim().toLowerCase();
   rows.push(el("div", { className: "kan" }, ...bdata.columns.map((c) => {
@@ -594,6 +630,60 @@ function swAgentForm(rows) {
       el("button", { className: "on", textContent: "Save agent", onclick: () => send({ type: "s-agent-save", agent: { name: f.name, job: f.job, role: f.role, skills: f.skills, join: f.join } }) }),
       el("button", { textContent: "Cancel", onclick: () => { swForm = null; draw(); } }))));
 }
+let swImp = null;
+function swImprove(rows) {
+  const name = swImp.name, st = ((sw.improve || {})[name]) || { phase: "idle" }, box = el("div", { className: "imp" });
+  box.append(el("b", { textContent: "Improve " + name }));
+  const close = el("button", { textContent: "Close", onclick: () => { swImp = null; draw(); } });
+  const hist = (st.history || []);
+  if (st.phase === "working") {
+    box.append(el("progress", { max: st.of, value: st.step }), el("span", { textContent: st.say + " (" + Math.min(st.step + 1, st.of) + " of " + st.of + ")" }),
+      el("small", { textContent: "Your project is not touched: every try runs on a copy and is turned down at the end. This takes a few minutes." }),
+      el("div", { className: "bar" }, el("button", { textContent: "Stop", onclick: () => send({ type: "s-improve-stop", name }) })));
+  } else if (st.phase === "done") {
+    box.append(el("div", {}, el("b", { textContent: "The change it tried: " }), el("span", { textContent: st.hypothesis })));
+    box.append(el("div", { className: st.verdict.keep ? "ok" : "no" }, el("b", { textContent: st.verdict.keep ? "I would keep it. " : "I would not keep it. " }), el("span", { textContent: st.verdict.why })));
+    st.results.forEach((r) => {
+      const who = r.winner === "new" ? "the changed version did better" : r.winner === "old" ? "the current version did better" : "no difference";
+      box.append(el("div", {}, el("b", { textContent: r.task.split(String.fromCharCode(10))[0].slice(0, 90) }),
+        el("div", { textContent: "Current: tests " + (r.before.passed ? "pass" : "fail") + " · Changed: tests " + (r.after.passed ? "pass" : "fail") + " · " + who }),
+        r.why ? el("small", { textContent: r.why }) : ""));
+    });
+    box.append(el("div", { className: "two" },
+      el("div", {}, el("small", { textContent: "Current job" }), el("div", { className: "job", textContent: st.oldJob })),
+      el("div", {}, el("small", { textContent: "Changed job" }), el("div", { className: "job", textContent: st.newJob }))));
+    box.append(el("div", { className: "bar" },
+      el("button", { className: st.verdict.keep ? "on" : "", textContent: "Keep the changed version", onclick: () => send({ type: "s-improve-keep", name }) }),
+      el("button", { className: st.verdict.keep ? "" : "on", textContent: "Throw it away", onclick: () => send({ type: "s-improve-drop", name }) })));
+  } else if (st.phase === "error") {
+    box.append(el("div", { className: "no", textContent: st.error }), el("div", { className: "bar" }, el("button", { className: "on", textContent: "Try again", onclick: () => send({ type: "s-improve-drop", name }) })));
+  } else {
+    if (!swImp.tasks) box.append(el("small", { textContent: "Looking for tasks you have really given the agents..." }));
+    else {
+      box.append(el("small", { textContent: "ZingZao runs this agent on up to 3 tasks, with its job as it is now. Then it makes one small change to the job and runs the same tasks again. A judge compares the results without knowing which is which." + (swImp.tasks.length ? " Pick the tasks:" : " You have not given the agents any tasks in this folder yet, so write one below.") }));
+      swImp.tasks.forEach((t) => {
+        const c = el("input", { type: "checkbox", checked: t.on });
+        c.onchange = () => { t.on = c.checked; };
+        box.append(el("label", { className: "tick" }, c, el("span", { textContent: t.text.split(String.fromCharCode(10))[0].slice(0, 110) })));
+      });
+      const own = el("textarea", { rows: 2, value: swImp.extra || "", placeholder: "Or write a task yourself, for example: add a function that clears the ticked todos, with a test" });
+      own.oninput = () => { swImp.extra = own.value; };
+      box.append(own, el("div", { className: "bar" }, el("button", { className: "on", textContent: "Try to improve it", onclick: () => {
+        const chosen = swImp.tasks.filter((t) => t.on).map((t) => t.text);
+        if ((swImp.extra || "").trim()) chosen.push(swImp.extra.trim());
+        if (!chosen.length) return;
+        send({ type: "s-improve-start", name, tasks: chosen.slice(0, 3) });
+      } })));
+    }
+  }
+  if (hist.length && st.phase !== "working") {
+    box.append(el("small", { textContent: "Earlier versions of this agent:" }));
+    hist.forEach((v) => box.append(el("div", { className: "lrow" }, el("small", { textContent: new Date(v.at).toLocaleString() + " · " + (v.why || "") + " · " + v.job.slice(0, 80) }),
+      el("button", { textContent: "Go back to this one", onclick: () => send({ type: "s-improve-back", name, stamp: v.stamp }) }))));
+  }
+  box.append(close);
+  rows.push(box);
+}
 function swAgents(rows) {
   rows.push(el("h3", { textContent: "My agents" }));
   if (swForm) return swAgentForm(rows);
@@ -602,10 +692,12 @@ function swAgents(rows) {
     const r = row(a.name, a.job.slice(0, 220) + (a.skills.length ? "  ·  skills: " + a.skills.join(", ") : ""), SW_ROLE_NAME[a.role] + (a.join ? " · in the swarm" : ""), "Run", () => { swSolo = a.name; swAgent = ""; draw(); window.scrollTo(0, 0); });
     r.append(el("button", { textContent: a.join ? "Leave the swarm" : "Join the swarm", onclick: () => send({ type: "s-agent-join", name: a.name, join: !a.join }) }),
       el("button", { textContent: "Edit", onclick: () => send({ type: "s-agent-edit", name: a.name }) }),
+      ["builder", "bugfixer"].indexOf(a.role) >= 0 ? el("button", { textContent: "Improve", title: "Try one small change to its job and keep it only if the results are clearly better", onclick: () => { swImp = { name: a.name, tasks: null, extra: "" }; send({ type: "s-improve-open", name: a.name }); draw(); } }) : "",
       el("button", { textContent: "Delete", onclick: () => send({ type: "s-agent-delete", name: a.name }) }));
     rows.push(r);
   });
   rows.push(el("div", { className: "bar" }, el("button", { textContent: "New agent", onclick: () => { swForm = { name: "", job: "", role: "builder", skills: [], join: false, find: "" }; draw(); } })));
+  if (swImp && sw.agents.some((a) => a.name === swImp.name)) swImprove(rows);
 }
 let swFlow = "", swEdit = null, swBusy = false;
 const SW_STEP = { tryout: ["Try-out", "tests if it will work"], think: ["Think", "looks around and reports"], prototype: ["Prototype", "makes something to try"], build: ["Build", "changes your project"], team: ["Team build", "several builders at once"], test: ["Test", "runs your tests"], check: ["Check", "judges the work"], ask: ["You", "try it, then decide"] };
@@ -712,7 +804,7 @@ function swEditor(rows) {
 function swFlows(rows) {
   rows.push(el("h3", { textContent: "Workflows" }));
   if (swEdit) return swEditor(rows);
-  const busy = sw.runs.some((r) => r.active);
+  const busy = sw.runs.some((r) => r.active) || !!sw.improveBusy;
   if (busy) rows.push(el("div", { className: "hstat warn", textContent: "A run above is still going or waiting for your answer. You can make workflows now; to run one, first approve, reject or stop that run." }));
   if (!sw.workflows.length) rows.push(el("div", { className: "empty", textContent: "Chain agents into your own process. For example: prototype an idea, check it, let you try it, then add it to your project with tests." }));
   sw.workflows.forEach((w) => {
@@ -944,6 +1036,7 @@ $("connect").onclick = () => send({ type: "connect" });
 $("viewer").onclick = () => send({ type: "viewer" });
 window.addEventListener("message", (e) => {
   if (e.data.kind === "board") { const j = JSON.stringify(e.data); if (j === bdJson) return; bdJson = j; bdata = e.data; if (tab !== "board") return; const a = document.activeElement; if (a && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && a.type !== "checkbox" && a.type !== "radio")) && $("list").contains(a)) return; return draw(); }
+  if (e.data.kind === "improve-ideas") { if (swImp && swImp.name === e.data.name) { swImp.tasks = e.data.tasks.map((t) => ({ text: t, on: false })); swImp.tasks.slice(0, 2).forEach((t) => { t.on = true; }); if (tab === "swarm") draw(); } return; }
   if (e.data.kind === "board-given") { bdPick = null; bdTicks = []; if (tab === "board") draw(); return; }
   if (e.data.kind === "board-added") { bdForm = { title: "", text: "", after: "" }; return; }
   if (e.data.kind === "grill") {
@@ -1035,23 +1128,54 @@ function open(context, deps) {
       m.agents = myagents.list(cwd).filter((a) => ["builder", "bugfixer"].includes(a.role)).map((a) => a.name);
       m.workflows = workflows.list(cwd).map((w) => w.name);
       m.queue = queue.get(cwd);
+      m.lessons = lessons.list(cwd);
     }
     panel.webview.postMessage(m);
   };
-  let runsWere = "", wantTab = "";
+  let runsWere = "", wantTab = "", improveSignal = null;
   panel.zingGoto = (t) => { wantTab = t; panel.webview.postMessage({ kind: "goto", tab: t }); };
+  const improveStates = () => Object.fromEntries(myagents.list(cwd).filter((a) => ["builder", "bugfixer"].includes(a.role)).map((a) => [a.name, { ...improve.status(cwd, a.name), history: improve.history(cwd, a.name).slice(0, 6) }]));
   const postSwarm = () => {
     if (cwd) { try { swarm.settle(cwd); if (vscode.workspace.isTrusted !== false) queue.tick(cwd, queue.deps(home)); } catch (_) {} }
-    const now = cwd ? JSON.stringify([queue.get(cwd), swarm.list(cwd).map((r) => [r.id, r.status, r.ticket, r.agents.map((a) => a.agent + a.status).join()])]) : "";
+    const now = cwd ? JSON.stringify([queue.get(cwd), lessons.list(cwd), swarm.list(cwd).map((r) => [r.id, r.status, r.ticket, r.agents.map((a) => a.agent + a.status).join()])]) : "";
     if (now !== runsWere) { runsWere = now; postBoard(); }
     const demoPath = demo.defaultDir(home);
-    panel.webview.postMessage({ kind: "swarm", folder: !!cwd, ready: swarm.ready(), runs: cwd ? swarm.list(cwd) : [], agents: cwd ? myagents.list(cwd) : [], workflows: cwd ? workflows.list(cwd) : [], templates: workflows.TEMPLATES, isDemo: !!cwd && path.resolve(cwd).toLowerCase() === path.resolve(demoPath).toLowerCase() });
+    panel.webview.postMessage({ kind: "swarm", folder: !!cwd, ready: swarm.ready(), improve: cwd ? improveStates() : {}, improveBusy: !!cwd && improve.busy(cwd), runs: cwd ? swarm.list(cwd).filter((r) => !r.trial) : [], agents: cwd ? myagents.list(cwd) : [], workflows: cwd ? workflows.list(cwd) : [], templates: workflows.TEMPLATES, isDemo: !!cwd && path.resolve(cwd).toLowerCase() === path.resolve(demoPath).toLowerCase() });
   };
 
   panel.webview.onDidReceiveMessage(async (m) => {
     try {
       if (wantTab) { panel.webview.postMessage({ kind: "goto", tab: wantTab }); wantTab = ""; }
       if (m.type === "s-poll") return postSwarm();
+      if (m.type === "l-approve" && cwd && typeof m.id === "string") { lessons.approve(cwd, m.id, typeof m.text === "string" ? m.text : undefined); return postBoard(); }
+      if (m.type === "l-dismiss" && cwd && typeof m.id === "string") { lessons.dismiss(cwd, m.id); return postBoard(); }
+      if (m.type === "l-remove" && cwd && typeof m.id === "string") { lessons.remove(cwd, m.id); return postBoard(); }
+      if (m.type === "l-add" && cwd && typeof m.text === "string") { lessons.add(cwd, m.text); return postBoard(); }
+      if (m.type === "l-claude" && cwd && typeof m.id === "string") {
+        if (!(await confirm("Add this rule to CLAUDE.md?", "ZingZao adds one line to CLAUDE.md in this folder, in its own marked block, so Claude Code follows it too. You can delete it there at any time.", "Add it"))) return;
+        lessons.toClaudeMd(cwd, m.id);
+        return postBoard();
+      }
+      if (m.type === "s-improve-open" && cwd && typeof m.name === "string") return panel.webview.postMessage({ kind: "improve-ideas", name: m.name, tasks: improve.tasksFor(cwd, m.name) });
+      if (m.type === "s-improve-stop" && cwd) { if (improveSignal) improveSignal.stopped = true; swarm.stopAll(); return postSwarm(); }
+      if (m.type === "s-improve-keep" && cwd && typeof m.name === "string") { improve.keep(cwd, m.name); vscode.window.showInformationMessage("ZingZao: " + m.name + " now uses the changed job. Go back any time from the Improve panel."); return postSwarm(); }
+      if (m.type === "s-improve-drop" && cwd && typeof m.name === "string") { improve.drop(cwd, m.name); return postSwarm(); }
+      if (m.type === "s-improve-back" && cwd && typeof m.name === "string") {
+        if (!(await confirm("Go back to an earlier version of " + m.name + "?", "Its job is replaced with that version. The one it has now is saved first, so you can come back.", "Go back"))) return;
+        improve.back(cwd, m.name, String(m.stamp));
+        return postSwarm();
+      }
+      if (m.type === "s-improve-start" && cwd && typeof m.name === "string" && Array.isArray(m.tasks)) {
+        if (vscode.workspace.isTrusted === false) return vscode.window.showInformationMessage("ZingZao: trust this folder first. Improving runs agents and this folder's test command.");
+        if (!swarm.ready()) return vscode.window.showInformationMessage("ZingZao: open the Agent swarm tab and press Set up LangGraph first.");
+        if (improve.busy(cwd) || swarm.list(cwd).some((r) => r.active)) return vscode.window.showInformationMessage("ZingZao: agents are working in this folder right now. Wait for them to finish first.");
+        const tasks = m.tasks.filter((t) => typeof t === "string" && t.trim()).slice(0, 3);
+        const pick = await vscode.window.showWarningMessage("Try to improve " + m.name + "?", { modal: true, detail: "I will run " + m.name + " " + tasks.length * 2 + " times, on copies of your project: " + tasks.length + " with its job as it is now, then " + tasks.length + " with one small change to the job. Nothing is added to your project, and the job changes only if you press Keep.\n\nReal agents are Claude Code and use your plan. Practice agents are free and scripted." }, "Real agents", "Practice agents");
+        if (pick !== "Real agents" && pick !== "Practice agents") return;
+        improveSignal = { stopped: false };
+        improve.run(cwd, m.name, improve.realDeps(cwd, { runner: pick === "Real agents" ? "claude" : "practice", env: {}, name: m.name, home }), { tasks, signal: improveSignal }).catch((e) => vscode.window.showWarningMessage("ZingZao: " + e.message)).then(() => postSwarm());
+        return setTimeout(postSwarm, 400);
+      }
       if (m.type === "b-queue" && cwd && Array.isArray(m.ids) && m.ids.length) {
         if (vscode.workspace.isTrusted === false) return vscode.window.showInformationMessage("ZingZao: trust this folder first. The swarm runs agents and this folder's test command.");
         if (!swarm.ready()) return vscode.window.showInformationMessage("ZingZao: open the Agent swarm tab and press Set up LangGraph first.");
@@ -1117,6 +1241,7 @@ function open(context, deps) {
       }
       if (m.type === "s-start" && cwd && typeof m.goal === "string") {
         if (vscode.workspace.isTrusted === false) return vscode.window.showInformationMessage("ZingZao: trust this folder first. The swarm runs agents and this folder's test command.");
+        if (improve.busy(cwd)) return vscode.window.showInformationMessage("ZingZao: an agent improvement is running in this folder. Wait for it to finish, or stop it under My agents.");
         let gate = null;
         try { gate = (((trail.config(cwd) || {}).gates || []).find((g) => g.id === "tests") || ((trail.config(cwd) || {}).gates || [])[0] || null); } catch (_) {}
         const solo = typeof m.solo === "string" && m.solo ? myagents.list(cwd).find((a) => a.name === m.solo) : null;
@@ -1286,6 +1411,7 @@ function open(context, deps) {
       if (m.type === "h-give" && cwd && typeof m.id === "string") {
         if (vscode.workspace.isTrusted === false) return vscode.window.showInformationMessage("ZingZao: trust this folder first. The swarm runs agents and this folder's test command.");
         if (!swarm.ready()) return vscode.window.showInformationMessage("ZingZao: open the Agent swarm tab and press Set up LangGraph first.");
+        if (improve.busy(cwd)) return vscode.window.showInformationMessage("ZingZao: an agent improvement is running in this folder. Wait for it to finish, or stop it in the Agent swarm tab.");
         let e = trail.get(cwd, m.id);
         if (!e && beads.enabled(cwd)) e = beads.list(cwd).find((b) => b.id === m.id) || null;
         if (!e) return;

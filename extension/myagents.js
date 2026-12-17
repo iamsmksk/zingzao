@@ -57,6 +57,15 @@ function setJoin(root, name, join) {
   fs.writeFileSync(file, format({ ...parse(name, fs.readFileSync(file, "utf8")), join: join === true }));
 }
 
+// Used by Improve: the same agent, with a new job.
+function setJob(root, name, job) {
+  job = String(job || "").trim();
+  if (!job) throw new Error("Describe the agent's job first.");
+  if (job.length > 8000) throw new Error("That job description is too long (8000 characters at most).");
+  const file = fileOf(root, name);
+  fs.writeFileSync(file, format({ ...parse(name, fs.readFileSync(file, "utf8")), job }));
+}
+
 function remove(root, name) { fs.unlinkSync(fileOf(root, name)); }
 
 // What a run needs: the agents taking part, with each skill name turned into where that skill is on disk.
@@ -80,4 +89,4 @@ function forRun(root, home, solo, names = null) {
   };
 }
 
-module.exports = { ROLES, list, save, setJoin, remove, forRun, fileOf };
+module.exports = { ROLES, list, save, setJoin, setJob, remove, forRun, fileOf };

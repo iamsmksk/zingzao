@@ -1532,6 +1532,24 @@ def draft():
     return 0
 
 
+def ask_one():
+    """--ask: reads {"prompt"} on stdin and prints Claude's reply. No tools, no settings and no project files."""
+    ask = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    exe = shutil.which("claude")
+    if not exe:
+        sys.exit("Claude Code was not found on your PATH. Install it and sign in first.")
+    folder = tempfile.mkdtemp(prefix="zingzao-ask-")
+    try:
+        r = subprocess.run([exe, "-p", "--output-format", "json", "--strict-mcp-config", "--setting-sources", "", "--tools", ""], cwd=folder, input=str(ask.get("prompt", "")), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
+        out = json.loads(r.stdout)
+        if out.get("is_error"):
+            sys.exit("Claude Code did not finish: " + str(out.get("result"))[:400])
+        sys.stdout.buffer.write(str(out.get("result", "")).encode("utf-8"))
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return 0
+
+
 def grill():
     """--grill: reads {"root", "idea", "answers"?} on stdin. Without answers it prints questions; with them, tasks."""
     ask = json.loads(sys.stdin.buffer.read().decode("utf-8"))
@@ -1597,6 +1615,8 @@ def main(argv=None):
         return draft()
     if argv == ["--grill"]:
         return grill()
+    if argv == ["--ask"]:
+        return ask_one()
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True)
     ap.add_argument("--run", required=True)
