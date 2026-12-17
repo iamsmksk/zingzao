@@ -35,6 +35,9 @@ from typing import Annotated, List, Literal, TypedDict
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import calm
 import locked
+import rounds
+import guards
+import budget
 import look
 import rolemodel
 import sandbox
@@ -162,6 +165,7 @@ def handoff_text(h: Handoff, files: List[str]) -> str:
 
 # What went wrong, from the words of the error: (kind, words to look for). First match wins.
 ERROR_KINDS = [
+    ("budget", ("spending limit", "maximum budget")),
     ("limit", ("usage limit", "hit your limit", "limit reached", "out of extra usage", "credit balance")),
     ("login", ("/login", "not logged in", "invalid api key", "authentication_error", "unauthorized")),
     ("busy", ("429", "529", "rate limit", "rate_limit", "overloaded", "too many requests")),
@@ -280,6 +284,7 @@ class State(TypedDict, total=False):
     tests_ok: bool
     problem: str
     fixes: int
+    stalled: bool
     review: dict
     outcome: str
 
@@ -333,6 +338,10 @@ class Ctx:
         self.whatif = json.loads(again.read_text(encoding="utf-8")) if again.is_file() else None
         pin = self.dir / "card-model.txt"
         self.card_model = pin.read_text(encoding="utf-8").strip() if pin.is_file() else None
+        self.max_fixes = rounds.limit(self.dir, MAX_FIXES)
+        self.budget = budget.cap(os.environ)
+        events = self.dir / "events.jsonl"
+        self.spent = budget.spent_in(events.read_text(encoding="utf-8").splitlines()) if events.is_file() else 0.0
         mem = self.dir / "memory.md"
         if not mem.is_file():  # decided once, so a resumed or retried run hears the same thing
             mem.write_text(earlier_runs(root, run, runner), encoding="utf-8")
@@ -397,6 +406,8 @@ class Ctx:
         calm.wait_for_room(lambda text: self.log(agent, text))
         tried = 0
         while True:
+            if budget.used_up(self.budget, self.spent):
+                raise AgentError("budget", agent + ": " + budget.why(self.budget, self.spent))
             try:
                 return runner.ask(self, agent, prompt, write)
             except Exception as e:
@@ -437,6 +448,15 @@ class Ctx:
         line = json.dumps({"t": round(time.time(), 2), "type": type_, **kw}, ensure_ascii=False)
         with self.lock, open(self.dir / "events.jsonl", "a", encoding="utf-8") as f:
             f.write(line + "\n")
+
+    def add_cost(self, agent: str, usd):
+        """What one call cost, as Claude Code reports it. Kept in the run's log so a retry or resume still counts it."""
+        if not isinstance(usd, (int, float)) or usd <= 0:
+            return
+        with self.lock:
+            self.spent += usd
+            total = self.spent
+        self.emit("cost", agent=agent, usd=round(usd, 6), total=round(total, 6))
 
     def log(self, agent: str, text: str):
         self.emit("agent-log", agent=agent, text=text[:600])
@@ -596,6 +616,7 @@ class ClaudeRunner:
         model = rolemodel.pick(agent, ctx.whatif, os.environ, getattr(ctx, "card_model", None))
         if model:
             cmd += ["--model", model]
+        cmd += budget.flags(ctx.budget, ctx.spent)
         p = subprocess.Popen(cmd, cwd=ctx.where, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", **({"start_new_session": True} if os.name != "nt" else {}))
         # Stopped only when it goes quiet for a long while (or runs far too long), never just for being busy.
         idle, cap = Watchdog.limits(os.environ)
@@ -639,6 +660,10 @@ class ClaudeRunner:
             finished.set()
             if p.poll() is None:
                 kill_tree(p)
+        if result:
+            ctx.add_cost(agent, result.get("total_cost_usd"))
+            if result.get("subtype") == "error_max_budget_usd":
+                raise RuntimeError(agent + ": " + budget.why(ctx.budget or ctx.spent, ctx.spent))
         if not result or result.get("is_error"):
             why = (stopped[0] if stopped and not result else None) or (result or {}).get("result") or " ".join(other)[-500:] or "no answer (timed out: nothing came back)"
             raise RuntimeError(agent + ": Claude Code did not finish: " + str(why))
@@ -678,6 +703,7 @@ class PracticeRunner:
             ctx.log(agent, line)
 
     def ask(self, ctx: Ctx, agent: str, prompt: str, write: bool) -> str:
+        ctx.add_cost(agent, float(os.environ.get("ZING_SWARM_PRACTICE_COST") or 0))  # lets tests stand in for money
         fail = json.loads(os.environ.get("ZING_SWARM_FAIL") or "null")
         if fail and fail["agent"] == agent:
             count = ctx.dir / "failed-times"
@@ -889,7 +915,7 @@ def build_graph(ctx: Ctx, runner):
             h, files = ctx.work_as(runner, "builder", "You are the building agent, working in a disposable copy of the project (the current folder). Goal:\n" + state["goal"] + answers(state) + "\n\nPlan:\n" + json.dumps(state["plan"], indent=1) + "\n\nMake the change with your edit tools, including tests where the project has tests. You have no shell; another agent runs the tests. Stay inside this folder." + ctx.acting("builder"), True, may_ask(state, "builder"))
             if h.blocked:
                 return question_from(state, "builder", h)
-            return h.did, {"fixes": 0, "blocked": {}, "handoffs": ["The builder:\n" + handoff_text(h, files)]}
+            return h.did, {"fixes": 0, "stalled": False, "blocked": {}, "handoffs": ["The builder:\n" + handoff_text(h, files)]}
         return agent_step("builder", "Builder", go)
 
     def help_node(state):
@@ -932,7 +958,7 @@ def build_graph(ctx: Ctx, runner):
             h, files = ctx.work_as(runner, "bugfixer", "You are the bug-fixing agent, working in a disposable copy of the project (the current folder). Goal of the work:\n" + state["goal"] + answers(state) + before + "\n\nWhat is wrong:\n" + state["problem"] + "\n\nFind the cause and fix it with your edit tools. Do not weaken or delete tests to make them pass. You have no shell." + ctx.acting("bugfixer"), True, may_ask(state, "bugfixer"))
             if h.blocked:
                 return question_from(state, "bugfixer", h)
-            return h.did, {"fixes": state.get("fixes", 0) + 1, "blocked": {}, "handoffs": ["The bug fixer:\n" + handoff_text(h, files)]}
+            return h.did, {"fixes": state.get("fixes", 0) + 1, "stalled": not files, "blocked": {}, "handoffs": ["The bug fixer:\n" + handoff_text(h, files)]}
         return agent_step("bugfixer", "Bug fixer", go)
 
     def reviewer(state):
@@ -972,6 +998,9 @@ def build_graph(ctx: Ctx, runner):
         if yours:
             checks["yours"] = yours
         found = result_changes(ctx)
+        broke = guards.hits(guards.load(ctx.root), found)
+        if broke:
+            checks["guards"] = broke
         seen = look.check(ctx, found, lambda top: ((r, p) for r, p in walk(top) if not is_protected(ctx, r)), ask_typed, state["goal"], diff_text(ctx, ctx.work, found))
         if seen:
             checks["look"] = seen
@@ -984,7 +1013,7 @@ def build_graph(ctx: Ctx, runner):
         answer = interrupt({"kind": "final", "files": found, "review": state["review"]["summary"], "decisions": state["review"].get("decisions", []), "tests": state["tests"], "checks": checks_of(ctx)})
         if answer["action"] == "revise":
             note = answer["note"]
-            return {"action": "revise", "asks": [note], "fixes": 0, "problem": "Nothing is broken. The person read the change and asked for this, in their own words. Do what they ask and nothing more:\n" + ASKED + note + END_ASK}
+            return {"action": "revise", "asks": [note], "fixes": 0, "stalled": False, "problem": "Nothing is broken. The person read the change and asked for this, in their own words. Do what they ask and nothing more:\n" + ASKED + note + END_ASK}
         return {"action": answer["action"]}
 
     def deployer(state):
@@ -1044,7 +1073,7 @@ def build_graph(ctx: Ctx, runner):
                 if h.blocked:
                     return question_from(state, "solo", h)
                 said = h.did
-                return said, {"fixes": 0, "blocked": {}, "handoffs": [a["name"] + ":\n" + handoff_text(h, files)], "plan": {"summary": said[:600]}, "review": {"passed": True, "decisions": [], "summary": "You called " + a["name"] + " on its own, so no reviewer has checked this. " + said[:600]}}
+                return said, {"fixes": 0, "stalled": False, "blocked": {}, "handoffs": [a["name"] + ":\n" + handoff_text(h, files)], "plan": {"summary": said[:600]}, "review": {"passed": True, "decisions": [], "summary": "You called " + a["name"] + " on its own, so no reviewer has checked this. " + said[:600]}}
             said = ctx.ask(runner, agent, "You are answering alone, about the project in the current folder. You cannot change anything. The person asks:\n" + state["goal"] + "\n\nWho you are and how you work:\n" + brief(a) + "\n\nReply in plain words, for someone who is new to coding.", False)
             ctx.emit("answer", text=said[:20000])
             return said, {"outcome": "answered"}
@@ -1061,12 +1090,12 @@ def build_graph(ctx: Ctx, runner):
     def after_tests(state):
         if state["tests_ok"]:
             return "freeze" if ctx.solo else "reviewer"
-        return "bugfixer" if state.get("fixes", 0) < MAX_FIXES else "give_up"
+        return rounds.next_step(state.get("fixes", 0), ctx.max_fixes, state.get("stalled", False))
 
     def after_review(state):
         if state["review"]["passed"]:
             return "freeze"
-        return "bugfixer" if state.get("fixes", 0) < MAX_FIXES else "give_up"
+        return rounds.next_step(state.get("fixes", 0), ctx.max_fixes, state.get("stalled", False))
 
     if ctx.workflow:
         return workflow_graph(ctx, runner, agent_step, ask_typed, freeze, approval, deployer)
@@ -1075,6 +1104,8 @@ def build_graph(ctx: Ctx, runner):
     for name, fn in [("brainstorm", brainstorm), ("planner", planner), ("builder", builder), ("tester", tester), ("bugfixer", bugfixer), ("reviewer", reviewer), ("approval", approval), ("deployer", deployer)]:
         g.add_node(name, fn)
     def give_up(state):
+        if state.get("fixes"):
+            ctx.log("tester", rounds.why_stopped(state.get("fixes", 0), ctx.max_fixes, state.get("stalled", False)))
         save_result(ctx)
         return {"outcome": "gave-up"}
 

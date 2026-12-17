@@ -52,6 +52,8 @@ function start(root, goal, runner, env = {}, opts = {}) {
   // One at a time unless the person allowed two. A run that is waiting for their answer still holds its place.
   const cap = Number(opts.maxParallel) === 2 ? 2 : 1, running = list(root).filter((r) => r.active).length;
   if (running >= cap) throw new Error(cap === 1 ? "A swarm is already running in this folder. Stop it or answer it first." : "Two swarms are already running in this folder. Wait for one to finish, or answer it first.");
+  const day = limits(opts.home).day;
+  if (day && spentToday(root) >= day) throw new Error("Today's spending limit is used up ($" + spentToday(root).toFixed(2) + " of $" + day.toFixed(2) + ", as Claude Code counts it). Raise it under Spending limits on the Board, or wait for tomorrow.");
   const flow = opts.workflow ? workflows.get(root, opts.workflow) : null;
   const team = myagents.forRun(root, opts.home || os.homedir(), opts.solo || null, flow ? [...new Set(flow.steps.map((s) => s.agent).filter(Boolean))] : null); // throws before anything is created
   // Improve tries a changed job without saving it: the run is given this text instead of what is on disk.
@@ -65,6 +67,7 @@ function start(root, goal, runner, env = {}, opts = {}) {
   if (flow) fs.writeFileSync(path.join(dir, "workflow.json"), JSON.stringify(flow, null, 1));
   if (opts.trial) fs.writeFileSync(path.join(dir, "trial"), "");
   if (["haiku", "sonnet", "opus"].includes(opts.cardModel)) fs.writeFileSync(path.join(dir, "card-model.txt"), opts.cardModel);
+  if (Number.isInteger(opts.cardRounds) && opts.cardRounds >= 1 && opts.cardRounds <= 6) fs.writeFileSync(path.join(dir, "fix-rounds.txt"), String(opts.cardRounds));
   if (opts.cardSkill) fs.writeFileSync(path.join(dir, "card-skill.json"), JSON.stringify({ name: String(opts.cardSkill.name).slice(0, 80), path: String(opts.cardSkill.path) }));
   if (opts.quick && !flow && !opts.solo) fs.writeFileSync(path.join(dir, "quick"), "");
   if (opts.ticket) fs.writeFileSync(path.join(dir, "ticket.json"), JSON.stringify({ id: opts.ticket, settled: "" }));
@@ -174,6 +177,7 @@ function give(root, ticket, runner, env = {}, opts = {}) {
   opts = { ...opts, cardSpec: require("./cardmeta").specText(root, ticket), cardNotes: require("./cardmeta").notesText(root, ticket) };
   const pinned = require("./cardmeta").get(root, ticket);
   if (pinned.model) opts.cardModel = pinned.model;
+  if (pinned.rounds) opts.cardRounds = pinned.rounds;
   if (pinned.skill) {
     const found = require("./hub").listSkills(opts.home || os.homedir(), root).find((x) => x.name === pinned.skill);
     if (!found || !found.file) throw new Error("The skill " + pinned.skill + " pinned to this task is not installed on this computer. Pick another one in the task's details, or clear it.");
@@ -284,10 +288,25 @@ function roleModelsEnv(home) {
   } catch (_) { return undefined; }
 }
 
+// The most one task may use, and the most all tasks may use in a day, in dollars, from the Board's settings. 0 means no limit.
+// The amounts are Claude Code's own estimates of what each call cost.
+function limits(home) {
+  let b = {};
+  try { b = JSON.parse(fs.readFileSync(path.join(home || os.homedir(), ".zingzao", "settings.json"), "utf8")).budget || {}; } catch (_) {}
+  const one = (v) => { const n = Number(v); return Number.isFinite(n) && n >= 0.01 && n <= 1000 ? Math.round(n * 100) / 100 : 0; };
+  return { run: one(b.run), day: one(b.day) };
+}
+function budgetEnv(home) { const n = limits(home).run; return n ? String(n) : undefined; }
+// What the runs that started today (this computer's day) cost so far.
+function spentToday(root, now = Date.now()) {
+  const day = new Date(now).toDateString();
+  return Math.round(list(root).filter((r) => r.started && new Date(r.started * 1000).toDateString() === day).reduce((n, r) => n + (r.spent || 0), 0) * 100) / 100;
+}
+
 function launch(root, id, args, env) {
   const dir = path.join(root, ".zing", "swarm", id);
   const out = fs.openSync(path.join(dir, "process.log"), "a");
-  const child = cp.spawn(venvPython(), ["-I", SCRIPT, "--root", root, "--run", id, ...args], { cwd: dir, stdio: ["ignore", out, out], windowsHide: true, detached: process.platform !== "win32", env: { ...process.env, ...(roleModelsEnv() ? { ZING_SWARM_ROLE_MODELS: roleModelsEnv() } : {}), ...env } });
+  const child = cp.spawn(venvPython(), ["-I", SCRIPT, "--root", root, "--run", id, ...args], { cwd: dir, stdio: ["ignore", out, out], windowsHide: true, detached: process.platform !== "win32", env: { ...process.env, ...(roleModelsEnv() ? { ZING_SWARM_ROLE_MODELS: roleModelsEnv() } : {}), ...(budgetEnv() ? { ZING_SWARM_BUDGET: budgetEnv() } : {}), ...env } });
   fs.closeSync(out);
   children.set(id, child);
   child.on("exit", () => children.delete(id));
@@ -354,7 +373,7 @@ function staleFiles(root, dir, files) {
 function read(root, id) {
   if (!RUN_ID.test(id)) throw new Error("Bad run id.");
   const dir = path.join(root, ".zing", "swarm", id);
-  const r = { id, quick: fs.existsSync(path.join(dir, "quick")), trial: fs.existsSync(path.join(dir, "trial")), goal: "", runner: "", status: "starting", error: "", errorKind: "", retryable: false, memory: "", ticket: "", whatif: null, points: [], stats: null, agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
+  const r = { id, quick: fs.existsSync(path.join(dir, "quick")), trial: fs.existsSync(path.join(dir, "trial")), goal: "", runner: "", status: "starting", error: "", errorKind: "", retryable: false, memory: "", ticket: "", spent: 0, whatif: null, points: [], stats: null, agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
   let raw = "";
   try { raw = fs.readFileSync(path.join(dir, "events.jsonl"), "utf8"); } catch (_) {}
   const open = {};
@@ -362,6 +381,7 @@ function read(root, id) {
     let e; try { e = JSON.parse(line); } catch (_) { continue; }
     if (e.type === "run-start") Object.assign(r, { goal: e.goal, runner: e.runner, pid: e.pid, workDir: e.work || "", solo: e.solo || "", workflow: e.workflow || null, started: e.t, status: "running" });
     else if (e.type === "resume") r.pid = e.pid;
+    else if (e.type === "cost") r.spent = Number(e.total) || r.spent;
     else if (e.type === "memory") r.memory = e.text;
     else if (e.type === "retry") {
       Object.assign(r, { status: "running", error: "", errorKind: "", retryable: false, approval: null, pid: null });
@@ -480,4 +500,4 @@ function stop(id) {
 
 function stopAll() { for (const id of [...children.keys()]) { try { stop(id); } catch (_) {} } }
 
-module.exports = { rebase, rebaseText, roleModelsEnv, ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };
+module.exports = { limits, budgetEnv, spentToday, rebase, rebaseText, roleModelsEnv, ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };

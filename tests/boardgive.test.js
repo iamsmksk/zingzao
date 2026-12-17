@@ -394,3 +394,39 @@ test("Merge it for me refuses when there is nothing to merge", { skip: (!swarm.r
   await waitFor(d, one.id, ["waiting"]);
   await assert.rejects(() => swarm.rebase(d, one.id, "practice", env, {}), /nothing in your folder has changed/i);
 });
+
+test("the rounds a card asks for are handed to the run, and the usual two are used otherwise", { skip: (!swarm.ready() && "LangGraph is not set up") || (process.platform !== "win32" && "the sandbox is Windows only"), timeout: 200000 }, async () => {
+  const d = path.join(tmp(), "p");
+  await demo.create(d);
+  const a = trail.add(d, { kind: "bug", title: "no clear", text: "Add clearDone, with a test.", by: "you" }).id;
+  require("../extension/cardmeta").set(d, a, { rounds: 5 });
+  const one = swarm.give(d, a, "practice", env, { quick: true });
+  assert.strictEqual(fs.readFileSync(path.join(d, ".zing", "swarm", one.id, "fix-rounds.txt"), "utf8"), "5");
+  await waitFor(d, one.id, ["waiting"]);
+  swarm.decide(d, one.id, "reject", "", env);
+  const b = trail.add(d, { kind: "bug", title: "again", text: "Add clearDone, with a test.", by: "you" }).id;
+  await waitFor(d, one.id, ["rejected"]);
+  swarm.settle(d);
+  const two = swarm.give(d, b, "practice", env, { quick: true });
+  assert.ok(!fs.existsSync(path.join(d, ".zing", "swarm", two.id, "fix-rounds.txt")));
+});
+
+// ---- 0.64.0: a rule locked behind a test
+test("a run that changes the test guarding a rule is flagged next to Approve", { skip: (!swarm.ready() && "LangGraph is not set up") || (process.platform !== "win32" && "the sandbox is Windows only"), timeout: 200000 }, async () => {
+  const d = path.join(tmp(), "p");
+  await demo.create(d);
+  fs.mkdirSync(path.join(d, "tests"), { recursive: true });
+  fs.writeFileSync(path.join(d, "tests", "clear.test.js"), "// guards the clear rule\nrequire('node:test')('placeholder', () => {});\n");
+  const lessons = require("../extension/lessons");
+  const rule = lessons.add(d, "Clearing todos must keep the unticked ones");
+  lessons.lock(d, rule.id, "tests/clear.test.js");
+  const a = trail.add(d, { kind: "bug", title: "no clear", text: "Add clearDone, with a test.", by: "you" }).id;
+  const one = swarm.give(d, a, "practice", env, { quick: true });
+  const r = await waitFor(d, one.id, ["waiting"]);
+  assert.deepStrictEqual(r.approval.checks.guards.map((g) => [g.file, g.change]), [["tests/clear.test.js", "modified"]]);
+  const card = kanban.columns({ beads: [bead({ id: a, holder: "swarm" })], runs: [{ ...r, ticket: a }] }).find((c) => c.id === "waiting").cards[0];
+  assert.match(card.review.warns.join(" "), /the test that guards your rule: Clearing todos must keep the unticked ones/);
+  assert.strictEqual(card.review.approve, "Approve anyway");
+  swarm.decide(d, one.id, "reject", "", env);
+  await waitFor(d, one.id, ["rejected"]);
+});

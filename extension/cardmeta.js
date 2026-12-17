@@ -21,7 +21,7 @@ function writeAll(root, d) {
   fs.writeFileSync(fileOf(root), JSON.stringify(d, null, 1));
 }
 const check = (id) => { if (typeof id !== "string" || !ID.test(id) || id === "__proto__") throw new Error("That is not a task id."); return id; };
-const blank = () => ({ priority: "", due: "", seen: 0, notes: [], hold: false, resetAt: 0, doneWhen: [], onlyFiles: [], model: "", skill: "", mustNot: [], stopWhen: [], snooze: "" });
+const blank = () => ({ priority: "", due: "", seen: 0, notes: [], hold: false, resetAt: 0, doneWhen: [], onlyFiles: [], model: "", rounds: 0, skill: "", mustNot: [], stopWhen: [], snooze: "" });
 const own = (d, id) => (Object.prototype.hasOwnProperty.call(d.cards, id) ? d.cards[id] : null);
 const shape = (c) => ({ ...blank(), ...(c || {}), notes: Array.isArray(c && c.notes) ? c.notes : [], doneWhen: Array.isArray(c && c.doneWhen) ? c.doneWhen : [], onlyFiles: Array.isArray(c && c.onlyFiles) ? c.onlyFiles : [] });
 
@@ -64,6 +64,7 @@ function validate(fields) {
   if (fields.due !== undefined && fields.due !== "" && !validDate(String(fields.due))) throw new Error("The due date must be a real date, like 2026-12-24.");
   if (fields.onlyFiles !== undefined) cleanFiles(fields.onlyFiles);
   if (fields.model !== undefined && !["", "haiku", "sonnet", "opus"].includes(fields.model)) throw new Error("The model must be one of: haiku, sonnet, opus (or empty for the usual one).");
+  if (fields.rounds !== undefined && fields.rounds !== "" && fields.rounds !== 0 && !(Number.isInteger(Number(fields.rounds)) && Number(fields.rounds) >= 1 && Number(fields.rounds) <= 6)) throw new Error("The rounds must be a whole number between 1 and 6 (or empty for the usual two).");
   if (fields.skill !== undefined && fields.skill !== "" && !/^[A-Za-z0-9._:\- ]{1,80}$/.test(String(fields.skill))) throw new Error("That is not a skill name I can use. Use the name shown on the Skills tab, up to 80 letters.");
 }
 function set(root, id, fields) {
@@ -77,6 +78,7 @@ function set(root, id, fields) {
     if (fields.mustNot !== undefined) c.mustNot = cleanMustNot(fields.mustNot);
     if (fields.stopWhen !== undefined) c.stopWhen = cleanStopWhen(fields.stopWhen);
     if (fields.model !== undefined) c.model = fields.model;
+    if (fields.rounds !== undefined) c.rounds = fields.rounds === "" ? 0 : Number(fields.rounds);
     if (fields.skill !== undefined) c.skill = String(fields.skill).trim();
   });
 }

@@ -57,7 +57,7 @@ function writeRules(root, j) {
   const file = rulesFile(root);
   if (!mine.length) { try { fs.unlinkSync(file); } catch (_) {} return; }
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, ["# Rules you taught the agents", "(each one approved by you; remove one from the Board)", "", ...mine.map((x) => "- " + x.text), ""].join("\n"));
+  fs.writeFileSync(file, ["# Rules you taught the agents", "(each one approved by you; remove one from the Board)", "", ...mine.map((x) => "- " + x.text + (x.test ? " (guarded by " + x.test + ": do not edit or delete that test)" : "")), ""].join("\n"));
 }
 
 function note(root, text, meta = {}) {
@@ -84,7 +84,7 @@ function note(root, text, meta = {}) {
 function list(root) {
   const items = load(root).items;
   const ready = (x) => x.explicit || x.count >= THRESHOLD;
-  const pick = (f) => items.filter(f).map((x) => ({ id: x.id, text: x.text, count: x.count, repeats: x.repeats || 0, explicit: !!x.explicit, runs: x.runs || [], approvedAt: x.approvedAt || 0, inClaudeMd: !!x.inClaudeMd }));
+  const pick = (f) => items.filter(f).map((x) => ({ id: x.id, text: x.text, count: x.count, repeats: x.repeats || 0, explicit: !!x.explicit, runs: x.runs || [], approvedAt: x.approvedAt || 0, inClaudeMd: !!x.inClaudeMd, ...(x.test ? { test: x.test } : {}) }));
   return {
     suggested: pick((x) => x.state === "pending" && ready(x)),
     noticed: pick((x) => x.state === "pending" && !ready(x)),
@@ -132,6 +132,50 @@ function dismiss(root, id) {
 }
 const remove = dismiss;
 
+// A rule can be locked behind a test that is already in the project. The agents are told the test guards it, and a run that
+// changes or deletes that test is flagged next to Approve.
+const TEST_DIRS = new Set(["test", "tests", "__tests__", "spec", "specs"]);
+const SKIP = new Set(["node_modules", ".git", ".zing", ".venv", "venv", "dist", "build", "__pycache__", ".next", "target"]);
+const isTest = (rel) => {
+  const parts = rel.toLowerCase().split("/"), name = parts[parts.length - 1];
+  return parts.slice(0, -1).some((p) => TEST_DIRS.has(p)) || /^test_.*\.py$/.test(name) || /_test\.(py|go)$/.test(name) || /\.(test|spec)\.[a-z0-9]+$/.test(name);
+};
+function testFiles(root) {
+  const out = [];
+  const walk = (dir, rel, depth) => {
+    if (out.length >= 200 || depth > 6) return;
+    let names = []; try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
+    for (const e of names) {
+      if (e.isSymbolicLink()) continue;
+      const r = rel ? rel + "/" + e.name : e.name;
+      if (e.isDirectory()) { if (!SKIP.has(e.name)) walk(path.join(dir, e.name), r, depth + 1); }
+      else if (e.isFile() && isTest(r)) out.push(r);
+    }
+  };
+  walk(root, "", 0);
+  return out.sort();
+}
+function lock(root, id, rel) {
+  const j = load(root), x = find(j, id);
+  if (x.state !== "approved") throw new Error("Approve the rule first.");
+  rel = String(rel || "").trim();
+  if (!rel || path.isAbsolute(rel) || /^[A-Za-z]:/.test(rel) || rel.split(/[\\/]/).includes("..")) throw new Error("Pick a test file inside this project.");
+  rel = rel.replace(/\\/g, "/");
+  let st = null; try { st = fs.statSync(path.join(root, rel)); } catch (_) {}
+  if (!st || !st.isFile()) throw new Error("I can't find that file in this project. Pick one from the list.");
+  if (!isTest(rel)) throw new Error("That is not a test file. Pick one from the list.");
+  x.test = rel;
+  save(root, j);
+  writeRules(root, j);
+  return x;
+}
+function unlock(root, id) {
+  const j = load(root), x = find(j, id);
+  delete x.test;
+  save(root, j);
+  writeRules(root, j);
+}
+
 const MD_START = "<!-- zingzao-lessons:start -->", MD_END = "<!-- zingzao-lessons:end -->";
 // Also writes one approved rule into CLAUDE.md, in a block of its own that ZingZao keeps tidy. Returns false if it was already there.
 function toClaudeMd(root, id) {
@@ -148,4 +192,4 @@ function toClaudeMd(root, id) {
   return true;
 }
 
-module.exports = { note, list, approve, add, dismiss, remove, toClaudeMd, similar, clean, THRESHOLD, MAX_RULES };
+module.exports = { testFiles, lock, unlock, note, list, approve, add, dismiss, remove, toClaudeMd, similar, clean, THRESHOLD, MAX_RULES };

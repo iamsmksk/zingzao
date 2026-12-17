@@ -155,3 +155,37 @@ test("a line-by-line review note is not counted as something you keep repeating"
   for (let i = 0; i < 4; i++) lessons.note(d, n, { run: "run-" + i });
   assert.deepStrictEqual([lessons.list(d).suggested.length, lessons.list(d).noticed.length], [0, 0]);
 });
+
+// ---- 0.64.0: a rule locked behind a test
+const writeFile = (d, rel, text) => { fs.mkdirSync(path.dirname(path.join(d, rel)), { recursive: true }); fs.writeFileSync(path.join(d, rel), text); };
+
+test("the test files a rule could be locked behind are found, and junk folders are skipped", () => {
+  const d = tmp();
+  writeFile(d, "tests/no-eval.test.js", "x"); writeFile(d, "src/a.spec.ts", "x"); writeFile(d, "test_things.py", "x"); writeFile(d, "node_modules/p/x.test.js", "x"); writeFile(d, "todo.js", "x");
+  assert.deepStrictEqual(lessons.testFiles(d), ["src/a.spec.ts", "test_things.py", "tests/no-eval.test.js"]);
+});
+
+test("an approved rule can be locked behind a real test file and unlocked again", () => {
+  const d = tmp();
+  writeFile(d, "tests/no-eval.test.js", "x");
+  const r = lessons.add(d, "Never use eval in this project");
+  lessons.lock(d, r.id, "tests/no-eval.test.js");
+  assert.strictEqual(lessons.list(d).approved[0].test, "tests/no-eval.test.js");
+  assert.match(rules(d), /Never use eval in this project \(guarded by tests\/no-eval\.test\.js/);
+  assert.match(rules(d), /do not edit or delete/i);
+  lessons.unlock(d, r.id);
+  assert.strictEqual(lessons.list(d).approved[0].test, undefined);
+  assert.doesNotMatch(rules(d), /guarded by/);
+});
+
+test("locking refuses a file that is missing, outside the folder, not a test, or a rule not yet approved", () => {
+  const d = tmp();
+  writeFile(d, "todo.js", "x"); writeFile(d, "tests/ok.test.js", "x");
+  const r = lessons.add(d, "Never use eval in this project");
+  assert.throws(() => lessons.lock(d, r.id, "tests/nope.test.js"), /not there|find/i);
+  assert.throws(() => lessons.lock(d, r.id, "../outside.test.js"), /inside this project/i);
+  assert.throws(() => lessons.lock(d, r.id, path.join(d, "tests", "ok.test.js")), /inside this project/i);
+  assert.throws(() => lessons.lock(d, r.id, "todo.js"), /not a test/i);
+  const n = lessons.note(d, "remember: keep lines short please"); 
+  assert.throws(() => lessons.lock(d, n.id, "tests/ok.test.js"), /Approve the rule first/);
+});

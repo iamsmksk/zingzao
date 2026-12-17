@@ -415,6 +415,16 @@ function drawIdea() {
   return box;
 }
 let bdPick = null, bdTicks = [], bdAsk = {}, lsText = {}, lsAdd = "", lsOpen = null, bdDetail = null, bdFilter = { who: "", prio: "" }, bdMsg = "", bdNoteText = {}, snName = "", snText = "";
+// Lock a rule behind a test that is already in the project, so changing that test is flagged next to Approve.
+function lockRow(x) {
+  if (x.test) return el("div", { className: "lrow" }, el("small", { textContent: "Locked behind " + x.test + ". A run that changes or deletes it is flagged next to Approve." }),
+    el("button", { textContent: "Unlock", onclick: () => send({ type: "l-unlock", id: x.id }) }));
+  const files = (bdata.lessons && bdata.lessons.testFiles) || [];
+  if (!files.length) return el("small", { textContent: "No test files found in this project to lock it behind. Ask the agents to write one, then it can be locked." });
+  const sel = el("select", {}, el("option", { value: "", textContent: "Lock it behind a test…" }), ...files.map((f) => el("option", { value: f, textContent: f })));
+  sel.onchange = () => { if (sel.value) send({ type: "l-lock", id: x.id, test: sel.value }); };
+  return el("div", { className: "lrow" }, sel);
+}
 function bdLessons() {
   const L = bdata.lessons;
   if (!L) return "";
@@ -434,7 +444,8 @@ function bdLessons() {
   L.approved.forEach((x) => box.append(el("div", { className: "lrow" }, el("span", { textContent: "✓ " + x.text }),
     x.repeats ? el("small", { className: "no", textContent: "you have still had to say this " + x.repeats + (x.repeats === 1 ? " time since" : " times since") }) : "",
     el("button", { textContent: x.inClaudeMd ? "In CLAUDE.md" : "Also add to CLAUDE.md", disabled: x.inClaudeMd, onclick: () => send({ type: "l-claude", id: x.id }) }),
-    el("button", { textContent: "Remove", onclick: () => send({ type: "l-remove", id: x.id }) }))));
+    el("button", { textContent: "Remove", onclick: () => send({ type: "l-remove", id: x.id }) }),
+    lockRow(x))));
   if (L.noticed.length) {
     box.append(el("small", { textContent: "Asked for once or twice so far:" }));
     L.noticed.forEach((x) => box.append(el("div", { className: "lrow" }, el("small", { textContent: x.text + "  (" + x.count + "×)" }),
@@ -560,6 +571,9 @@ function bdDrawer() {
   const modelSel = el("select", {}, ...[["", "The usual (see the model settings)"], ["haiku", "Haiku (quickest, uses least)"], ["sonnet", "Sonnet"], ["opus", "Opus (thinks hardest, uses most)"]].map(([v, t]) => el("option", { value: v, textContent: t })));
   modelSel.value = x.model || "";
   modelSel.onchange = () => send({ type: "c-set", id: x.id, model: modelSel.value });
+  const roundsSel = el("select", {}, ...[["", "The usual: 2 rounds"], ["1", "1 round"], ["3", "3 rounds"], ["4", "4 rounds"], ["5", "5 rounds"], ["6", "6 rounds (the most)"]].map(([v, t]) => el("option", { value: v, textContent: t })));
+  roundsSel.value = x.rounds && x.rounds !== 2 ? String(x.rounds) : "";
+  roundsSel.onchange = () => send({ type: "c-set", id: x.id, rounds: roundsSel.value });
   const skillSel = el("select", {}, el("option", { value: "", textContent: "None" }), ...((bdata && bdata.skills) || []).concat(x.skill && !((bdata && bdata.skills) || []).includes(x.skill) ? [x.skill] : []).map((n) => el("option", { value: n, textContent: n })));
   skillSel.value = x.skill || "";
   skillSel.onchange = () => send({ type: "c-set", id: x.id, skill: skillSel.value });
@@ -584,6 +598,8 @@ function bdDrawer() {
     el("b", { textContent: "Stop and ask me if" }), stopWhen,
     el("small", { textContent: "They are told these too. For the second one they stop and put the question to you instead of guessing." }),
     el("b", { textContent: "Claude model for this task" }), modelSel,
+    el("b", { textContent: "How many rounds to keep trying" }), roundsSel,
+    el("small", { textContent: "When the tests or the review say no, the agents fix it and check again, this many times. They stop sooner if a round changed nothing, so a stuck task does not burn more usage." }),
     el("b", { textContent: "Skill to use for this task" }), skillSel,
     el("small", { textContent: "Use these for a task that needs more thinking, or special know-how. Real agents only. This model beats the settings for each job." }),
     el("b", { textContent: "What happened so far" }),
@@ -643,6 +659,19 @@ function bdRoles() {
       sel.onchange = () => send({ type: "b-role", role: key, model: sel.value });
       return el("div", { className: "steprow", title: about }, el("span", { textContent: label + ": " }), sel, el("small", { textContent: "  " + about }));
     }));
+}
+function bdBudget() {
+  const have = (bdata.settings && bdata.settings.budget) || {};
+  const box = (key, label, about) => {
+    const inp = el("input", { type: "number", min: "0", step: "0.5", value: have[key] ? String(have[key]) : "", placeholder: "no limit" });
+    inp.onchange = () => send({ type: "b-budget", key, value: inp.value });
+    return el("div", { className: "steprow" }, el("span", { textContent: label + " $ " }), inp, el("small", { textContent: "  " + about }));
+  };
+  return el("details", {}, el("summary", { textContent: "Spending limits" }),
+    el("small", { textContent: "Real agents only. Amounts are what Claude Code itself estimates for each call, in dollars, so they are close but not an invoice. Leave a box empty for no limit. If your plan is a flat subscription, these are a guard against a stuck agent, not a bill." }),
+    box("run", "Most one task may use:", "The agents stop and you can raise it and press Retry. Nothing is lost."),
+    box("day", "Most all tasks may use in a day:", "No new task starts after this, until tomorrow or until you raise it."),
+    el("small", { textContent: "Used today: about $" + Number(bdata.spentToday || 0).toFixed(2) }));
 }
 function bdParallel() {
   const two = bdata.settings && bdata.settings.parallel === 2;
@@ -724,12 +753,17 @@ function drawBoard(rows) {
     flip("testsOneAtATime", "Run tests one at a time", "If agents in several folders want to run tests together, they take turns."),
     bdParallel()));
   rows.push(bdRoles());
+  rows.push(bdBudget());
   rows.push(bdSnippets());
 }
 function swChecks(run) {
   const out = [], c = run.approval.checks || {}, y = c.yours, l = c.look;
   if (run.stale && run.stale.length) out.push(el("div", { className: "alarm" }, el("button", { className: "on", textContent: "Merge it for me", onclick: () => send({ type: "s-merge", id: run.id }) }), el("b", { textContent: "Your folder changed since these agents started: " + run.stale.join(", ") + "." }),
     el("div", { textContent: "Approving would be refused, and nothing would be copied. Another task, or you, changed the same file. Press Merge it for me and the agents do the task again on your folder as it is now, keeping the other change." })));
+  if ((c.guards || []).length) out.push(el("div", { className: "alarm" },
+    el("b", { textContent: "Careful: the agents touched a test that guards one of your rules." }),
+    el("ul", {}, ...c.guards.slice(0, 6).map((g) => el("li", { textContent: (g.change === "deleted" ? "Deleted " : "Changed ") + g.file + " (guards: " + g.rule + ")" }))),
+    el("div", { textContent: "A rule is only as strong as its test. If you did not mean the rule to change, press Ask for changes and tell them to leave that test alone." })));
   if (y && y.status === "fail") out.push(el("div", { className: "alarm" },
     el("b", { textContent: "Careful: the agents changed your tests, and your tests as they were FAIL on their work." }),
     ...((y.broke || []).length ? [el("div", { textContent: "No longer working:" }), el("ul", {}, ...y.broke.map((n) => el("li", { textContent: n })))] : []),
@@ -1127,7 +1161,7 @@ function drawSwarm(rows) {
     el("button", { textContent: "New workflow", onclick: () => { swEdit = { name: "", steps: [], say: "", replace: "" }; draw(); window.scrollTo(0, 0); } }),
     sw.workflows.length ? el("button", { textContent: "My workflows (" + sw.workflows.length + ")", onclick: () => { const h = Array.from(document.querySelectorAll("h3")).find((x) => x.textContent === "Workflows"); if (h) h.scrollIntoView(); } }) : ""));
   if (run) {
-    rows.push(el("div", { className: "hstat" }, el("b", { className: run.status === "deployed" ? "ok" : ["failed", "gave-up"].indexOf(run.status) >= 0 ? "bad" : run.status === "waiting" ? "warn" : "", textContent: (SW_STATUS[run.status] || run.status) + "  " }), el("span", { textContent: run.goal + (run.runner === "practice" ? "  (practice agents)" : "") })));
+    rows.push(el("div", { className: "hstat" }, el("b", { className: run.status === "deployed" ? "ok" : ["failed", "gave-up"].indexOf(run.status) >= 0 ? "bad" : run.status === "waiting" ? "warn" : "", textContent: (SW_STATUS[run.status] || run.status) + "  " }), el("span", { textContent: run.goal + (run.runner === "practice" ? "  (practice agents)" : "") + (run.spent >= 0.005 ? "  (about $" + run.spent.toFixed(2) + " so far)" : "") })));
     if (run.error) rows.push(el("pre", { textContent: run.error }));
     if (run.ticket) rows.push(el("div", { className: "tag", textContent: "From " + run.ticket + " in the Harness tab. Approving closes it; rejecting puts it back in the list." }));
     if (run.memory) rows.push(el("details", {}, el("summary", { textContent: "What the agents were told about earlier runs" }), el("pre", { textContent: run.memory })));
@@ -1343,7 +1377,7 @@ function open(context, deps) {
     return { columns, error };
   };
   const postBoard = () => {
-    const m = { kind: "board", skills: skillNames(), snippets: snippets.list(home), folder: !!cwd, installed: beads.installed(), beads: beads.enabled(cwd), error: "", columns: [], settings: settings() };
+    const m = { kind: "board", skills: skillNames(), snippets: snippets.list(home), folder: !!cwd, installed: beads.installed(), beads: beads.enabled(cwd), error: "", columns: [], settings: settings(), spentToday: cwd ? swarm.spentToday(cwd) : 0 };
     if (cwd) {
       try { swarm.settle(cwd); } catch (_) {}
       const now = columnsNow();
@@ -1352,7 +1386,7 @@ function open(context, deps) {
       m.agents = myagents.list(cwd).filter((a) => ["builder", "bugfixer"].includes(a.role)).map((a) => a.name);
       m.workflows = workflows.list(cwd).map((w) => w.name);
       m.queue = queue.get(cwd);
-      m.lessons = lessons.list(cwd);
+      m.lessons = { ...lessons.list(cwd), testFiles: lessons.list(cwd).approved.length ? lessons.testFiles(cwd) : [] };
     }
     panel.webview.postMessage(m);
   };
@@ -1372,6 +1406,8 @@ function open(context, deps) {
       if (wantTab) { panel.webview.postMessage({ kind: "goto", tab: wantTab }); wantTab = ""; }
       if (m.type === "s-poll") return postSwarm();
       if (m.type === "l-approve" && cwd && typeof m.id === "string") { lessons.approve(cwd, m.id, typeof m.text === "string" ? m.text : undefined); return postBoard(); }
+      if (m.type === "l-lock" && cwd && typeof m.id === "string" && typeof m.test === "string") { try { lessons.lock(cwd, m.id, m.test); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); } return postBoard(); }
+      if (m.type === "l-unlock" && cwd && typeof m.id === "string") { try { lessons.unlock(cwd, m.id); } catch (_) {} return postBoard(); }
       if (m.type === "l-dismiss" && cwd && typeof m.id === "string") { lessons.dismiss(cwd, m.id); return postBoard(); }
       if (m.type === "l-remove" && cwd && typeof m.id === "string") { lessons.remove(cwd, m.id); return postBoard(); }
       if (m.type === "l-add" && cwd && typeof m.text === "string") { lessons.add(cwd, m.text); return postBoard(); }
@@ -1418,6 +1454,15 @@ function open(context, deps) {
         return postBoard();
       }
       if (m.type === "sn-remove" && typeof m.name === "string") { snippets.remove(home, m.name); return postBoard(); }
+      if (m.type === "b-budget" && (m.key === "run" || m.key === "day") && typeof m.value === "string") {
+        const n = Number(m.value);
+        if (m.value.trim() !== "" && !(n >= 0.01 && n <= 1000)) { vscode.window.showWarningMessage("ZingZao: a limit is between $0.01 and $1000 (leave it empty for no limit)."); return postBoard(); }
+        const b = { ...(settings().budget || {}) };
+        if (m.value.trim() === "") delete b[m.key]; else b[m.key] = Math.round(n * 100) / 100;
+        fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+        fs.writeFileSync(settingsFile, JSON.stringify({ ...settings(), budget: b }, null, 1));
+        return postBoard();
+      }
       if (m.type === "b-role" && ["planning", "building", "testing", "reviewing"].includes(m.role) && ["", "haiku", "sonnet", "opus"].includes(m.model)) {
         const roles = { ...(settings().roleModels || {}) };
         if (m.model) roles[m.role] = m.model; else delete roles[m.role];
@@ -1477,7 +1522,7 @@ function open(context, deps) {
         return await load("");
       }
       if (m.type === "c-set" && cwd && typeof m.id === "string") {
-        try { cardmeta.set(cwd, m.id, { ...(typeof m.priority === "string" ? { priority: m.priority } : {}), ...(typeof m.due === "string" ? { due: m.due } : {}), ...(typeof m.doneWhen === "string" ? { doneWhen: m.doneWhen } : {}), ...(typeof m.onlyFiles === "string" ? { onlyFiles: m.onlyFiles } : {}), ...(typeof m.mustNot === "string" ? { mustNot: m.mustNot } : {}), ...(typeof m.stopWhen === "string" ? { stopWhen: m.stopWhen } : {}), ...(typeof m.model === "string" ? { model: m.model } : {}), ...(typeof m.skill === "string" ? { skill: m.skill } : {}) }); }
+        try { cardmeta.set(cwd, m.id, { ...(typeof m.priority === "string" ? { priority: m.priority } : {}), ...(typeof m.due === "string" ? { due: m.due } : {}), ...(typeof m.doneWhen === "string" ? { doneWhen: m.doneWhen } : {}), ...(typeof m.onlyFiles === "string" ? { onlyFiles: m.onlyFiles } : {}), ...(typeof m.mustNot === "string" ? { mustNot: m.mustNot } : {}), ...(typeof m.stopWhen === "string" ? { stopWhen: m.stopWhen } : {}), ...(typeof m.model === "string" ? { model: m.model } : {}), ...(typeof m.rounds === "string" ? { rounds: m.rounds } : {}), ...(typeof m.skill === "string" ? { skill: m.skill } : {}) }); }
         catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
         return postBoard();
       }

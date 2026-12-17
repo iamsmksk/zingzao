@@ -18,9 +18,13 @@ except Exception:  # noqa: BLE001
 class Ctx:
     def __init__(self, where):
         self.where, self.whatif, self.logged = where, None, []
+        self.budget, self.spent = None, 0.0
 
     def log(self, agent, text):
         self.logged.append(text)
+
+    def add_cost(self, agent, usd):
+        pass
 
 
 def fake_claude(folder, body):

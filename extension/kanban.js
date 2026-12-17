@@ -48,6 +48,7 @@ function review(run, only) {
     const out = (a.files || []).map((f) => String(f.file).replace(/\\/g, "/")).filter((f) => !only.some((g) => globRe(g).test(f)));
     if (out.length) warns.push("They changed files outside the list you gave: " + out.slice(0, 6).join(", ") + (out.length > 6 ? " and more" : "") + ".");
   }
+  for (const g of (c.guards || []).slice(0, 3)) warns.push("They " + (g.change === "deleted" ? "deleted " : "changed ") + g.file + ", the test that guards your rule: " + g.rule + ". Look closely before you approve.");
   if (c.yours && c.yours.status === "fail") warns.push("They changed your tests, and your tests as they were fail on this work.");
   else if (c.yours && c.yours.status !== "pass") warns.push("They changed your tests, and your own version could not be run.");
   if (!t.ran) warns.push("Not tested: nothing was run to check this work.");
@@ -58,7 +59,7 @@ function review(run, only) {
   return {
     image: (c.look && c.look.status === "ok" && c.look.images && c.look.images.after) || "",
     summary: String(a.review || ""), files: (a.files || []).length, warns,
-    approve: c.yours && c.yours.status === "fail" ? "Approve anyway" : "Approve",
+    approve: (c.yours && c.yours.status === "fail") || (c.guards || []).length ? "Approve anyway" : "Approve",
     ...(run.stale && run.stale.length ? { stale: true } : {}),
   };
 }
@@ -178,7 +179,7 @@ function columns(src) {
       ...c, who, priority: m.priority || "medium", ...(m.due ? { due: m.due, late: m.due < today(now) } : {}),
       ...(planBy[c.id] && (planBy[c.id].acceptance || []).length ? { doneWhen: planBy[c.id].acceptance, onlyFiles: planBy[c.id].files || [], fromPlan: true }
         : { ...((m.doneWhen || []).length ? { doneWhen: m.doneWhen } : {}), ...((m.onlyFiles || []).length ? { onlyFiles: m.onlyFiles } : {}) }),
-      ...(m.snooze && m.snooze <= today(now) ? { woke: m.snooze } : {}), ...((m.mustNot || []).length ? { mustNot: m.mustNot } : {}), ...((m.stopWhen || []).length ? { stopWhen: m.stopWhen } : {}), ...(m.model ? { model: m.model } : {}), ...(m.skill ? { skill: m.skill } : {}),
+      ...(m.snooze && m.snooze <= today(now) ? { woke: m.snooze } : {}), ...((m.mustNot || []).length ? { mustNot: m.mustNot } : {}), ...((m.stopWhen || []).length ? { stopWhen: m.stopWhen } : {}), ...(m.model ? { model: m.model } : {}), ...(m.rounds ? { rounds: m.rounds } : {}), ...(m.skill ? { skill: m.skill } : {}),
       ...(texts[c.id] ? { text: texts[c.id] } : {}), ...(m.seen ? { age: ago(Math.max(0, now - m.seen)) } : {}),
       ...((m.notes || []).length ? { notes: m.notes.length, noteList: m.notes.slice(-30) } : {}),
       history: mine.slice(0, 6).map((r) => ({ run: r.id, status: r.status, at: r.started || 0, text: said(r) })),

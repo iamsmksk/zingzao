@@ -146,3 +146,12 @@ test("a card can be snoozed to a real day after today, and letting it go clears 
   cm.release(d, "t-1");
   assert.strictEqual(cm.get(d, "t-1").snooze, "");
 });
+
+test("a card can ask for more rounds of fixing, from 1 to 6", () => {
+  const d = tmp();
+  cm.set(d, "T-1", { rounds: 4 });
+  assert.strictEqual(cm.get(d, "T-1").rounds, 4);
+  cm.set(d, "T-1", { rounds: "" });
+  assert.strictEqual(cm.get(d, "T-1").rounds, 0);
+  for (const bad of [7, -1, 1.5, "lots"]) assert.throws(() => cm.set(d, "T-1", { rounds: bad }), /1 and 6/);
+});
