@@ -1,0 +1,118 @@
+{
+  "note": "Everything Claude Code had installed on the computer this was made from. Only names, sources and the versions that computer had are listed: the skills themselves stay with their authors and are fetched from them by install.js.",
+  "marketplaces": [
+    "mattpocock/skills",
+    "thedotmack/claude-mem",
+    "garrytan/gstack",
+    "addyosmani/agent-skills",
+    "foundry-works/foundry-research"
+  ],
+  "plugins": [
+    {
+      "name": "superpowers",
+      "market": "claude-plugins-official",
+      "about": "Brainstorming, plans, TDD, debugging, reviews",
+      "thisComputerHad": {
+        "version": "7.0.2",
+        "commit": "22f0b463e7"
+      }
+    },
+    {
+      "name": "mattpocock-skills",
+      "market": "mattpocock",
+      "about": "Matt Pocock's engineering skills",
+      "thisComputerHad": {
+        "version": "1.3.2",
+        "commit": "4ae2317ddb"
+      }
+    },
+    {
+      "name": "claude-mem",
+      "market": "thedotmack",
+      "about": "Memory across chats",
+      "thisComputerHad": {
+        "version": "17.1.1",
+        "commit": null
+      }
+    },
+    {
+      "name": "gstack",
+      "market": "gstack",
+      "about": "Garry Tan's workflow skills (needs its setup step afterwards)",
+      "thisComputerHad": {
+        "version": "1.0.1",
+        "commit": "7eecfa5dfe"
+      }
+    },
+    {
+      "name": "agent-skills",
+      "market": "addy-agent-skills",
+      "about": "Addy Osmani's engineering skills",
+      "thisComputerHad": {
+        "version": "0.6.19",
+        "commit": "57d90c8b28"
+      }
+    },
+    {
+      "name": "foundry-research",
+      "market": "foundry-works",
+      "about": "Deep research with sources and fact-checking (needs a Tavily or similar search key)",
+      "thisComputerHad": {
+        "version": "1.2.1",
+        "commit": "1624959877"
+      }
+    }
+  ],
+  "specKit": true,
+  "skillFolders": [
+    {
+      "name": "maintaining-codebase-knowledge",
+      "repo": "sparkg/maintaining-codebase-knowledge-skill",
+      "path": ".agents/skills/maintaining-codebase-knowledge",
+      "about": "Builds and refreshes docs/project-knowledge with evidence"
+    },
+    {
+      "name": "acquire-codebase-knowledge",
+      "repo": "github/awesome-copilot",
+      "path": "skills/acquire-codebase-knowledge",
+      "about": "Scans a repo and writes seven docs in docs/codebase (needs Python)"
+    },
+    {
+      "name": "explain-codebase",
+      "repo": "jokot/skills",
+      "path": "explain-codebase",
+      "about": "File-cited explainers saved under .onboard"
+    },
+    {
+      "name": "codebase-to-course",
+      "repo": "zarazhangrui/codebase-to-course",
+      "path": "",
+      "about": "Turns a repo into an interactive course page"
+    },
+    {
+      "name": "perplexity-web-research",
+      "repo": "xpepper/perplexity-agent-skill",
+      "path": "perplexity-web-research",
+      "about": "Perplexity research with citations (needs the llm CLI and a Perplexity key)"
+    },
+    {
+      "name": "reverse-engineer-anything",
+      "repo": "morluto/rea",
+      "path": ".agents/skills/reverse-engineer-anything",
+      "about": "Explains how a compiled app, package or website works without its source code (some tasks need the rea-agents npm tool, and Ghidra for native programs)"
+    },
+    {
+      "name": "zing-harness",
+      "repo": "iamsmksk/zingzao",
+      "path": "extension/skills/zing-harness",
+      "about": "ZingZao: look up the trail before changing things in a harness folder"
+    },
+    {
+      "name": "zing-research",
+      "repo": "iamsmksk/zingzao",
+      "path": "extension/skills/zing-research",
+      "about": "ZingZao: research with citations, recorded in the trail"
+    }
+  ],
+  "gstackNeedsSetup": "gstack has one more step after install: in a Claude Code chat run /gstack:gstack-setup (needs Git and Bun)."
+}
