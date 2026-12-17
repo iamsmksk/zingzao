@@ -227,6 +227,8 @@ Any think, prototype, build or check step can be given to one of your agents, wi
 
 **What the agents' tests are allowed to do** (changed in 0.47.2). Agents write tests, and those tests run before you approve anything, so they run locked up. If your test command is run by node (for example `node --test`), the tests cannot read your files, cannot change them and have no internet. Other test commands (pytest, npm scripts) run in a basic sandbox that stops them changing your files but not reading them or going online; the Approve card tells you when that was the case. Agents also never load Claude Code settings or hooks from the folder they work in.
 
+**A tidier Board** (added in 0.49.1). Each column title is bold with a coloured dot, and the number of tasks in it sits in a small circle. Cards show what kind of task it is and its id as small tags. A task that other tasks are waiting for shows an "unlocks 2" tag, so you can see which one to do first. An empty column says "Nothing here".
+
 **Teaching the agents** (added in 0.49.0).
 
 - **Your corrections become rules, if you want them to.** Every time you press *Ask for changes*, ZingZao keeps your words. When you have said the same thing three times, or started a note with `remember:`, it suggests a rule on the Board, under *What you have taught the agents*. You can reword it, then press **Approve** or **No thanks**. Nothing reaches the agents until you approve it.

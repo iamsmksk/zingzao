@@ -105,7 +105,8 @@ function columns(src) {
   (work.followups || []).forEach((f) => place({ id: f.id, title: f.title, kind: "follow-up" }, held(f.id), null, false, f.text));
   ((src.plan || {}).items || []).forEach((p) => place({ id: p.id, title: p.title, kind: "plan" }, held(p.id), null, p.passes || p.closed, ""));
   const beads = src.beads || [], name = (id) => (beads.find((b) => b.id === id) || { title: id }).title;
-  beads.forEach((b) => place({ id: b.id, title: b.title, kind: "beads" }, b.status === "in_progress" ? b.holder || "someone" : "", b.blockedBy.map(name), b.status === "closed", b.text));
+  const waitingOn = (id) => beads.filter((x) => x.status !== "closed" && x.blockedBy.includes(id)).length;
+  beads.forEach((b) => { const n = waitingOn(b.id); place({ id: b.id, title: b.title, kind: "beads", ...(n ? { unlocks: n } : {}) }, b.status === "in_progress" ? b.holder || "someone" : "", b.blockedBy.map(name), b.status === "closed", b.text); });
   // A bug or follow-up that was fixed drops out of the Harness's open work. What the agents finished still belongs in Done.
   const KINDS = { BUG: "bug", FUP: "follow-up" };
   const shown = new Set(Object.values(out).flat().map((c) => c.id));

@@ -49,8 +49,8 @@ svg .sub{opacity:.65;font-size:10px}
 .node.good{fill:#142D24}.node.good:not(.sel):not(.cur){stroke:#39775A}.node.good ~ text{fill:#e6f0ea}.node.fail{fill:#2D1618}.node.fail:not(.sel):not(.cur){stroke:#7A3B40}.node.fail ~ text{fill:#f0e4e5}
 .edge{stroke:var(--vscode-foreground,#ccc);opacity:.55;fill:none;stroke-width:1.5}
 .chip{padding:3px 9px;font-size:12px}
-.kan{display:grid;grid-template-columns:repeat(5,minmax(165px,1fr));gap:8px;overflow-x:auto;margin:10px 0}.kan .col{background:rgba(127,127,127,.07);border-radius:8px;padding:6px;min-height:90px}.kan .col>b{display:block;font-size:12px;opacity:.8;margin:2px 4px 6px}
-.kan .tk{border:1px solid var(--vscode-panel-border,#555);border-radius:6px;padding:7px 8px;margin-top:6px;background:var(--vscode-editor-background,#1e1e1e)}.kan .tk small{display:block;opacity:.65;margin-top:3px}.kan .tk button{margin:6px 4px 0 0;padding:3px 8px;font-size:12px}
+.kan{display:grid;grid-template-columns:repeat(5,minmax(165px,1fr));gap:8px;overflow-x:auto;margin:10px 0}.kan .col{background:rgba(127,127,127,.07);border-radius:8px;padding:6px;min-height:90px}.kan .col>.ch{display:flex;align-items:center;gap:7px;margin:2px 4px 8px}.kan .ch .dot{width:8px;height:8px;border-radius:50%;background:#8b949e;flex:none}.kan .ch strong{font-weight:700;font-size:13px}.kan .ch .n{margin-left:auto;min-width:22px;height:22px;padding:0 6px;box-sizing:border-box;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;background:rgba(127,127,127,.25)}.kan .ch .n.zero{opacity:.45}.kan .col.doing .dot{background:#3794ff}.kan .col.waiting .dot{background:#e6a700}.kan .col.done .dot{background:#4fb286}.kan .col.blocked .dot{background:#a98bd8}.kan .col .none{opacity:.5;font-size:12px;text-align:center;padding:14px 4px}
+.kan .tk{border:1px solid var(--vscode-panel-border,#555);border-left:3px solid #8b949e;border-radius:8px;padding:8px 9px;margin-top:7px;background:var(--vscode-editor-background,#1e1e1e);box-shadow:0 1px 2px rgba(0,0,0,.25);transition:box-shadow .15s}.kan .tk:hover{box-shadow:0 3px 8px rgba(0,0,0,.35)}.kan .tk .ttl{display:block;font-weight:600;line-height:1.3}.kan .tk .meta{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:5px}.kan .tk .chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;background:rgba(127,127,127,.2)}.kan .tk .chip.unlock{background:rgba(79,178,134,.2);color:#7fd1ab}.kan .tk .tid{font-family:var(--vscode-editor-font-family,monospace);font-size:11px;opacity:.6}.kan .tk .tnote{display:block;opacity:.7;font-size:.9em;margin-top:4px}.kan .tk small{display:block;opacity:.65;margin-top:3px}.kan .tk button{margin:6px 4px 0 0;padding:3px 8px;font-size:12px}
 .shots{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}.shots figure{margin:0;flex:1 1 240px}.shots img{width:100%;border:1px solid #8884;border-radius:6px;background:#fff}.shots figcaption{opacity:.8;margin-bottom:3px}
 .alarm{border:1px solid #7A3B40;background:#2D1618;color:#f0e6e6;border-radius:8px;padding:8px 10px;margin:6px 0}
 .idea{border:1px solid #8883;border-radius:8px;padding:10px;margin:8px 0}.idea textarea,.idea input{width:100%;box-sizing:border-box;margin:6px 0}.idea .q{margin-top:10px}.idea .t{display:flex;gap:6px;align-items:center}
@@ -62,7 +62,7 @@ svg .sub{opacity:.65;font-size:10px}
 .lesn{border:1px solid #8883;border-radius:8px;padding:8px 10px;margin:8px 0}.lesn summary{cursor:pointer}.lesn .lrow{display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap}.lesn .lrow input[type=text]{flex:1;min-width:200px}.lesn small{opacity:.8}
 .imp{border:1px solid #8883;border-radius:8px;padding:10px 12px;margin:8px 0;display:flex;flex-direction:column;gap:8px}.imp progress{width:100%}.imp .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.imp .job{white-space:pre-wrap;border:1px solid #8883;border-radius:6px;padding:6px 8px;max-height:14em;overflow:auto;font-size:.9em}.imp textarea{width:100%;box-sizing:border-box}.imp .ok{color:#6fcf97}.imp .no{color:#e08b90}
 .qbar{border:1px solid #8883;border-radius:8px;padding:8px 10px;margin:8px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.kan .col.waiting .tk{border-color:#e6a700}.kan .col.doing .tk{border-color:#3794ff}.kan .col.done .tk{background:#142D24;border-color:#39775A;color:#e6f0ea}.kan .col.blocked .tk{border-style:dashed;opacity:.8}
+.kan .col.waiting .tk{border-color:#e6a700}.kan .col.doing .tk{border-color:#3794ff}.kan .col.done .tk{background:#142D24;border-color:#39775A;color:#e6f0ea}.kan .col.blocked .tk{border-style:dashed;border-left-style:solid;border-left-color:#a98bd8;opacity:.85}
 .versions{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}.versions .card{margin:6px 0;border-color:var(--vscode-panel-border,#555)}.versions .card.here{border-color:#39775A}.versions .big{font-size:15px}
 .try{border-color:#39775A}.try select{margin:4px 6px 0 0}
 .node.missing{stroke-dasharray:4 3;opacity:.75}
@@ -463,7 +463,10 @@ function bdPicker(x) {
   return box;
 }
 function bdCard(c, x) {
-  const t = el("div", { className: "tk" }, el("span", { textContent: x.title }), el("small", { textContent: x.kind + " · " + x.id + (x.note ? " · " + x.note : "") }));
+  const t = el("div", { className: "tk" }, el("span", { className: "ttl", textContent: x.title }),
+    el("div", { className: "meta" }, el("span", { className: "chip", textContent: x.kind }), el("span", { className: "tid", textContent: x.id }),
+      ...(x.unlocks ? [el("span", { className: "chip unlock", textContent: "unlocks " + x.unlocks })] : [])),
+    ...(x.note ? [el("small", { className: "tnote", textContent: x.note })] : []));
   const see = (label, on) => el("button", { className: on ? "on" : "", textContent: label, onclick: () => { tab = "swarm"; swNew = false; swRun = x.run; draw(); } });
   if (x.cost) t.append(el("small", { textContent: x.cost }));
   if (x.failed) t.append(el("small", { className: "why", textContent: x.failed }));
@@ -546,8 +549,9 @@ function drawBoard(rows) {
   const q = $("q").value.trim().toLowerCase();
   rows.push(el("div", { className: "kan" }, ...bdata.columns.map((c) => {
     const cards = c.cards.filter((x) => !q || (x.id + " " + x.title + " " + x.kind).toLowerCase().includes(q));
-    return el("div", { className: "col " + c.id }, el("b", { textContent: c.title + (cards.length ? "  " + cards.length : "") }),
-      ...cards.map((x) => bdCard(c, x)));
+    return el("div", { className: "col " + c.id },
+      el("div", { className: "ch" }, el("span", { className: "dot" }), el("strong", { textContent: c.title }), el("span", { className: "n" + (cards.length ? "" : " zero"), textContent: String(cards.length), title: cards.length + (cards.length === 1 ? " task" : " tasks") })),
+      ...(cards.length ? cards.map((x) => bdCard(c, x)) : [el("div", { className: "none", textContent: q ? "No match" : "Nothing here" })]));
   })));
   const flip = (key, label, about) => {
     const box = el("input", { type: "checkbox", checked: bdata.settings[key] === true });

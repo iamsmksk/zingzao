@@ -37,3 +37,13 @@ test("only a free, unblocked ticket can be given to the agents, and a card with 
 test("an empty project gives five empty columns", () => {
   assert.deepStrictEqual(kanban.columns({}).map((c) => [c.id, c.cards.length]), [["todo", 0], ["blocked", 0], ["doing", 0], ["waiting", 0], ["done", 0]]);
 });
+
+test("a task that others wait for says how many it unlocks, and stops saying it once they are done", () => {
+  const card = (s, id) => kanban.columns(s).flatMap((c) => c.cards).find((x) => x.id === id);
+  assert.strictEqual(card(src, "t-1").unlocks, 1);
+  assert.strictEqual(card(src, "t-2").unlocks, undefined);
+  const two = { ...src, beads: [...src.beads, { id: "t-5", title: "Signup", status: "open", holder: "", blockedBy: ["t-1"] }] };
+  assert.strictEqual(card(two, "t-1").unlocks, 2);
+  const finished = { ...src, beads: src.beads.map((b) => (b.id === "t-2" ? { ...b, status: "closed" } : b)) };
+  assert.strictEqual(card(finished, "t-1").unlocks, undefined);
+});
