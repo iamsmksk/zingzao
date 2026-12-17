@@ -110,6 +110,12 @@ Start typing a task in the **Agent swarm** tab and a line appears under the box 
 2. **Agent swarm** tab: give the real agents `New todos should appear at the top of the list instead of the bottom. Update the tests to match.`
 3. After a minute or two, look at the Approve card. It tells you one of your old tests no longer passes, and shows a picture of the list with the newest todo on top.
 
+### Try teaching the agents
+
+1. **Board** tab: give a task to the agents, and when it comes back press **Ask for changes** with a note like `keep it simple, don't touch the colours`. Do it a few times, or start a note with `remember:`.
+2. Open **What you have taught the agents** on the Board. Approve the rule it suggests.
+3. **Agent swarm** tab, under **My agents**: make a builder agent, then press **Improve** and pick a task. Wait for the verdict, and keep the change only if you like it. **Go back to this one** undoes it.
+
 ### Try working from the Board
 
 1. **Board** tab: add a task, `make the Add button bigger`, and press **Give to agents**. Leave it on *Let ZingZao pick*, write `keep it simple` in the box, press **Start** and choose real agents.
