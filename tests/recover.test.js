@@ -150,7 +150,7 @@ test("every working agent leaves the same handoff, with the files it really touc
   const { id, r } = await run(d, [step("prototype", "a page"), step("check", "is it good"), step("ask", "Try it")]);
   assert.strictEqual(r.status, "waiting", r.error);
   const h = r.agents[0].handoff;
-  assert.deepStrictEqual(Object.keys(h).sort(), ["assumed", "did", "files", "unsure"]);
+  assert.deepStrictEqual(Object.keys(h).sort(), ["assumed", "did", "files", "risks", "unsure", "verified"]);
   assert.match(h.did, /prototype\.html/);
   assert.deepStrictEqual(h.files, ["prototype.html"]);
   assert.ok(h.assumed.length && h.unsure.length);

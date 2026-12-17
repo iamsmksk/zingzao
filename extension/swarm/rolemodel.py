@@ -1,6 +1,6 @@
 """Which Claude model an agent uses. Kept apart from swarm.py so it can be tested without LangGraph.
 
-Order of choice: a "what if" for that one agent, then the model chosen for its job (planning, building, testing,
+Order of choice: a "what if" for that one agent, then a model pinned to the task's card, then the model chosen for its job (planning, building, testing,
 reviewing), then the single model setting for the whole swarm, then nothing (Claude Code's own default).
 Only the three known model names are ever passed on, so a damaged setting cannot put anything else on a command line."""
 import json
@@ -27,9 +27,12 @@ def _known(value):
     return value if value in MODELS else None
 
 
-def pick(agent, whatif, environ):
+def pick(agent, whatif, environ, pinned=None):
+    """pinned is the model fixed on the task's own card. It covers every agent of that run, beats the job and the one setting, and loses only to a what-if for one agent."""
     if whatif and whatif.get("model") and agent == whatif.get("agent"):
         return _known(whatif["model"])
+    if _known(pinned):
+        return _known(pinned)
     role = role_of(agent)
     if role:
         try:

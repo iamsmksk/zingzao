@@ -42,7 +42,7 @@ function review(run, only) {
   const a = run.approval;
   if (!a || a.kind !== "final") return null;
   const warns = [], c = a.checks || {}, t = a.tests || {};
-  if (run.stale && run.stale.length) warns.push("Your folder changed since these agents started: " + run.stale.slice(0, 6).join(", ") + (run.stale.length > 6 ? " and more" : "") + ". Approving would be refused and nothing copied. Turn it down (under See everything), then give the task again.");
+  if (run.stale && run.stale.length) warns.push("Your folder changed since these agents started: " + run.stale.slice(0, 6).join(", ") + (run.stale.length > 6 ? " and more" : "") + ". Approving would be refused and nothing copied. Press Merge it for me to have the agents do it again on the folder as it is now.");
   if (only && only.length) {
     const globRe = require("./trail").globRe;
     const out = (a.files || []).map((f) => String(f.file).replace(/\\/g, "/")).filter((f) => !only.some((g) => globRe(g).test(f)));
@@ -59,6 +59,7 @@ function review(run, only) {
     image: (c.look && c.look.status === "ok" && c.look.images && c.look.images.after) || "",
     summary: String(a.review || ""), files: (a.files || []).length, warns,
     approve: c.yours && c.yours.status === "fail" ? "Approve anyway" : "Approve",
+    ...(run.stale && run.stale.length ? { stale: true } : {}),
   };
 }
 
@@ -98,10 +99,11 @@ function failStreak(runsNewestFirst, resetAt) {
   }
   return n;
 }
-// Why a task must not go to the agents right now: "hold" (you paused it), "parked" (it kept failing), or "" (it can go).
-function holdReason(runsForTask, m) {
+// Why a task must not go to the agents right now: "hold" (you paused it), "snoozed" (you parked it until a day), "parked" (it kept failing), or "" (it can go).
+function holdReason(runsForTask, m, now = Date.now()) {
   const meta = m || {};
   if (meta.hold) return "hold";
+  if (meta.snooze && meta.snooze > today(now)) return "snoozed";
   const newest = [...runsForTask].sort((a, b) => (b.started || 0) - (a.started || 0));
   return failStreak(newest, meta.resetAt || 0) >= FAIL_LIMIT ? "parked" : "";
 }
@@ -139,7 +141,8 @@ function columns(src) {
     if (waiting) { const look = review(waiting, ((meta[card.id] || {}).onlyFiles || []).length ? meta[card.id].onlyFiles : (planBy[card.id] || {}).files); return out.waiting.push({ ...card, run: waiting.id, note: look ? "the agents are finished and want your answer" : "the agents need a word with you", ...(look ? { review: look } : {}) }); }
     if (working) return out.doing.push({ ...card, run: working.id, progress: progress(working) });
     const failed = mine.length ? failure(mine[0]) : "";
-    const why = holdReason(mine, meta[card.id]);
+    const why = holdReason(mine, meta[card.id], now);
+    if (why === "snoozed") return out.blocked.push({ ...card, snoozed: meta[card.id].snooze, note: "snoozed until " + meta[card.id].snooze + ". It comes back by itself that day." });
     if (why === "hold") return out.blocked.push({ ...card, held: true, note: "on hold: you paused this one" });
     if (why === "parked") return out.blocked.push({ ...card, parked: true, note: "failed " + failStreak(mine, (meta[card.id] || {}).resetAt || 0) + " times in a row, so I stopped giving it to the agents. Press Let it try again when you have changed something.", ...(mine[0] ? { run: mine[0].id } : {}) });
     if (holder && !(failed && holder === "swarm")) return out.doing.push({ ...card, note: holder === "swarm" ? "the agents have it" : holder + " is on it" });
@@ -175,6 +178,7 @@ function columns(src) {
       ...c, who, priority: m.priority || "medium", ...(m.due ? { due: m.due, late: m.due < today(now) } : {}),
       ...(planBy[c.id] && (planBy[c.id].acceptance || []).length ? { doneWhen: planBy[c.id].acceptance, onlyFiles: planBy[c.id].files || [], fromPlan: true }
         : { ...((m.doneWhen || []).length ? { doneWhen: m.doneWhen } : {}), ...((m.onlyFiles || []).length ? { onlyFiles: m.onlyFiles } : {}) }),
+      ...(m.snooze && m.snooze <= today(now) ? { woke: m.snooze } : {}), ...((m.mustNot || []).length ? { mustNot: m.mustNot } : {}), ...((m.stopWhen || []).length ? { stopWhen: m.stopWhen } : {}), ...(m.model ? { model: m.model } : {}), ...(m.skill ? { skill: m.skill } : {}),
       ...(texts[c.id] ? { text: texts[c.id] } : {}), ...(m.seen ? { age: ago(Math.max(0, now - m.seen)) } : {}),
       ...((m.notes || []).length ? { notes: m.notes.length, noteList: m.notes.slice(-30) } : {}),
       history: mine.slice(0, 6).map((r) => ({ run: r.id, status: r.status, at: r.started || 0, text: said(r) })),

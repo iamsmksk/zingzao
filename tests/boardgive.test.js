@@ -8,6 +8,7 @@ const kanban = require("../extension/kanban");
 const queue = require("../extension/queue");
 const notify = require("../extension/notify");
 const swarm = require("../extension/swarm");
+let beads = null; try { beads = require("../extension/beads"); } catch (_) {}
 const trail = require("../extension/trail");
 const demo = require("../extension/demo");
 const myagents = require("../extension/myagents");
@@ -309,4 +310,87 @@ test("the model chosen for each job reaches the agents' process, and rubbish nev
   assert.deepStrictEqual(JSON.parse(swarmMod.roleModelsEnv(home)), { planning: "opus", building: "sonnet", testing: "haiku" });
   fs.writeFileSync(path.join(home, ".zingzao", "settings.json"), "{broken");
   assert.strictEqual(swarmMod.roleModelsEnv(home), undefined);
+});
+
+// ---- 0.57.0: the next task hears what the finished one did
+test("a task that comes after a finished one is given that one's story", { skip: (!beads || !beads.installed() && "beads (bd) is not installed") || (!swarm.ready() && "LangGraph is not set up") || (process.platform !== "win32" && "the sandbox is Windows only"), timeout: 240000 }, async () => {
+  const d = path.join(tmp(), "p");
+  await demo.create(d);
+  beads.setup(d);
+  const a = beads.create(d, { title: "Add clearDone", text: "Add a clearDone function with a test." });
+  const b = beads.create(d, { title: "Use clearDone in the page", text: "Call it from a button.", after: [a.id || a] });
+  const aid = a.id || a, bid = b.id || b;
+  const first = swarm.give(d, aid, "practice", env, { quick: true });
+  await waitFor(d, first.id, ["waiting"]);
+  swarm.decide(d, first.id, "approve", "", env);
+  await waitFor(d, first.id, ["deployed"]);
+  swarm.settle(d);
+  const second = swarm.give(d, bid, "practice", env, { quick: true });
+  let goal = ""; for (let i = 0; i < 100 && !goal; i++) { goal = swarm.read(d, second.id).goal; if (!goal) await new Promise((x) => setTimeout(x, 300)); }
+  assert.match(goal, /comes after already did/);
+  assert.match(goal, /Add clearDone/);
+  assert.match(goal, new RegExp(aid));
+  await waitFor(d, second.id, ["waiting"]);
+});
+
+// ---- 0.59.0: a model and a skill pinned to one card
+test("a card's pinned model reaches the run, and a pinned skill that is not installed stops the give before anything is claimed", () => {
+  const cardmeta = require("../extension/cardmeta");
+  const d = path.join(tmp(), "p");
+  fs.mkdirSync(d, { recursive: true });
+  const e = trail.add(d, { kind: "bug", title: "needs the strongest model", text: "x", by: "you" });
+  cardmeta.set(d, e.id, { skill: "no-such-skill-anywhere" });
+  const home = tmp();
+  assert.throws(() => swarm.give(d, e.id, "practice", env, { quick: true, home }), /no-such-skill-anywhere pinned to this task is not installed/);
+  assert.ok(!trail.claims(d).some((c) => c.target === e.id), "nothing was claimed");
+  assert.match(swarm.withNote("Do it", { cardSkill: { name: "My Skill!", path: "x" } }), /Use the skill My Skill! for this task\. Its instructions are in \.claude\/skills\/My-Skill-\/SKILL\.md/);
+});
+test("the pinned model is written for the run to read", { skip: (!swarm.ready() && "LangGraph is not set up") || (process.platform !== "win32" && "the sandbox is Windows only"), timeout: 240000 }, async () => {
+  const cardmeta = require("../extension/cardmeta");
+  const d = path.join(tmp(), "p");
+  await demo.create(d);
+  const e = trail.add(d, { kind: "bug", title: "hard one", text: "x", by: "you" });
+  cardmeta.set(d, e.id, { model: "opus" });
+  const r = swarm.give(d, e.id, "practice", env, { quick: true });
+  assert.strictEqual(fs.readFileSync(path.join(d, ".zing", "swarm", r.id, "card-model.txt"), "utf8"), "opus");
+  await waitFor(d, r.id, ["waiting"]);
+});
+
+// ---- 0.61.0: merging a task whose files were changed by another one
+test("the text handed to the agents for a re-do names the earlier change and the files that moved", () => {
+  const t = swarm.rebaseText({ goal: "Make the heading say New", stale: ["todo.js", "index.html"], diff: "--- before/todo.js\n+++ after/todo.js\n@@ -1 +1 @@\n-old\n+new\n" });
+  assert.match(t, /project was changed by something else since/);
+  assert.match(t, /todo\.js, index\.html/);
+  assert.match(t, /\+new/);
+  assert.match(t, /Do not undo/);
+  assert.ok(swarm.rebaseText({ goal: "g", stale: ["a"], diff: "x".repeat(9000) }).length <= 2200);
+  assert.match(swarm.withNote("Do this", { rebase: "REBASE TEXT" }), /REBASE TEXT/);
+});
+
+test("Merge it for me turns the clashing version down and starts it again on the folder as it is now", { skip: (!swarm.ready() && "LangGraph is not set up") || (process.platform !== "win32" && "the sandbox is Windows only"), timeout: 400000 }, async () => {
+  const d = path.join(tmp(), "p");
+  await demo.create(d);
+  const a = trail.add(d, { kind: "bug", title: "there is no way to clear ticked todos", text: "Add clearDone, with a test.", by: "you" }).id;
+  const b = trail.add(d, { kind: "bug", title: "clearDone is missing", text: "Add clearDone, with a test.", by: "you" }).id;
+  const one = swarm.give(d, a, "practice", env, { quick: true, maxParallel: 2 });
+  const two = swarm.give(d, b, "practice", env, { quick: true, maxParallel: 2 });
+  await waitFor(d, one.id, ["waiting"]); await waitFor(d, two.id, ["waiting"]);
+  swarm.decide(d, one.id, "approve", "", env);
+  await waitFor(d, one.id, ["deployed"]);
+  assert.ok(swarm.read(d, two.id).stale.length > 0);
+  const again = await swarm.rebase(d, two.id, "practice", env, { quick: true, maxParallel: 2 });
+  assert.strictEqual(swarm.read(d, two.id).status, "rejected");
+  let goal = ""; for (let i = 0; i < 100 && !goal; i++) { goal = swarm.read(d, again.id).goal; if (!goal) await new Promise((x) => setTimeout(x, 300)); }
+  assert.match(goal, /project was changed by something else since/);
+  assert.strictEqual(swarm.read(d, again.id).ticket, b);
+  const end = await waitFor(d, again.id, ["waiting", "failed", "finished", "gave-up"], 200000);
+  assert.deepStrictEqual(end.stale || [], [], "starting from the current folder, nothing clashes");
+});
+test("Merge it for me refuses when there is nothing to merge", { skip: (!swarm.ready() && "LangGraph is not set up") || (process.platform !== "win32" && "the sandbox is Windows only"), timeout: 240000 }, async () => {
+  const d = path.join(tmp(), "p");
+  await demo.create(d);
+  const a = trail.add(d, { kind: "bug", title: "no clear", text: "Add clearDone, with a test.", by: "you" }).id;
+  const one = swarm.give(d, a, "practice", env, { quick: true });
+  await waitFor(d, one.id, ["waiting"]);
+  await assert.rejects(() => swarm.rebase(d, one.id, "practice", env, {}), /nothing in your folder has changed/i);
 });

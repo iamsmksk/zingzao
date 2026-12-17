@@ -38,6 +38,7 @@ import locked
 import look
 import rolemodel
 import sandbox
+from watchdog import Watchdog, kill_tree
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, Send, interrupt
@@ -108,13 +109,15 @@ class Handoff(BaseModel):
     assumed: List[str] = Field(default_factory=list)
     unsure: List[str] = Field(default_factory=list)
     blocked: str = ""
+    verified: str = ""
+    risks: List[str] = Field(default_factory=list)
 
 
 HANDOFF_ASK = """
 
 End your reply with a handoff for the next agent, as one JSON object on its own, in exactly this shape:
-{"did": "what you did or found, in two or three plain sentences", "assumed": ["anything you decided without being told"], "unsure": ["anything you are not sure is right"], "blocked": ""}
-Use empty lists when there is nothing to say. Leave "blocked" empty unless you truly cannot do the job without one missing fact or decision; then do nothing else and put that one question in "blocked"."""
+{"did": "what you did or found, in two or three plain sentences", "assumed": ["anything you decided without being told"], "unsure": ["anything you are not sure is right"], "blocked": "", "verified": "how you checked it works, for example which tests you ran", "risks": ["what you did not test, or what a person should still look at"]}
+Use empty lists (and an empty "verified") when there is nothing to say. Leave "blocked" empty unless you truly cannot do the job without one missing fact or decision; then do nothing else and put that one question in "blocked"."""
 NO_QUESTIONS = "\n\nDo not stop to ask anything. Make the most sensible choice and list it under assumed."
 
 
@@ -328,6 +331,8 @@ class Ctx:
         # A "try again differently" run: which agent it starts from, and what the person wants different there.
         again = self.dir / "whatif.json"
         self.whatif = json.loads(again.read_text(encoding="utf-8")) if again.is_file() else None
+        pin = self.dir / "card-model.txt"
+        self.card_model = pin.read_text(encoding="utf-8").strip() if pin.is_file() else None
         mem = self.dir / "memory.md"
         if not mem.is_file():  # decided once, so a resumed or retried run hears the same thing
             mem.write_text(earlier_runs(root, run, runner), encoding="utf-8")
@@ -425,7 +430,7 @@ class Ctx:
         after = snapshot()
         files = sorted(f for f in set(before) | set(after) if before.get(f) != after.get(f))
         if not h.blocked:
-            self.emit("handoff", agent=agent, did=h.did[:900], files=files[:40], assumed=[x[:400] for x in h.assumed[:8]], unsure=[x[:400] for x in h.unsure[:8]])
+            self.emit("handoff", agent=agent, did=h.did[:900], files=files[:40], assumed=[x[:400] for x in h.assumed[:8]], unsure=[x[:400] for x in h.unsure[:8]], verified=h.verified[:400], risks=[x[:300] for x in h.risks[:6]])
         return h, files
 
     def emit(self, type_: str, **kw):
@@ -588,17 +593,32 @@ class ClaudeRunner:
         tools = "Read,Glob,Grep" + (",Edit,Write" if write else "")
         cmd = [self.exe, "-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--setting-sources", "",
                "--tools", tools, "--permission-mode", "acceptEdits" if write else "default"]
-        model = rolemodel.pick(agent, ctx.whatif, os.environ)
+        model = rolemodel.pick(agent, ctx.whatif, os.environ, getattr(ctx, "card_model", None))
         if model:
             cmd += ["--model", model]
-        p = subprocess.Popen(cmd, cwd=ctx.where, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
-        timer = threading.Timer(600, p.kill)
-        timer.start()
+        p = subprocess.Popen(cmd, cwd=ctx.where, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", **({"start_new_session": True} if os.name != "nt" else {}))
+        # Stopped only when it goes quiet for a long while (or runs far too long), never just for being busy.
+        idle, cap = Watchdog.limits(os.environ)
+        dog, stopped, finished = Watchdog(idle, cap, time.monotonic()), [], threading.Event()
+
+        def watch():
+            while not finished.wait(min(5.0, max(0.2, idle / 20.0))):
+                verdict = dog.check(time.monotonic())
+                if not verdict:
+                    continue
+                if verdict[0] == "warn":
+                    ctx.log(agent, verdict[1])
+                    continue
+                stopped.append(verdict[1])
+                kill_tree(p)
+                return
+        threading.Thread(target=watch, daemon=True).start()
         result, other = None, []
         try:
             p.stdin.write(prompt)
             p.stdin.close()
             for line in p.stdout:
+                dog.saw(time.monotonic())
                 try:
                     ev = json.loads(line)
                 except ValueError:
@@ -616,11 +636,11 @@ class ClaudeRunner:
                     result = ev
             p.wait()
         finally:
-            timer.cancel()
+            finished.set()
             if p.poll() is None:
-                p.kill()
+                kill_tree(p)
         if not result or result.get("is_error"):
-            why = (result or {}).get("result") or " ".join(other)[-500:] or "no answer (timed out after 10 minutes?)"
+            why = (stopped[0] if stopped and not result else None) or (result or {}).get("result") or " ".join(other)[-500:] or "no answer (timed out: nothing came back)"
             raise RuntimeError(agent + ": Claude Code did not finish: " + str(why))
         return result.get("result", "")
 
@@ -1660,6 +1680,14 @@ def main(argv=None):
         else:
             make_copy(ctx)
             copy_skills(ctx)
+            pinned_skill = ctx.dir / "card-skill.json"
+            if pinned_skill.is_file():
+                picked = json.loads(pinned_skill.read_text(encoding="utf-8"))
+                if Path(picked["path"]).is_file() and Path(picked["path"]).name == "SKILL.md":
+                    picked["path"] = str(Path(picked["path"]).parent)
+                ctx.team.append({"skills": [picked], "role": "none", "name": "", "job": ""})
+                copy_skills(ctx)
+                ctx.team.pop()
             (ctx.dir / "base.json").write_text(json.dumps(ctx.base), encoding="utf-8")
             ctx.keep_point("brainstorm", None)
         import sqlite3

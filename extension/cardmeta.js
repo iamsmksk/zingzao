@@ -21,13 +21,15 @@ function writeAll(root, d) {
   fs.writeFileSync(fileOf(root), JSON.stringify(d, null, 1));
 }
 const check = (id) => { if (typeof id !== "string" || !ID.test(id) || id === "__proto__") throw new Error("That is not a task id."); return id; };
-const blank = () => ({ priority: "", due: "", seen: 0, notes: [], hold: false, resetAt: 0, doneWhen: [], onlyFiles: [] });
+const blank = () => ({ priority: "", due: "", seen: 0, notes: [], hold: false, resetAt: 0, doneWhen: [], onlyFiles: [], model: "", skill: "", mustNot: [], stopWhen: [], snooze: "" });
 const own = (d, id) => (Object.prototype.hasOwnProperty.call(d.cards, id) ? d.cards[id] : null);
 const shape = (c) => ({ ...blank(), ...(c || {}), notes: Array.isArray(c && c.notes) ? c.notes : [], doneWhen: Array.isArray(c && c.doneWhen) ? c.doneWhen : [], onlyFiles: Array.isArray(c && c.onlyFiles) ? c.onlyFiles : [] });
 
 // "Done when" lines and the files an agent may change. Written by the person; the agents are told both, and the review warns about the second.
 const toLines = (v) => (Array.isArray(v) ? v : String(v == null ? "" : v).split(/\r?\n/)).map((x) => String(x).trim()).filter(Boolean);
 const cleanDone = (v) => toLines(v).slice(0, 8).map((x) => x.slice(0, 200));
+const cleanMustNot = (v) => toLines(v).slice(0, 6).map((x) => x.slice(0, 200));
+const cleanStopWhen = (v) => toLines(v).slice(0, 4).map((x) => x.slice(0, 200));
 const FILE = /^[A-Za-z0-9._\-\/*]{1,120}$/;
 function cleanFiles(v) {
   const parts = (Array.isArray(v) ? v : String(v == null ? "" : v).split(/[\s,]+/)).map((x) => String(x).trim()).filter(Boolean);
@@ -61,6 +63,8 @@ function validate(fields) {
   if (fields.priority !== undefined && fields.priority !== "" && !PRIORITIES.includes(fields.priority)) throw new Error("The priority must be one of: " + PRIORITIES.join(", ") + ".");
   if (fields.due !== undefined && fields.due !== "" && !validDate(String(fields.due))) throw new Error("The due date must be a real date, like 2026-12-24.");
   if (fields.onlyFiles !== undefined) cleanFiles(fields.onlyFiles);
+  if (fields.model !== undefined && !["", "haiku", "sonnet", "opus"].includes(fields.model)) throw new Error("The model must be one of: haiku, sonnet, opus (or empty for the usual one).");
+  if (fields.skill !== undefined && fields.skill !== "" && !/^[A-Za-z0-9._:\- ]{1,80}$/.test(String(fields.skill))) throw new Error("That is not a skill name I can use. Use the name shown on the Skills tab, up to 80 letters.");
 }
 function set(root, id, fields) {
   check(id);
@@ -70,6 +74,10 @@ function set(root, id, fields) {
     if (fields.due !== undefined) c.due = fields.due;
     if (fields.doneWhen !== undefined) c.doneWhen = cleanDone(fields.doneWhen);
     if (fields.onlyFiles !== undefined) c.onlyFiles = cleanFiles(fields.onlyFiles);
+    if (fields.mustNot !== undefined) c.mustNot = cleanMustNot(fields.mustNot);
+    if (fields.stopWhen !== undefined) c.stopWhen = cleanStopWhen(fields.stopWhen);
+    if (fields.model !== undefined) c.model = fields.model;
+    if (fields.skill !== undefined) c.skill = String(fields.skill).trim();
   });
 }
 
@@ -102,11 +110,22 @@ function notesText(root, id) {
 // What the agents are told the task needs to satisfy.
 function specText(root, id) {
   let c; try { c = get(root, id); } catch (_) { return ""; }
-  return [c.doneWhen.length ? "It is done when:\n" + c.doneWhen.map((x) => "- " + x).join("\n") : "", c.onlyFiles.length ? "Only change these files: " + c.onlyFiles.join(", ") : ""].filter(Boolean).join("\n");
+  return [c.doneWhen.length ? "It is done when:\n" + c.doneWhen.map((x) => "- " + x).join("\n") : "", c.onlyFiles.length ? "Only change these files: " + c.onlyFiles.join(", ") : "",
+    c.mustNot.length ? "Do not change or break:\n" + c.mustNot.map((x) => "- " + x).join("\n") : "",
+    c.stopWhen.length ? "Stop and put your question in \"blocked\", instead of guessing, if:\n" + c.stopWhen.map((x) => "- " + x).join("\n") : ""].filter(Boolean).join("\n");
 }
 
 function hold(root, id) { return edit(root, id, (c) => { c.hold = true; }); }
 // Letting a card go also forgets earlier failures, so that three more are needed before it parks again.
-function release(root, id, now = Date.now()) { return edit(root, id, (c) => { c.hold = false; c.resetAt = now; }); }
+function release(root, id, now = Date.now()) { return edit(root, id, (c) => { c.hold = false; c.snooze = ""; c.resetAt = now; }); }
 
-module.exports = { PRIORITIES, validate, get, all, set, touch, addNote, notesText, specText, hold, release };
+// Park a card until a day. It is not given to the agents (or the queue) until that day comes, then it is back on its own.
+function snooze(root, id, date, now = Date.now()) {
+  const day = String(date || "");
+  if (!validDate(day)) throw new Error("The snooze day must be a real date, like 2026-12-24.");
+  const d = new Date(now), todayStr = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  if (day <= todayStr) throw new Error("Pick a day after today. The card comes back on that day.");
+  return edit(root, id, (c) => { c.snooze = day; });
+}
+
+module.exports = { PRIORITIES, validate, get, all, set, touch, addNote, notesText, specText, hold, release, snooze };

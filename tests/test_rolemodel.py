@@ -43,5 +43,15 @@ class RoleModel(unittest.TestCase):
         self.assertEqual(rm.pick("builder", None, {"ZING_SWARM_ROLE_MODELS": '{"building": "Sonnet"}'}), "sonnet")
 
 
+    def test_a_models_pinned_to_the_task_beats_the_jobs_and_the_one_setting_but_not_a_what_if(self):
+        env = {"ZING_SWARM_MODEL": "sonnet", "ZING_SWARM_ROLE_MODELS": '{"building": "haiku", "planning": "haiku"}'}
+        self.assertEqual(rm.pick("builder", None, env, "opus"), "opus")
+        self.assertEqual(rm.pick("planner", None, env, "opus"), "opus")
+        self.assertEqual(rm.pick("helper", None, env, "opus"), "opus")
+        self.assertEqual(rm.pick("builder", {"agent": "builder", "model": "haiku"}, env, "opus"), "haiku")
+        self.assertEqual(rm.pick("builder", None, env, "nonsense"), "haiku")
+        self.assertEqual(rm.pick("builder", None, env, ""), "haiku")
+
+
 if __name__ == "__main__":
     unittest.main()

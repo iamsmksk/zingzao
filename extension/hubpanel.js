@@ -479,6 +479,8 @@ function bdCard(c, x) {
     el("div", { className: "meta" }, el("span", { className: "chip", textContent: x.kind }), el("span", { className: "tid", textContent: x.id }),
       ...(x.priority && x.priority !== "medium" ? [el("span", { className: "chip prio-" + x.priority, textContent: x.priority })] : []),
       ...(x.due ? [el("span", { className: "chip" + (x.late ? " late" : ""), textContent: (x.late ? "overdue " : "due ") + bdDate(x.due) })] : []),
+      ...(x.woke ? [el("span", { className: "chip", textContent: "back from snooze" })] : []),
+      ...(x.snoozed ? [el("span", { className: "chip", textContent: "snoozed to " + bdDate(x.snoozed) })] : []),
       ...(x.unlocks ? [el("span", { className: "chip unlock", textContent: "unlocks " + x.unlocks })] : []),
       ...(x.notes ? [el("span", { className: "chip", textContent: x.notes + (x.notes === 1 ? " note" : " notes") })] : []),
       el("button", { className: "lnk", textContent: "Details", onclick: () => { bdDetail = x.id; draw(); } })),
@@ -488,6 +490,7 @@ function bdCard(c, x) {
   t.querySelector(".ttl").onclick = () => { bdDetail = x.id; draw(); };
   if (c.id !== "waiting") { t.draggable = true; t.ondragstart = (ev) => { ev.dataTransfer.setData("text/plain", x.id); ev.dataTransfer.effectAllowed = "move"; }; }
   if (x.held) t.append(el("button", { className: "on", textContent: "Let it go", onclick: () => send({ type: "c-unblock", id: x.id }) }));
+  if (x.snoozed) t.append(el("button", { className: "on", textContent: "Bring it back now", onclick: () => send({ type: "c-unblock", id: x.id }) }));
   if (x.parked) { t.append(el("button", { className: "on", textContent: "Let it try again", onclick: () => send({ type: "c-unblock", id: x.id }) })); if (x.run) t.append(see("See what happened")); }
   if (x.cost) t.append(el("small", { textContent: x.cost }));
   if (x.failed) t.append(el("small", { className: "why", textContent: x.failed }));
@@ -500,7 +503,8 @@ function bdCard(c, x) {
     if (v.summary) t.append(el("div", { className: "sum", textContent: v.summary }));
     v.warns.forEach((w) => t.append(el("small", { className: "why", textContent: w })));
     t.append(el("small", { textContent: v.files + (v.files === 1 ? " file will change" : " files will change") }));
-    t.append(el("button", { className: "on", textContent: v.approve, onclick: () => send({ type: "s-decide", id: x.run, action: "approve" }) }));
+    if (v.stale) t.append(el("button", { className: "on", textContent: "Merge it for me", title: "The agents do this task again on your folder as it is now", onclick: () => send({ type: "s-merge", id: x.run }) }));
+    else t.append(el("button", { className: "on", textContent: v.approve, onclick: () => send({ type: "s-decide", id: x.run, action: "approve" }) }));
     if (bdAsk[x.run] === undefined) t.append(el("button", { textContent: "Ask for changes", onclick: () => { bdAsk[x.run] = ""; draw(); } }));
     else {
       const a = el("textarea", { value: bdAsk[x.run], rows: 2, placeholder: "What should they change?" });
@@ -549,6 +553,16 @@ function bdDrawer() {
   const NL = String.fromCharCode(10);
   const done = el("textarea", { rows: 3, value: (x.doneWhen || []).join(NL), placeholder: "One line for each thing that must be true when it is finished", readOnly: !!x.fromPlan });
   const only = el("input", { value: (x.onlyFiles || []).join(", "), placeholder: "For example: todo.js, tests/*.js (leave empty for any file)", readOnly: !!x.fromPlan });
+  const mustNot = el("textarea", { rows: 2, value: (x.mustNot || []).join(NL), placeholder: "One line for each thing that must not change or break" });
+  const stopWhen = el("textarea", { rows: 2, value: (x.stopWhen || []).join(NL), placeholder: "One line for each case where they should stop and ask you" });
+  mustNot.onchange = () => send({ type: "c-set", id: x.id, mustNot: mustNot.value });
+  stopWhen.onchange = () => send({ type: "c-set", id: x.id, stopWhen: stopWhen.value });
+  const modelSel = el("select", {}, ...[["", "The usual (see the model settings)"], ["haiku", "Haiku (quickest, uses least)"], ["sonnet", "Sonnet"], ["opus", "Opus (thinks hardest, uses most)"]].map(([v, t]) => el("option", { value: v, textContent: t })));
+  modelSel.value = x.model || "";
+  modelSel.onchange = () => send({ type: "c-set", id: x.id, model: modelSel.value });
+  const skillSel = el("select", {}, el("option", { value: "", textContent: "None" }), ...((bdata && bdata.skills) || []).concat(x.skill && !((bdata && bdata.skills) || []).includes(x.skill) ? [x.skill] : []).map((n) => el("option", { value: n, textContent: n })));
+  skillSel.value = x.skill || "";
+  skillSel.onchange = () => send({ type: "c-set", id: x.id, skill: skillSel.value });
   if (!x.fromPlan) { done.onchange = () => send({ type: "c-set", id: x.id, doneWhen: done.value }); only.onchange = () => send({ type: "c-set", id: x.id, onlyFiles: only.value }); }
   const draft = el("textarea", { rows: 3, value: bdNoteText[x.id] || "", placeholder: "Write a note. The agents read it the next time they work on this." });
   draft.oninput = () => { bdNoteText[x.id] = draft.value; };
@@ -566,6 +580,12 @@ function bdDrawer() {
     el("b", { textContent: "Done when" }), done,
     el("b", { textContent: "Only change these files" }), only,
     ...(x.fromPlan ? [el("small", { textContent: "These come from the plan item, so they are changed in the plan." })] : [el("small", { textContent: "The agents are told both. If they change other files, the review warns you. Your tests still decide if it works." })]),
+    el("b", { textContent: "Must not change or break" }), mustNot,
+    el("b", { textContent: "Stop and ask me if" }), stopWhen,
+    el("small", { textContent: "They are told these too. For the second one they stop and put the question to you instead of guessing." }),
+    el("b", { textContent: "Claude model for this task" }), modelSel,
+    el("b", { textContent: "Skill to use for this task" }), skillSel,
+    el("small", { textContent: "Use these for a task that needs more thinking, or special know-how. Real agents only. This model beats the settings for each job." }),
     el("b", { textContent: "What happened so far" }),
     (x.history || []).length ? el("ul", {}, ...x.history.map((h) => el("li", { textContent: (h.at ? new Date(h.at * 1000).toLocaleString() + ": " : "") + h.text }))) : el("small", { textContent: "The agents have not worked on this yet." }),
     el("b", { textContent: "Notes" }),
@@ -574,7 +594,12 @@ function bdDrawer() {
     el("button", { className: "on", textContent: "Add note", onclick: () => { const text = (bdNoteText[x.id] || "").trim(); if (!text) return; bdNoteText[x.id] = ""; send({ type: "c-note", id: x.id, text }); } }));
   if (x.give) d.append(el("button", { className: "on", textContent: "Give to agents", onclick: () => { bdPick = { id: x.id, mode: "auto", agent: "", workflow: "", note: "" }; bdDetail = null; draw(); } }),
     el("button", { textContent: "Put on hold", onclick: () => send({ type: "c-hold", id: x.id }) }));
-  if (x.held || x.parked) d.append(el("button", { className: "on", textContent: x.parked ? "Let it try again" : "Let it go", onclick: () => send({ type: "c-unblock", id: x.id }) }));
+  if (x.held || x.parked || x.snoozed) d.append(el("button", { className: "on", textContent: x.parked ? "Let it try again" : x.snoozed ? "Bring it back now" : "Let it go", onclick: () => send({ type: "c-unblock", id: x.id }) }));
+  if (x.give) {
+    const day = el("input", { type: "date", title: "The card comes back by itself on this day" });
+    d.append(el("b", { textContent: "Snooze until" }), el("div", { className: "bar" }, day, el("button", { textContent: "Snooze", onclick: () => { if (day.value) send({ type: "c-snooze", id: x.id, date: day.value }); } })),
+      el("small", { textContent: "It moves to Blocked and is not given to the agents, or the queue, until that day. Then it is back in To do by itself." }));
+  }
   return d;
 }
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && bdDetail) { bdDetail = null; draw(); } });
@@ -703,8 +728,8 @@ function drawBoard(rows) {
 }
 function swChecks(run) {
   const out = [], c = run.approval.checks || {}, y = c.yours, l = c.look;
-  if (run.stale && run.stale.length) out.push(el("div", { className: "alarm" }, el("b", { textContent: "Your folder changed since these agents started: " + run.stale.join(", ") + "." }),
-    el("div", { textContent: "Approving would be refused, and nothing would be copied. Another task, or you, changed the same file. Turn it down (under See everything), then give the task again so the agents start from the new version." })));
+  if (run.stale && run.stale.length) out.push(el("div", { className: "alarm" }, el("button", { className: "on", textContent: "Merge it for me", onclick: () => send({ type: "s-merge", id: run.id }) }), el("b", { textContent: "Your folder changed since these agents started: " + run.stale.join(", ") + "." }),
+    el("div", { textContent: "Approving would be refused, and nothing would be copied. Another task, or you, changed the same file. Press Merge it for me and the agents do the task again on your folder as it is now, keeping the other change." })));
   if (y && y.status === "fail") out.push(el("div", { className: "alarm" },
     el("b", { textContent: "Careful: the agents changed your tests, and your tests as they were FAIL on their work." }),
     ...((y.broke || []).length ? [el("div", { textContent: "No longer working:" }), el("ul", {}, ...y.broke.map((n) => el("li", { textContent: n })))] : []),
@@ -1046,7 +1071,8 @@ function swHandoff(h) {
   const list = (label, items) => items.length ? [el("b", { textContent: label }), el("ul", {}, ...items.map((x) => el("li", { textContent: x })))] : [];
   return el("details", {}, el("summary", { textContent: "Handoff" + (h.unsure.length ? "  (not sure about " + h.unsure.length + (h.unsure.length === 1 ? " thing)" : " things)") : "") }),
     el("div", { className: "hstat", textContent: h.did }),
-    ...list("Files it touched", h.files), ...list("What it assumed", h.assumed), ...list("What it is not sure about", h.unsure));
+    ...(h.verified ? [el("b", { textContent: "How it checked" }), el("div", { textContent: h.verified })] : []),
+    ...list("Files it touched", h.files), ...list("What it assumed", h.assumed), ...list("What it is not sure about", h.unsure), ...list("What is still risky", h.risks || []));
 }
 ${suggest.toString()}
 function swUse(name) {
@@ -1300,6 +1326,11 @@ function open(context, deps) {
   const work = (title, fn) => vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, fn);
 
   const settingsFile = path.join(home, ".zingzao", "settings.json");
+  let skillMemo = { at: 0, names: [] };
+  const skillNames = () => {
+    if (Date.now() - skillMemo.at > 30000) { try { skillMemo = { at: Date.now(), names: hub.listSkills(home, cwd).filter((s) => s.file).map((s) => s.name).filter((n) => /^[A-Za-z0-9._:\- ]{1,80}$/.test(n)).slice(0, 300) }; } catch (_) { skillMemo = { at: Date.now(), names: [] }; } }
+    return skillMemo.names;
+  };
   const settings = () => { try { return JSON.parse(fs.readFileSync(settingsFile, "utf8")) || {}; } catch (_) { return {}; } };
   const columnsNow = () => {
     let tasks = [], error = "";
@@ -1312,7 +1343,7 @@ function open(context, deps) {
     return { columns, error };
   };
   const postBoard = () => {
-    const m = { kind: "board", snippets: snippets.list(home), folder: !!cwd, installed: beads.installed(), beads: beads.enabled(cwd), error: "", columns: [], settings: settings() };
+    const m = { kind: "board", skills: skillNames(), snippets: snippets.list(home), folder: !!cwd, installed: beads.installed(), beads: beads.enabled(cwd), error: "", columns: [], settings: settings() };
     if (cwd) {
       try { swarm.settle(cwd); } catch (_) {}
       const now = columnsNow();
@@ -1446,7 +1477,7 @@ function open(context, deps) {
         return await load("");
       }
       if (m.type === "c-set" && cwd && typeof m.id === "string") {
-        try { cardmeta.set(cwd, m.id, { ...(typeof m.priority === "string" ? { priority: m.priority } : {}), ...(typeof m.due === "string" ? { due: m.due } : {}), ...(typeof m.doneWhen === "string" ? { doneWhen: m.doneWhen } : {}), ...(typeof m.onlyFiles === "string" ? { onlyFiles: m.onlyFiles } : {}) }); }
+        try { cardmeta.set(cwd, m.id, { ...(typeof m.priority === "string" ? { priority: m.priority } : {}), ...(typeof m.due === "string" ? { due: m.due } : {}), ...(typeof m.doneWhen === "string" ? { doneWhen: m.doneWhen } : {}), ...(typeof m.onlyFiles === "string" ? { onlyFiles: m.onlyFiles } : {}), ...(typeof m.mustNot === "string" ? { mustNot: m.mustNot } : {}), ...(typeof m.stopWhen === "string" ? { stopWhen: m.stopWhen } : {}), ...(typeof m.model === "string" ? { model: m.model } : {}), ...(typeof m.skill === "string" ? { skill: m.skill } : {}) }); }
         catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
         return postBoard();
       }
@@ -1461,13 +1492,19 @@ function open(context, deps) {
         try { cardmeta.hold(cwd, m.id); } catch (_) {}
         return postBoard();
       }
+      if (m.type === "c-snooze" && cwd && typeof m.id === "string" && typeof m.date === "string") {
+        const at = columnsNow().columns.flatMap((c) => c.cards.map((x) => ({ x, col: c.id }))).find((e) => e.x.id === m.id);
+        if (!at || at.col !== "todo") return vscode.window.showInformationMessage("ZingZao: only a task that is waiting to be started can be snoozed.");
+        try { cardmeta.snooze(cwd, m.id, m.date); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return postBoard();
+      }
       if (m.type === "c-unblock" && cwd && typeof m.id === "string") { try { cardmeta.release(cwd, m.id); } catch (_) {} return postBoard(); }
       if (m.type === "c-move" && cwd && typeof m.id === "string" && ["done", "blocked", "todo"].includes(m.to)) {
         const at = columnsNow().columns.flatMap((c) => c.cards.map((x) => ({ x, col: c.id }))).find((e) => e.x.id === m.id);
         const say = (t) => vscode.window.showInformationMessage("ZingZao: " + t);
         if (!at || at.col === m.to) return;
         if (m.to === "done") {
-          if (!(at.col === "todo" || at.x.held || at.x.parked) || at.x.kind === "plan") return say("only you can finish a task by hand, and only one that is ready to start or on hold. A task that waits for another one, or that the agents are on, cannot be finished from here. Plan items finish when their tests pass.");
+          if (!(at.col === "todo" || at.x.held || at.x.parked || at.x.snoozed) || at.x.kind === "plan") return say("only you can finish a task by hand, and only one that is ready to start or on hold. A task that waits for another one, or that the agents are on, cannot be finished from here. Plan items finish when their tests pass.");
           if (!(await confirm("Mark " + at.x.id + " as done?", at.x.title + "\n\nThis closes it as done by hand. Nobody has to do anything more.", "Mark as done"))) return;
           if (at.x.kind === "beads") beads.close(cwd, at.x.id, "you", "done by hand, dragged on the board");
           else if (/^(BUG|FUP)-[0-9]+$/.test(at.x.id)) trail.setStatus(cwd, at.x.id, at.x.id[0] === "B" ? "fixed" : "done", "dragged on the board", "you");
@@ -1479,7 +1516,7 @@ function open(context, deps) {
           try { cardmeta.hold(cwd, at.x.id); } catch (_) {}
           return postBoard();
         }
-        if (at.x.held || at.x.parked) { try { cardmeta.release(cwd, at.x.id); } catch (_) {} return postBoard(); }
+        if (at.x.held || at.x.parked || at.x.snoozed) { try { cardmeta.release(cwd, at.x.id); } catch (_) {} return postBoard(); }
         return say(at.col === "blocked" ? "that task is waiting for other tasks. It moves back by itself when they are done." : "the agents are on that one. Stop them in the Agent swarm tab first.");
       }
       if (m.type === "b-done" && cwd && typeof m.id === "string") {
@@ -1514,6 +1551,17 @@ function open(context, deps) {
         return postSwarm();
       }
       if (m.type === "s-decide" && cwd && typeof m.id === "string") { swarm.decide(cwd, m.id, String(m.action), typeof m.note === "string" ? m.note : "", {}, Number.isInteger(m.pick) ? m.pick : null); return postSwarm(); }
+      if (m.type === "s-merge" && cwd && typeof m.id === "string") {
+        try {
+          if (vscode.workspace.isTrusted === false) throw new Error("Trust this folder first.");
+          const r = swarm.read(cwd, m.id);
+          if (!(r.stale || []).length) throw new Error("Nothing in your folder has changed under this run, so it can be approved as it is.");
+          const real = r.runner === "claude";
+          if (!(await confirm("Do this task again on your folder as it is now?", "The waiting version is turned down. The agents then do the task again from your folder as it is today, keeping the other change, and ask you again before anything is copied in." + (real ? " This uses Claude again." : " (These are the free practice agents.)"), "Merge it for me"))) return postSwarm();
+          await work("Starting the merge…", async () => swarm.rebase(cwd, m.id, r.runner, {}, { home, maxParallel: settings().parallel === 2 ? 2 : 1 }));
+        } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return postSwarm();
+      }
       if (m.type === "s-branch" && cwd && typeof m.id === "string") {
         try {
           if (vscode.workspace.isTrusted === false) throw new Error("Trust this folder first.");
@@ -1694,7 +1742,7 @@ function open(context, deps) {
         if (!e && beads.enabled(cwd)) e = beads.list(cwd).find((b) => b.id === m.id) || null;
         if (!e) return;
         const stop = kanban.holdReason(swarm.list(cwd).filter((r) => r.ticket === e.id), cardmeta.get(cwd, e.id));
-        if (stop) return vscode.window.showInformationMessage("ZingZao: " + e.id + (stop === "hold" ? " is on hold. Let it go on the Board first." : " failed " + kanban.FAIL_LIMIT + " times in a row. Press Let it try again on the Board once you have changed something."));
+        if (stop) return vscode.window.showInformationMessage("ZingZao: " + e.id + (stop === "hold" ? " is on hold. Let it go on the Board first." : stop === "snoozed" ? " is snoozed. Bring it back on the Board first, or wait for its day." : " failed " + kanban.FAIL_LIMIT + " times in a row. Press Let it try again on the Board once you have changed something."));
         const how = m.how && typeof m.how === "object" ? m.how : {}, opts = { home, maxParallel: settings().parallel === 2 ? 2 : 1 };
         if (how.mode === "quick") opts.quick = true;
         else if (how.mode === "agent" && typeof how.agent === "string" && how.agent) opts.solo = how.agent;

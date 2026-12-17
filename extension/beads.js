@@ -45,6 +45,7 @@ function list(root) {
   return rows.map((r) => ({
     id: String(r.id), title: String(r.title || ""), text: String(r.description || ""), status: String(r.status || "open"),
     holder: String(r.assignee || ""),
+    after: (r.dependencies || []).filter((d) => d.type === "blocks").map((d) => d.depends_on_id),
     blockedBy: (r.dependencies || []).filter((d) => d.type === "blocks" && open.has(d.depends_on_id)).map((d) => d.depends_on_id),
   }));
 }

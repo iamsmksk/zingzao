@@ -101,3 +101,48 @@ test("what the agents read says when it is done and which files they may change"
   cm.set(d, "t-2", { onlyFiles: "todo.js" });
   assert.strictEqual(cm.specText(d, "t-2"), "Only change these files: todo.js");
 });
+
+test("a card can pin one model and one skill, and nothing else is accepted", () => {
+  const d = tmp();
+  assert.strictEqual(cm.get(d, "t-1").model, "");
+  assert.strictEqual(cm.get(d, "t-1").skill, "");
+  cm.set(d, "t-1", { model: "opus", skill: "security-review" });
+  assert.strictEqual(cm.get(d, "t-1").model, "opus");
+  assert.strictEqual(cm.get(d, "t-1").skill, "security-review");
+  assert.throws(() => cm.set(d, "t-1", { model: "gpt-9" }), /haiku, sonnet, opus/);
+  assert.throws(() => cm.set(d, "t-1", { skill: "a/b" }), /skill name/);
+  assert.throws(() => cm.set(d, "t-1", { skill: "x".repeat(81) }), /skill name/);
+  assert.strictEqual(cm.get(d, "t-1").model, "opus", "a refused change keeps what was there");
+  cm.set(d, "t-1", { model: "", skill: "" });
+  assert.strictEqual(cm.get(d, "t-1").model, "");
+});
+
+test("a card can say what must not change and when to stop and ask, and the agents are told", () => {
+  const d = tmp();
+  cm.set(d, "t-1", { doneWhen: "it works", mustNot: "the /login response shape\nthe database schema", stopWhen: "a migration is needed" });
+  const c = cm.get(d, "t-1");
+  assert.deepStrictEqual(c.mustNot, ["the /login response shape", "the database schema"]);
+  assert.deepStrictEqual(c.stopWhen, ["a migration is needed"]);
+  const t = cm.specText(d, "t-1");
+  assert.match(t, /It is done when:\n- it works/);
+  assert.match(t, /Do not change or break:\n- the \/login response shape\n- the database schema/);
+  assert.match(t, /Stop and put your question in "blocked", instead of guessing, if:\n- a migration is needed/);
+  cm.set(d, "t-1", { mustNot: Array(10).fill("x".repeat(300)), stopWhen: Array(10).fill("y") });
+  assert.strictEqual(cm.get(d, "t-1").mustNot.length, 6);
+  assert.strictEqual(cm.get(d, "t-1").mustNot[0].length, 200);
+  assert.strictEqual(cm.get(d, "t-1").stopWhen.length, 4);
+});
+
+test("a card can be snoozed to a real day after today, and letting it go clears that", () => {
+  const d = tmp();
+  const now = Date.UTC(2026, 11, 20, 12);
+  cm.snooze(d, "t-1", "2026-12-24", now);
+  assert.strictEqual(cm.get(d, "t-1").snooze, "2026-12-24");
+  assert.throws(() => cm.snooze(d, "t-1", "next monday", now), /real date/);
+  assert.throws(() => cm.snooze(d, "t-1", "2026-02-31", now), /real date/);
+  assert.throws(() => cm.snooze(d, "t-1", "2026-12-20", now), /after today/);
+  assert.throws(() => cm.snooze(d, "t-1", "2026-12-19", now), /after today/);
+  assert.strictEqual(cm.get(d, "t-1").snooze, "2026-12-24", "a refused change keeps what was there");
+  cm.release(d, "t-1");
+  assert.strictEqual(cm.get(d, "t-1").snooze, "");
+});

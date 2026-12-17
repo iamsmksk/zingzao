@@ -64,6 +64,8 @@ function start(root, goal, runner, env = {}, opts = {}) {
   fs.writeFileSync(path.join(dir, "agents.json"), JSON.stringify(team, null, 1));
   if (flow) fs.writeFileSync(path.join(dir, "workflow.json"), JSON.stringify(flow, null, 1));
   if (opts.trial) fs.writeFileSync(path.join(dir, "trial"), "");
+  if (["haiku", "sonnet", "opus"].includes(opts.cardModel)) fs.writeFileSync(path.join(dir, "card-model.txt"), opts.cardModel);
+  if (opts.cardSkill) fs.writeFileSync(path.join(dir, "card-skill.json"), JSON.stringify({ name: String(opts.cardSkill.name).slice(0, 80), path: String(opts.cardSkill.path) }));
   if (opts.quick && !flow && !opts.solo) fs.writeFileSync(path.join(dir, "quick"), "");
   if (opts.ticket) fs.writeFileSync(path.join(dir, "ticket.json"), JSON.stringify({ id: opts.ticket, settled: "" }));
   return { id, child: launch(root, id, ["--runner", runner, "--goal=" + goal], env) };
@@ -126,8 +128,11 @@ function withNote(goal, opts) {
   const note = String(opts.note || "").trim().slice(0, 1200);
   const cardSpec = String(opts.cardSpec || "").trim().slice(0, 1000);
   const cardNotes = String(opts.cardNotes || "").trim().slice(0, 1500);
-  const tail = (cardSpec ? "\n\n" + cardSpec : "") + (cardNotes ? "\n\n" + cardNotes : "") + (note ? "\n\nThe person added this when they gave you the task:\n" + note : "");
-  return goal.slice(0, Math.max(0, 4000 - tail.length)) + tail;
+  const earlier = String(opts.earlier || "").trim().slice(0, 1500);
+  const rebase = String(opts.rebase || "").trim().slice(0, 2200);
+  const useSkill = opts.cardSkill ? "Use the skill " + String(opts.cardSkill.name).slice(0, 80) + " for this task. Its instructions are in .claude/skills/" + String(opts.cardSkill.name).replace(/[^A-Za-z0-9_-]/g, "-") + "/SKILL.md in your working folder." : "";
+  const tail = (cardSpec ? "\n\n" + cardSpec : "") + (useSkill ? "\n\n" + useSkill : "") + (cardNotes ? "\n\n" + cardNotes : "") + (earlier ? "\n\n" + earlier : "") + (rebase ? "\n\n" + rebase : "") + (note ? "\n\nThe person added this when they gave you the task:\n" + note : "");
+  return goal.slice(0, Math.max(600, 4000 - tail.length)) + tail;
 }
 
 // Agents that crashed or were stopped still hold their task, so that the run can be resumed. Giving it again lets go first.
@@ -141,8 +146,39 @@ function letGo(root, ticket) {
   } else if (trail.claims(root).some((c) => c.target === ticket && c.role === "build" && c.by === "swarm")) trail.release(root, ticket, "swarm", "given to the agents again");
 }
 
+// Words for the agents when a finished version cannot be copied in because something else changed the same files.
+// They do the task again on the folder as it is now, with the earlier change as a guide.
+function rebaseText(r) {
+  const files = (r.stale || []).slice(0, 8).join(", ");
+  const head = "The project was changed by something else since a colleague worked on this task (" + files + "), so their finished version cannot be copied in. "
+    + "Do the task again on the files as they are now. Keep what that other change did; Do not undo it. Their version, for reference only (do not copy it blindly):\n";
+  return (head + String(r.diff || "")).slice(0, 2200);
+}
+
+// Turns the clashing version down and starts the same task again from the folder as it is now. One more run, so one more use of Claude.
+async function rebase(root, id, runner, env = {}, opts = {}) {
+  const r = read(root, id);
+  if (r.status !== "waiting" || !r.approval || r.approval.kind !== "final") throw new Error("That run is not waiting for you to approve its work.");
+  if (!r.stale || !r.stale.length) throw new Error("Nothing in your folder has changed under this run, so there is nothing to merge. You can approve it.");
+  if (r.workflow || r.solo) throw new Error("Merging works on the normal team and the short team for now.");
+  const text = rebaseText(r), ticket = r.ticket, goal = r.goal, quick = r.quick;
+  decide(root, id, "reject", "", env, null);
+  for (let i = 0; i < 100 && read(root, id).active; i++) await new Promise((s) => setTimeout(s, 300));
+  settle(root);
+  const o = { ...opts, rebase: text, quick: opts.quick !== undefined ? opts.quick : quick };
+  if (ticket) return give(root, ticket, runner, env, o);
+  return start(root, withNote(goal, o), runner, env, o);
+}
+
 function give(root, ticket, runner, env = {}, opts = {}) {
   opts = { ...opts, cardSpec: require("./cardmeta").specText(root, ticket), cardNotes: require("./cardmeta").notesText(root, ticket) };
+  const pinned = require("./cardmeta").get(root, ticket);
+  if (pinned.model) opts.cardModel = pinned.model;
+  if (pinned.skill) {
+    const found = require("./hub").listSkills(opts.home || os.homedir(), root).find((x) => x.name === pinned.skill);
+    if (!found || !found.file) throw new Error("The skill " + pinned.skill + " pinned to this task is not installed on this computer. Pick another one in the task's details, or clear it.");
+    opts.cardSkill = { name: found.name, path: found.file };
+  }
   if (/^\s*remember\s*[:\-–]/i.test(String(opts.note || ""))) { try { require("./lessons").note(root, opts.note); } catch (_) {} }
   letGo(root, ticket);
   if (isBead(root, ticket)) return giveBead(root, ticket, runner, env, opts);
@@ -167,6 +203,7 @@ function giveBead(root, id, runner, env, opts) {
   if (b.holder) throw new Error(b.holder === "swarm" ? id + " is already with the agents." : id + " is already claimed by " + b.holder + ".");
   beads.claim(root, id, "swarm");
   const goal = "Do this task from the project's task list (" + id + "): " + b.title + (b.text ? "\n\n" + b.text : "");
+  try { opts = { ...opts, earlier: require("./handoff").text(b.after, list(root), all) }; } catch (_) {}
   try { return start(root, withNote(goal, opts), runner, env, { ...opts, ticket: id }); }
   catch (err) { try { beads.unclaim(root, id, "swarm"); } catch (_) {} throw err; }
 }
@@ -330,7 +367,7 @@ function read(root, id) {
       Object.assign(r, { status: "running", error: "", errorKind: "", retryable: false, approval: null, pid: null });
       r.agents.forEach((a) => { if (a.status === "working") a.status = "stopped"; });
     }
-    else if (e.type === "handoff" && open[e.agent]) open[e.agent].handoff = { did: e.did, files: e.files, assumed: e.assumed, unsure: e.unsure };
+    else if (e.type === "handoff" && open[e.agent]) open[e.agent].handoff = { did: e.did, files: e.files, assumed: e.assumed, unsure: e.unsure, verified: e.verified || "", risks: e.risks || [] };
     else if (e.type === "agent-start") { const a = { agent: e.agent, title: e.title, status: "working", summary: "", log: [], start: e.t, end: null }; r.agents.push(a); open[e.agent] = a; }
     else if (e.type === "agent-log" && open[e.agent]) open[e.agent].log.push(e.text);
     else if (e.type === "tests" && open.tester && e.tail) open.tester.log.push(e.tail.slice(-600));
@@ -443,4 +480,4 @@ function stop(id) {
 
 function stopAll() { for (const id of [...children.keys()]) { try { stop(id); } catch (_) {} } }
 
-module.exports = { roleModelsEnv, ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };
+module.exports = { rebase, rebaseText, roleModelsEnv, ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };

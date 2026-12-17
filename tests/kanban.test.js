@@ -131,3 +131,17 @@ test("the review warns when your folder changed after the agents started, since 
   assert.strictEqual(got.length, 1);
   assert.match(got[0], /todo\.js, index\.html/);
 });
+
+// ---- 0.61.0: snooze until a date
+test("a snoozed card waits in Blocked until its day, then comes back by itself", () => {
+  const meta = { "t-1": { snooze: "2026-12-24" } };
+  const c = cardOf(one({ meta }));
+  assert.strictEqual(c.col, "blocked");
+  assert.strictEqual(c.snoozed, "2026-12-24");
+  assert.match(c.note, /snoozed until 2026-12-24/);
+  assert.strictEqual(kanban.holdReason([], meta["t-1"], NOW), "snoozed");
+  const later = cardOf(one({ meta, now: Date.UTC(2026, 11, 24, 8, 0, 0) }));
+  assert.strictEqual(later.col, "todo", "on the day itself it is back");
+  assert.strictEqual(later.woke, "2026-12-24");
+  assert.strictEqual(kanban.holdReason([], meta["t-1"], Date.UTC(2026, 11, 25)), "");
+});
