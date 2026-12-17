@@ -49,7 +49,9 @@ function start(root, goal, runner, env = {}, opts = {}) {
   if (goal.length > 4000) throw new Error("That goal is too long (4000 characters at most).");
   if (!["claude", "practice"].includes(runner)) throw new Error("Unknown runner: " + runner);
   if (!ready()) throw new Error("LangGraph is not set up yet. Press Set up LangGraph first.");
-  if (list(root).some((r) => r.active)) throw new Error("A swarm is already running in this folder. Stop it or answer it first.");
+  // One at a time unless the person allowed two. A run that is waiting for their answer still holds its place.
+  const cap = Number(opts.maxParallel) === 2 ? 2 : 1, running = list(root).filter((r) => r.active).length;
+  if (running >= cap) throw new Error(cap === 1 ? "A swarm is already running in this folder. Stop it or answer it first." : "Two swarms are already running in this folder. Wait for one to finish, or answer it first.");
   const flow = opts.workflow ? workflows.get(root, opts.workflow) : null;
   const team = myagents.forRun(root, opts.home || os.homedir(), opts.solo || null, flow ? [...new Set(flow.steps.map((s) => s.agent).filter(Boolean))] : null); // throws before anything is created
   // Improve tries a changed job without saving it: the run is given this text instead of what is on disk.
@@ -122,9 +124,10 @@ function told(root, id, agent) {
 // What the person said while handing the task over goes at the end of the goal, and is never the part that gets cut off.
 function withNote(goal, opts) {
   const note = String(opts.note || "").trim().slice(0, 1200);
-  const cardNotes = String(opts.cardNotes || "").trim().slice(0, 1800);
-  const tail = (cardNotes ? "\n\n" + cardNotes : "") + (note ? "\n\nThe person added this when they gave you the task:\n" + note : "");
-  return goal.slice(0, 4000 - tail.length) + tail;
+  const cardSpec = String(opts.cardSpec || "").trim().slice(0, 1000);
+  const cardNotes = String(opts.cardNotes || "").trim().slice(0, 1500);
+  const tail = (cardSpec ? "\n\n" + cardSpec : "") + (cardNotes ? "\n\n" + cardNotes : "") + (note ? "\n\nThe person added this when they gave you the task:\n" + note : "");
+  return goal.slice(0, Math.max(0, 4000 - tail.length)) + tail;
 }
 
 // Agents that crashed or were stopped still hold their task, so that the run can be resumed. Giving it again lets go first.
@@ -139,7 +142,7 @@ function letGo(root, ticket) {
 }
 
 function give(root, ticket, runner, env = {}, opts = {}) {
-  opts = { ...opts, cardNotes: require("./cardmeta").notesText(root, ticket) };
+  opts = { ...opts, cardSpec: require("./cardmeta").specText(root, ticket), cardNotes: require("./cardmeta").notesText(root, ticket) };
   if (/^\s*remember\s*[:\-–]/i.test(String(opts.note || ""))) { try { require("./lessons").note(root, opts.note); } catch (_) {} }
   letGo(root, ticket);
   if (isBead(root, ticket)) return giveBead(root, ticket, runner, env, opts);
@@ -282,6 +285,21 @@ function grill(root, ask, env = {}) {
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
 
 // Folds a run's events into what the UI draws.
+// The files these agents will change, which are no longer what they were when the agents started. Approving would be refused (nothing is copied),
+// and this says so while the person is still deciding. It is the same check the deployer makes, with the same fingerprint.
+function staleFiles(root, dir, files) {
+  let base; try { base = JSON.parse(fs.readFileSync(path.join(dir, "base.json"), "utf8")); } catch (_) { return []; }
+  const out = [];
+  for (const f of files || []) {
+    const rel = String(f.file || "");
+    if (!rel || rel.includes("..") || path.isAbsolute(rel)) continue;
+    let have = null;
+    try { have = require("crypto").createHash("sha256").update(fs.readFileSync(path.join(root, rel))).digest("hex"); } catch (_) {}
+    if (have !== (base[rel] || null)) out.push(rel);
+  }
+  return out;
+}
+
 function read(root, id) {
   if (!RUN_ID.test(id)) throw new Error("Bad run id.");
   const dir = path.join(root, ".zing", "swarm", id);
@@ -338,7 +356,8 @@ function read(root, id) {
   } catch (_) {}
   r.hasResult = fs.existsSync(r.resultDir);
   r.canUndo = !r.active && r.status !== "undone" && fs.existsSync(path.join(dir, "backup", "manifest.json"));
-  if (r.approval) { try { r.diff = fs.readFileSync(path.join(dir, "changes.diff"), "utf8").slice(0, 60000); } catch (_) {} }
+  if (r.approval) { try { r.diff = fs.readFileSync(path.join(dir, "changes.diff"), "utf8").slice(0, 60000); r.diffFiles = require("./diffview").parse(r.diff); } catch (_) {} }
+  if (r.status === "waiting" && r.approval && r.approval.kind === "final") r.stale = staleFiles(root, dir, r.approval.files);
   return r;
 }
 

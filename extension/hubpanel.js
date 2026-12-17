@@ -10,6 +10,8 @@ const lessons = require("./lessons");
 const improve = require("./improve");
 const kanban = require("./kanban");
 const cardmeta = require("./cardmeta");
+const diffview = require("./diffview"); const gitbranch = require("./gitbranch");
+const snippets = require("./snippets");
 const trail = require("./trail");
 const demo = require("./demo");
 const fs = require("fs");
@@ -56,6 +58,9 @@ svg .sub{opacity:.65;font-size:10px}
 .fbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}.fbar label{display:flex;gap:5px;align-items:center}.fbar select{width:auto}
 .drawer{position:fixed;top:0;right:0;bottom:0;width:min(400px,92vw);overflow:auto;box-sizing:border-box;padding:14px 16px;background:var(--vscode-editor-background,#1e1e1e);border-left:1px solid var(--vscode-panel-border,#555);box-shadow:-6px 0 18px rgba(0,0,0,.4);z-index:20;display:flex;flex-direction:column;gap:10px}
 .drawer .chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;background:rgba(127,127,127,.2)}.drawer .meta{display:flex;flex-wrap:wrap;gap:5px;align-items:center}.drawer .tid{font-family:var(--vscode-editor-font-family,monospace);font-size:11px;opacity:.6}.drawer h3{margin:0}.drawer .x{align-self:flex-end}.drawer ul{margin:0;padding-left:18px}.drawer textarea,.drawer input,.drawer select{box-sizing:border-box;width:100%}.drawer .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.drawer .note{border-left:3px solid #8886;padding:2px 8px}.drawer .note small{opacity:.65;display:block}.drawer .det{white-space:pre-wrap;opacity:.9}
+.rv{border:1px solid #8883;border-radius:8px;padding:8px 10px;margin:8px 0}.rv .rvf{font-weight:600;margin:8px 0 3px}.rv .rvh{opacity:.55;font-size:11px;font-family:var(--vscode-editor-font-family,monospace)}
+.rv .rvl{display:flex;gap:8px;font-family:var(--vscode-editor-font-family,monospace);font-size:12px;cursor:pointer;white-space:pre-wrap;word-break:break-all}.rv .rvl.add{background:rgba(63,185,80,.16)}.rv .rvl.del{background:rgba(248,81,73,.16)}.rv .rvl:hover{outline:1px solid #3794ff88}.rv .rvl .n{width:3.5em;text-align:right;opacity:.6;flex:none}
+.rv .rvc{margin:2px 0 6px 4.5em;border-left:3px solid #e6a700;padding:3px 8px;white-space:pre-wrap}.rv .rvc textarea{width:100%;box-sizing:border-box}
 .kan .tk .chip.unlock{background:rgba(79,178,134,.2);color:#7fd1ab}.kan .tk .tid{font-family:var(--vscode-editor-font-family,monospace);font-size:11px;opacity:.6}.kan .tk .tnote{display:block;opacity:.7;font-size:.9em;margin-top:4px}.kan .tk small{display:block;opacity:.65;margin-top:3px}.kan .tk button{margin:6px 4px 0 0;padding:3px 8px;font-size:12px}
 .shots{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}.shots figure{margin:0;flex:1 1 240px}.shots img{width:100%;border:1px solid #8884;border-radius:6px;background:#fff}.shots figcaption{opacity:.8;margin-bottom:3px}
 .alarm{border:1px solid #7A3B40;background:#2D1618;color:#f0e6e6;border-radius:8px;padding:8px 10px;margin:6px 0}
@@ -290,6 +295,7 @@ function drawHarness(rows, keep) {
   rows.push(el("div", { className: "bar" }, ...[["", "All"], ...Object.entries(h.kinds)].map(([k, name]) => el("button", { className: "chip" + (hkind === k ? " on" : ""), textContent: name + (k ? " (" + (h.counts[k] || 0) + ")" : " (" + h.total + ")"), onclick: () => { hkind = k; draw(); } }))));
   h.entries.filter((e) => (!hkind || e.kind === hkind) && keep(e.id, e.title, e.text, e.by, e.kind, (e.refs || []).join(" "), (e.sources || []).join(" "))).slice(0, 120).forEach((e) => rows.push(row(e.id + "  " + e.title, new Date(e.ts).toLocaleString() + " · " + e.by + ((e.refs || []).length ? " · refs: " + e.refs.join(", ") : "") + ((e.sources || []).length ? " · sources: " + e.sources.join(" ") : "") + (e.verdict ? " · verdict: " + e.verdict : "") + (e.confidence ? " · confidence: " + e.confidence : "") + (e.rev ? " · rev " + e.rev : "") + (e.text ? " · " + e.text.slice(0, 140) : ""), e.kind + (h.states && h.states[e.id] ? " · " + h.states[e.id] : ""), "Use in chat", () => send({ type: "send", text: "Look at trail entry " + e.id + " first (run: node .zing/trail.js show " + e.id + ") and use it for this task." }))));
 }
+let swRev = { run: "", comments: [], open: "", draft: "", message: "" };
 let sw = null, swJson = "", swRun = "", swAgent = "", swGoal = "", swRunner = "claude", swNew = false, swNote = "";
 const SW_NODES = [
   ["brainstorm-simple", "Brainstormer", "simplest way", 10, 20], ["brainstorm-user", "Brainstormer", "the user", 10, 100], ["brainstorm-risk", "Brainstormer", "risks", 10, 180],
@@ -408,7 +414,7 @@ function drawIdea() {
   }
   return box;
 }
-let bdPick = null, bdTicks = [], bdAsk = {}, lsText = {}, lsAdd = "", lsOpen = null, bdDetail = null, bdFilter = { who: "", prio: "" }, bdMsg = "", bdNoteText = {};
+let bdPick = null, bdTicks = [], bdAsk = {}, lsText = {}, lsAdd = "", lsOpen = null, bdDetail = null, bdFilter = { who: "", prio: "" }, bdMsg = "", bdNoteText = {}, snName = "", snText = "";
 function bdLessons() {
   const L = bdata.lessons;
   if (!L) return "";
@@ -463,7 +469,7 @@ function bdPicker(x) {
   if ((bdata.workflows || []).length) opt("workflow", "One of my workflows", "", choose("workflow", bdata.workflows));
   const note = el("textarea", { value: p.note, rows: 2, placeholder: x.failed ? "What should they do differently this time?" : "Anything they should know? For example: keep it simple, don't touch the colours" });
   note.oninput = () => { p.note = note.value; };
-  box.append(note, el("div", { className: "bar" },
+  box.append(note, snipPick(note), el("div", { className: "bar" },
     el("button", { className: "on", textContent: "Start", onclick: () => { send({ type: "h-give", id: x.id, stay: true, how: { mode: p.mode === "auto" ? x.pick.mode : p.mode, agent: p.agent, workflow: p.workflow, note: p.note } }); } }),
     el("button", { textContent: "Cancel", onclick: () => { bdPick = null; draw(); } })));
   return box;
@@ -499,7 +505,7 @@ function bdCard(c, x) {
     else {
       const a = el("textarea", { value: bdAsk[x.run], rows: 2, placeholder: "What should they change?" });
       a.oninput = () => { bdAsk[x.run] = a.value; };
-      t.append(a, el("button", { textContent: "Send it back", onclick: () => { const note = (bdAsk[x.run] || "").trim(); if (!note) return; delete bdAsk[x.run]; send({ type: "s-decide", id: x.run, action: "revise", note }); draw(); } }),
+      t.append(a, snipPick(a), el("button", { textContent: "Send it back", onclick: () => { const note = (bdAsk[x.run] || "").trim(); if (!note) return; delete bdAsk[x.run]; send({ type: "s-decide", id: x.run, action: "revise", note }); draw(); } }),
         el("button", { textContent: "Cancel", onclick: () => { delete bdAsk[x.run]; draw(); } }));
     }
     t.append(see("See everything"));
@@ -540,8 +546,13 @@ function bdDrawer() {
   prio.onchange = () => send({ type: "c-set", id: x.id, priority: prio.value });
   const due = el("input", { type: "date", value: x.due || "" });
   due.onchange = () => send({ type: "c-set", id: x.id, due: due.value });
+  const NL = String.fromCharCode(10);
+  const done = el("textarea", { rows: 3, value: (x.doneWhen || []).join(NL), placeholder: "One line for each thing that must be true when it is finished", readOnly: !!x.fromPlan });
+  const only = el("input", { value: (x.onlyFiles || []).join(", "), placeholder: "For example: todo.js, tests/*.js (leave empty for any file)", readOnly: !!x.fromPlan });
+  if (!x.fromPlan) { done.onchange = () => send({ type: "c-set", id: x.id, doneWhen: done.value }); only.onchange = () => send({ type: "c-set", id: x.id, onlyFiles: only.value }); }
   const draft = el("textarea", { rows: 3, value: bdNoteText[x.id] || "", placeholder: "Write a note. The agents read it the next time they work on this." });
   draft.oninput = () => { bdNoteText[x.id] = draft.value; };
+  const draftPick = snipPick(draft);
   const d = el("div", { className: "drawer", role: "dialog", "aria-label": "Task details" },
     el("button", { className: "x", textContent: "Close", onclick: () => { bdDetail = null; draw(); } }),
     el("h3", { textContent: x.title }),
@@ -552,11 +563,14 @@ function bdDrawer() {
     ...(x.note ? [el("small", { textContent: x.note })] : []),
     ...(x.failed ? [el("small", { className: "why", textContent: x.failed })] : []),
     el("div", { className: "row2" }, el("label", {}, el("small", { textContent: "Priority" }), prio), el("label", {}, el("small", { textContent: "Due" }), due)),
+    el("b", { textContent: "Done when" }), done,
+    el("b", { textContent: "Only change these files" }), only,
+    ...(x.fromPlan ? [el("small", { textContent: "These come from the plan item, so they are changed in the plan." })] : [el("small", { textContent: "The agents are told both. If they change other files, the review warns you. Your tests still decide if it works." })]),
     el("b", { textContent: "What happened so far" }),
     (x.history || []).length ? el("ul", {}, ...x.history.map((h) => el("li", { textContent: (h.at ? new Date(h.at * 1000).toLocaleString() + ": " : "") + h.text }))) : el("small", { textContent: "The agents have not worked on this yet." }),
     el("b", { textContent: "Notes" }),
     ...(x.noteList || []).map((n) => el("div", { className: "note" }, el("small", { textContent: n.by + " · " + new Date(n.at).toLocaleString() }), el("span", { textContent: n.text }))),
-    draft,
+    draft, draftPick,
     el("button", { className: "on", textContent: "Add note", onclick: () => { const text = (bdNoteText[x.id] || "").trim(); if (!text) return; bdNoteText[x.id] = ""; send({ type: "c-note", id: x.id, text }); } }));
   if (x.give) d.append(el("button", { className: "on", textContent: "Give to agents", onclick: () => { bdPick = { id: x.id, mode: "auto", agent: "", workflow: "", note: "" }; bdDetail = null; draw(); } }),
     el("button", { textContent: "Put on hold", onclick: () => send({ type: "c-hold", id: x.id }) }));
@@ -574,6 +588,31 @@ function bdFilters() {
   pr.onchange = () => { bdFilter.prio = pr.value; draw(); };
   return el("div", { className: "fbar" }, el("label", {}, el("span", { textContent: "Who has it" }), who), el("label", {}, el("span", { textContent: "Priority" }), pr),
     ...(bdFilter.who || bdFilter.prio ? [el("button", { textContent: "Show everything", onclick: () => { bdFilter = { who: "", prio: "" }; draw(); } })] : []));
+}
+function snipPick(ta) {
+  const items = (bdata && bdata.snippets) || [];
+  if (!items.length) return "";
+  const sel = el("select", { className: "snip", title: "Put one of your saved snippets into this box" }, el("option", { value: "", textContent: "Insert a snippet…" }), ...items.map((s, i) => el("option", { value: String(i), textContent: s.name, title: s.text })));
+  sel.onchange = () => { const s = items[Number(sel.value)]; sel.value = ""; if (!s) return; ta.value = (ta.value ? ta.value.trimEnd() + " " : "") + s.text; ta.dispatchEvent(new Event("input")); ta.focus(); };
+  return sel;
+}
+function bdSnippets() {
+  const items = bdata.snippets || [];
+  const name = el("input", { value: snName, placeholder: "A short name, for example: Beginner", maxLength: 30 });
+  const text = el("textarea", { rows: 2, value: snText, placeholder: "The text, for example: Keep it simple, I am a beginner. Explain each step." , maxLength: 600 });
+  name.oninput = () => { snName = name.value; }; text.oninput = () => { snText = text.value; };
+  return el("details", { open: items.length === 0 && !!snName }, el("summary", { textContent: "Saved snippets (" + items.length + ")" }),
+    el("small", { textContent: "Short pieces of text you use again, like a reminder to keep things simple. Pick one from Insert a snippet in any note box. The agents only get a snippet when you put it into a note or a task." }),
+    ...items.map((s) => el("div", { className: "steprow" }, el("b", { textContent: s.name }), el("span", { textContent: "  " + s.text }), el("button", { textContent: "Remove", onclick: () => send({ type: "sn-remove", name: s.name }) }))),
+    name, text, el("div", { className: "bar" }, el("button", { textContent: "Save snippet", onclick: () => { send({ type: "sn-add", name: name.value, text: text.value }); snName = ""; snText = ""; } })));
+}
+function bdParallel() {
+  const two = bdata.settings && bdata.settings.parallel === 2;
+  const sel = el("select", {}, el("option", { value: "1", textContent: "One task at a time" }), el("option", { value: "2", textContent: "Two tasks at once" }));
+  sel.value = two ? "2" : "1";
+  sel.onchange = () => send({ type: "b-setting", key: "parallel", value: Number(sel.value) });
+  return el("div", { className: "steprow" }, el("span", { textContent: "How many tasks may the agents work on together: " }), sel,
+    el("small", { textContent: "  Two at once is faster, but it uses more memory and twice the Claude usage. If two tasks change the same file, the second one cannot be approved and has to be given again. The queue always goes one at a time." }));
 }
 function bdQueue() {
   const q = bdata.queue;
@@ -644,10 +683,14 @@ function drawBoard(rows) {
   };
   rows.push(el("details", {}, el("summary", { textContent: "If your laptop struggles when agents run" }),
     flip("waitWhenBusy", "Wait for a quiet moment", "An agent does not start while memory or the processor is nearly full. It waits 5 minutes at most."),
-    flip("testsOneAtATime", "Run tests one at a time", "If agents in several folders want to run tests together, they take turns.")));
+    flip("testsOneAtATime", "Run tests one at a time", "If agents in several folders want to run tests together, they take turns."),
+    bdParallel()));
+  rows.push(bdSnippets());
 }
 function swChecks(run) {
   const out = [], c = run.approval.checks || {}, y = c.yours, l = c.look;
+  if (run.stale && run.stale.length) out.push(el("div", { className: "alarm" }, el("b", { textContent: "Your folder changed since these agents started: " + run.stale.join(", ") + "." }),
+    el("div", { textContent: "Approving would be refused, and nothing would be copied. Another task, or you, changed the same file. Turn it down (under See everything), then give the task again so the agents start from the new version." })));
   if (y && y.status === "fail") out.push(el("div", { className: "alarm" },
     el("b", { textContent: "Careful: the agents changed your tests, and your tests as they were FAIL on their work." }),
     ...((y.broke || []).length ? [el("div", { textContent: "No longer working:" }), el("ul", {}, ...y.broke.map((n) => el("li", { textContent: n })))] : []),
@@ -892,7 +935,7 @@ function swEditor(rows) {
 function swFlows(rows) {
   rows.push(el("h3", { textContent: "Workflows" }));
   if (swEdit) return swEditor(rows);
-  const busy = sw.runs.some((r) => r.active) || !!sw.improveBusy;
+  const busy = sw.runs.filter((r) => r.active).length >= (sw.maxParallel || 1) || !!sw.improveBusy;
   if (busy) rows.push(el("div", { className: "hstat warn", textContent: "A run above is still going or waiting for your answer. You can make workflows now; to run one, first approve, reject or stop that run." }));
   if (!sw.workflows.length) rows.push(el("div", { className: "empty", textContent: "Chain agents into your own process. For example: prototype an idea, check it, let you try it, then add it to your project with tests." }));
   sw.workflows.forEach((w) => {
@@ -927,6 +970,8 @@ function swStepCard(run) {
     el("div", { className: "hstat", textContent: a.review }),
     a.files.length ? el("div", { className: "hstat", textContent: "Files: " + a.files.map((f) => f.file).join("   ·   ") }) : "",
     a.files.length ? el("details", {}, el("summary", { textContent: "See the code" }), el("pre", { className: "diff", textContent: run.diff })) : "",
+    (run.diffFiles || []).length ? swLineReview(run) : "",
+    run.hasResult ? swBranchBar(run) : "",
     el("div", { className: "bar" }, el("button", { textContent: "Open the files to try them", onclick: () => send({ type: "s-folder", id: run.id }) })),
     note,
     el("div", { className: "bar" },
@@ -934,6 +979,41 @@ function swStepCard(run) {
       el("button", { textContent: "Ask for changes", onclick: () => { send({ type: "s-decide", id: run.id, action: "revise", note: swNote }); if (swNote.trim()) swNote = ""; } }),
       el("button", { textContent: "Stop here", onclick: () => send({ type: "s-decide", id: run.id, action: "reject" }) })),
     el("small", { textContent: "This is saved. You can close ZingZao and come back to it another day." }));
+}
+function swBranchBar(run) {
+  return el("div", { className: "bar" }, el("button", { textContent: "Save as a git branch", title: "Puts the agents' work on a new branch of your git project. Your folder and the branch you are on are not touched.", onclick: () => send({ type: "s-branch", id: run.id }) }),
+    el("small", { textContent: " Optional. You can still approve it as usual." }));
+}
+function swLineReview(run) {
+  if (swRev.run !== run.id) swRev = { run: run.id, comments: [], open: "", draft: "", message: "" };
+  const keyOf = (f, l) => f.file + "|" + (l.kind === "del" ? "old" : "new") + "|" + (l.kind === "del" ? l.old : l.new);
+  const box = el("div", { className: "rv" });
+  run.diffFiles.forEach((f) => {
+    box.append(el("div", { className: "rvf", textContent: f.file }));
+    f.hunks.forEach((h) => {
+      box.append(el("div", { className: "rvh", textContent: h.header }));
+      h.lines.forEach((l) => {
+        const key = keyOf(f, l), mine = swRev.comments.find((c) => c.key === key);
+        const row = el("div", { className: "rvl " + l.kind, title: "Click to comment on this line" }, el("span", { className: "n", textContent: String(l.kind === "del" ? l.old : l.new) }), el("span", { textContent: (l.kind === "add" ? "+ " : l.kind === "del" ? "- " : "  ") + l.text }));
+        row.onclick = () => { swRev.open = swRev.open === key ? "" : key; swRev.draft = mine ? mine.text : ""; draw(); };
+        box.append(row);
+        if (mine && swRev.open !== key) box.append(el("div", { className: "rvc" }, el("span", { textContent: mine.text }), el("button", { textContent: "Remove", onclick: () => { swRev.comments = swRev.comments.filter((c) => c.key !== key); draw(); } })));
+        if (swRev.open === key) {
+          const t = el("textarea", { rows: 2, value: swRev.draft, placeholder: "What should change on this line?" });
+          t.oninput = () => { swRev.draft = t.value; };
+          box.append(el("div", { className: "rvc" }, t,
+            el("button", { className: "on", textContent: "Save comment", onclick: () => { const text = swRev.draft.trim(); swRev.comments = swRev.comments.filter((c) => c.key !== key); if (text) swRev.comments.push({ key, file: f.file, side: l.kind === "del" ? "old" : "new", line: l.kind === "del" ? l.old : l.new, text }); swRev.open = ""; draw(); } }),
+            el("button", { textContent: "Cancel", onclick: () => { swRev.open = ""; draw(); } })));
+        }
+      });
+    });
+  });
+  const msg = el("textarea", { rows: 2, value: swRev.message, placeholder: "Anything else to say with these comments? (optional)" });
+  msg.oninput = () => { swRev.message = msg.value; };
+  const n = swRev.comments.length;
+  return el("details", { open: n > 0 || swRev.open !== "" }, el("summary", { textContent: "Review line by line" + (n ? " (" + n + (n === 1 ? " comment)" : " comments)") : "") }),
+    el("small", { textContent: "Click a line to comment on it. The comments go back to the agents together." }), box, msg,
+    el("div", { className: "bar" }, el("button", { className: "on", textContent: n ? "Send " + n + (n === 1 ? " comment" : " comments") + " back" : "Send my message back", onclick: () => { if (!n && !swRev.message.trim()) return; send({ type: "s-review", id: run.id, comments: swRev.comments.map((c) => ({ file: c.file, side: c.side, line: c.line, text: c.text })), message: swRev.message }); swRev = { run: run.id, comments: [], open: "", draft: "", message: "" }; } })));
 }
 function swQuestionCard(run) {
   const a = run.approval;
@@ -1033,6 +1113,8 @@ function drawSwarm(rows) {
         ...(run.approval.files.some((f) => f.change === "deleted") ? [el("div", { className: "hstat bad", textContent: "This will DELETE: " + run.approval.files.filter((f) => f.change === "deleted").map((f) => f.file).join(", ") })] : []),
         ...(run.approval.decisions.length ? [el("div", { className: "hstat" }, el("b", { textContent: "Decisions for you" }), el("ul", {}, ...run.approval.decisions.map((d) => el("li", { textContent: d }))))] : []),
         el("pre", { className: "diff", textContent: run.diff || "(no changes)" }),
+        (run.diffFiles || []).length ? swLineReview(run) : "",
+    run.hasResult ? swBranchBar(run) : "",
         note,
         el("div", { className: "bar" }, el("button", { className: "on", textContent: ((run.approval.checks || {}).yours || {}).status === "fail" ? "Approve anyway" : "Approve and deploy", onclick: () => send({ type: "s-decide", id: run.id, action: "approve" }) }), el("button", { textContent: "Ask for changes", onclick: () => { send({ type: "s-decide", id: run.id, action: "revise", note: swNote }); if (swNote.trim()) swNote = ""; } }), el("button", { textContent: "Reject", onclick: () => send({ type: "s-decide", id: run.id, action: "reject" }) }))));
     }
@@ -1216,7 +1298,7 @@ function open(context, deps) {
     return { columns, error };
   };
   const postBoard = () => {
-    const m = { kind: "board", folder: !!cwd, installed: beads.installed(), beads: beads.enabled(cwd), error: "", columns: [], settings: settings() };
+    const m = { kind: "board", snippets: snippets.list(home), folder: !!cwd, installed: beads.installed(), beads: beads.enabled(cwd), error: "", columns: [], settings: settings() };
     if (cwd) {
       try { swarm.settle(cwd); } catch (_) {}
       const now = columnsNow();
@@ -1237,7 +1319,7 @@ function open(context, deps) {
     const now = cwd ? JSON.stringify([queue.get(cwd), lessons.list(cwd), swarm.list(cwd).map((r) => [r.id, r.status, r.ticket, r.agents.map((a) => a.agent + a.status).join()])]) : "";
     if (now !== runsWere) { runsWere = now; postBoard(); }
     const demoPath = demo.defaultDir(home);
-    panel.webview.postMessage({ kind: "swarm", folder: !!cwd, ready: swarm.ready(), improve: cwd ? improveStates() : {}, improveBusy: !!cwd && improve.busy(cwd), runs: cwd ? swarm.list(cwd).filter((r) => !r.trial) : [], agents: cwd ? myagents.list(cwd) : [], workflows: cwd ? workflows.list(cwd) : [], templates: workflows.TEMPLATES, isDemo: !!cwd && path.resolve(cwd).toLowerCase() === path.resolve(demoPath).toLowerCase() });
+    panel.webview.postMessage({ kind: "swarm", folder: !!cwd, maxParallel: settings().parallel === 2 ? 2 : 1, ready: swarm.ready(), improve: cwd ? improveStates() : {}, improveBusy: !!cwd && improve.busy(cwd), runs: cwd ? swarm.list(cwd).filter((r) => !r.trial) : [], agents: cwd ? myagents.list(cwd) : [], workflows: cwd ? workflows.list(cwd) : [], templates: workflows.TEMPLATES, isDemo: !!cwd && path.resolve(cwd).toLowerCase() === path.resolve(demoPath).toLowerCase() });
   };
 
   panel.webview.onDidReceiveMessage(async (m) => {
@@ -1286,6 +1368,16 @@ function open(context, deps) {
       if (m.type === "b-queue-resume" && cwd) { queue.resume(cwd); postSwarm(); return postBoard(); }
       if (m.type === "b-queue-clear" && cwd) { queue.clear(cwd); return postBoard(); }
       if (m.type === "b-load") return postBoard();
+      if (m.type === "sn-add" && typeof m.name === "string" && typeof m.text === "string") {
+        try { snippets.add(home, m.name, m.text); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return postBoard();
+      }
+      if (m.type === "sn-remove" && typeof m.name === "string") { snippets.remove(home, m.name); return postBoard(); }
+      if (m.type === "b-setting" && m.key === "parallel" && (m.value === 1 || m.value === 2)) {
+        fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+        fs.writeFileSync(settingsFile, JSON.stringify({ ...settings(), parallel: m.value }, null, 1));
+        return postBoard();
+      }
       if (m.type === "b-setting" && ["waitWhenBusy", "testsOneAtATime"].includes(m.key)) {
         fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
         fs.writeFileSync(settingsFile, JSON.stringify({ ...settings(), [m.key]: m.value === true }, null, 1));
@@ -1333,7 +1425,7 @@ function open(context, deps) {
         return await load("");
       }
       if (m.type === "c-set" && cwd && typeof m.id === "string") {
-        try { cardmeta.set(cwd, m.id, { ...(typeof m.priority === "string" ? { priority: m.priority } : {}), ...(typeof m.due === "string" ? { due: m.due } : {}) }); }
+        try { cardmeta.set(cwd, m.id, { ...(typeof m.priority === "string" ? { priority: m.priority } : {}), ...(typeof m.due === "string" ? { due: m.due } : {}), ...(typeof m.doneWhen === "string" ? { doneWhen: m.doneWhen } : {}), ...(typeof m.onlyFiles === "string" ? { onlyFiles: m.onlyFiles } : {}) }); }
         catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
         return postBoard();
       }
@@ -1397,10 +1489,35 @@ function open(context, deps) {
           : "Scripted practice agents will run. No model is called and nothing is used from your plan.";
         const writes = flow ? flow.steps.some((x) => ["build", "team", "test"].includes(x.type)) : !solo || ["builder", "bugfixer"].includes(solo.role);
         if (!(await confirm(flow ? "Run " + flow.name + "?" : solo ? "Run " + solo.name + "?" : "Deploy the agent swarm?", what + (writes ? (gate && gate.command ? " The tests run in a sandbox, with this command: " + gate.command : " No test command is set up, so nothing will be tested.") + " Your files do not change until you press Approve." : ""), solo || flow ? "Run" : "Deploy"))) return;
-        swarm.start(cwd, m.goal, m.runner, {}, { home, solo: solo ? solo.name : null, workflow: flow ? flow.name : null });
+        swarm.start(cwd, m.goal, m.runner, {}, { home, maxParallel: settings().parallel === 2 ? 2 : 1, solo: solo ? solo.name : null, workflow: flow ? flow.name : null });
         return postSwarm();
       }
       if (m.type === "s-decide" && cwd && typeof m.id === "string") { swarm.decide(cwd, m.id, String(m.action), typeof m.note === "string" ? m.note : "", {}, Number.isInteger(m.pick) ? m.pick : null); return postSwarm(); }
+      if (m.type === "s-branch" && cwd && typeof m.id === "string") {
+        try {
+          if (vscode.workspace.isTrusted === false) throw new Error("Trust this folder first.");
+          const r = swarm.read(cwd, m.id);
+          if (!r.approval || !r.hasResult) throw new Error("That run has no finished work to save yet.");
+          const out = gitbranch.save(cwd, r);
+          const pick = await vscode.window.showInformationMessage("ZingZao: saved " + out.files.length + " file(s) on the new branch " + out.branch + ". Your folder and your current branch were not touched.", "Push it and open a pull request", "Not now");
+          if (pick === "Push it and open a pull request") {
+            if (!(await confirm("Send this branch to GitHub?", "This runs git push to your origin for the branch " + out.branch + ", then gh pr create. The branch, the files in it and the pull request text leave this computer and may be seen by anyone with access to the repository.", "Push and open"))) return postSwarm();
+            await work("Pushing the branch…", async () => { gitbranch.push(cwd, out.branch); });
+            const link = await work("Opening the pull request…", async () => gitbranch.pullRequest(cwd, out.branch, r));
+            vscode.window.showInformationMessage("ZingZao: pull request opened: " + link);
+          }
+        } catch (e) { vscode.window.showWarningMessage("ZingZao: " + (e.stderr ? String(e.stderr).trim().split("\n").pop() : e.message)); }
+        return postSwarm();
+      }
+      if (m.type === "s-review" && cwd && typeof m.id === "string" && Array.isArray(m.comments)) {
+        try {
+          const r = swarm.read(cwd, m.id);
+          if (!r.approval || r.approval.kind !== "final") throw new Error("That run is not waiting for you to look at its work.");
+          const comments = m.comments.slice(0, diffview.MAX_COMMENTS).map((c) => ({ file: String(c && c.file), side: c && c.side === "old" ? "old" : "new", line: c && Number.isInteger(c.line) ? c.line : 0, text: String((c && c.text) || "") }));
+          swarm.decide(cwd, m.id, "revise", diffview.note(r.diffFiles || [], comments, typeof m.message === "string" ? m.message : ""), {}, null);
+        } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return postSwarm();
+      }
       if (m.type === "s-told" && cwd && typeof m.id === "string" && typeof m.agent === "string") return panel.webview.postMessage({ kind: "swarm-told", key: m.id + " " + m.agent, text: swarm.told(cwd, m.id, m.agent) });
       if (m.type === "s-whatif" && cwd && typeof m.id === "string" && typeof m.agent === "string") {
         if (vscode.workspace.isTrusted === false) return vscode.window.showInformationMessage("ZingZao: trust this folder first. The swarm runs agents and this folder's test command.");
@@ -1557,7 +1674,7 @@ function open(context, deps) {
         if (!e) return;
         const stop = kanban.holdReason(swarm.list(cwd).filter((r) => r.ticket === e.id), cardmeta.get(cwd, e.id));
         if (stop) return vscode.window.showInformationMessage("ZingZao: " + e.id + (stop === "hold" ? " is on hold. Let it go on the Board first." : " failed " + kanban.FAIL_LIMIT + " times in a row. Press Let it try again on the Board once you have changed something."));
-        const how = m.how && typeof m.how === "object" ? m.how : {}, opts = { home };
+        const how = m.how && typeof m.how === "object" ? m.how : {}, opts = { home, maxParallel: settings().parallel === 2 ? 2 : 1 };
         if (how.mode === "quick") opts.quick = true;
         else if (how.mode === "agent" && typeof how.agent === "string" && how.agent) opts.solo = how.agent;
         else if (how.mode === "workflow" && typeof how.workflow === "string" && how.workflow) opts.workflow = how.workflow;

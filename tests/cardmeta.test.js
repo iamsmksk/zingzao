@@ -70,3 +70,34 @@ test("a damaged file is treated as empty, and the file stays out of git", () => 
   cm.set(d, "t-9", { priority: "low" });
   assert.strictEqual(fs.readFileSync(path.join(d, ".zing", "swarm", ".gitignore"), "utf8").trim(), "*");
 });
+
+// ---- 0.51.0: "done when" and "only change these files" on every card
+test("done-when lines and allowed files are tidied, checked and capped", () => {
+  const d = tmp();
+  cm.set(d, "t-1", { doneWhen: "  Clear button removes ticked items \n\n  Test passes  ", onlyFiles: "todo.js, tests/*.js\nindex.html" });
+  const c = cm.get(d, "t-1");
+  assert.deepStrictEqual(c.doneWhen, ["Clear button removes ticked items", "Test passes"]);
+  assert.deepStrictEqual(c.onlyFiles, ["todo.js", "tests/*.js", "index.html"]);
+  cm.set(d, "t-1", { doneWhen: ["a", "b"], onlyFiles: [] });
+  assert.deepStrictEqual([cm.get(d, "t-1").doneWhen, cm.get(d, "t-1").onlyFiles], [["a", "b"], []]);
+  cm.set(d, "t-2", { doneWhen: Array.from({ length: 20 }, (_, i) => "line " + i).join("\n") });
+  assert.strictEqual(cm.get(d, "t-2").doneWhen.length, 8);
+  assert.strictEqual(cm.get(d, "t-2").doneWhen[0], "line 0");
+  cm.set(d, "t-3", { doneWhen: "x".repeat(500) });
+  assert.strictEqual(cm.get(d, "t-3").doneWhen[0].length, 200);
+});
+
+test("a file path that leaves the project, or is not a plain path, is refused", () => {
+  const d = tmp();
+  for (const bad of ["../secret.txt", "/etc/passwd", "C:\\Windows\\x", "a/../../b", "a b;rm -rf", "x".repeat(130)]) assert.throws(() => cm.set(d, "t-1", { onlyFiles: bad }), /file/i, bad);
+  assert.deepStrictEqual(cm.get(d, "t-1").onlyFiles, []);
+});
+
+test("what the agents read says when it is done and which files they may change", () => {
+  const d = tmp();
+  assert.strictEqual(cm.specText(d, "t-1"), "");
+  cm.set(d, "t-1", { doneWhen: "The Clear button removes ticked items\nA test covers it", onlyFiles: "todo.js, tests/*.js" });
+  assert.strictEqual(cm.specText(d, "t-1"), "It is done when:\n- The Clear button removes ticked items\n- A test covers it\nOnly change these files: todo.js, tests/*.js");
+  cm.set(d, "t-2", { onlyFiles: "todo.js" });
+  assert.strictEqual(cm.specText(d, "t-2"), "Only change these files: todo.js");
+});

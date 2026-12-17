@@ -148,3 +148,10 @@ test("pressing Ask for changes on a run is remembered, and its goal note startin
   swarm.decide(d, s.id, "revise", "keep it simple, don't touch the colours");
   assert.ok(lessons.list(d).noticed.some((x) => /keep it simple/.test(x.text)));
 });
+
+test("a line-by-line review note is not counted as something you keep repeating", () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "lessrev-"));
+  const n = "Line-by-line review comments (each one is about one line of your work):\n- todo.js, line 3: use the same blue";
+  for (let i = 0; i < 4; i++) lessons.note(d, n, { run: "run-" + i });
+  assert.deepStrictEqual([lessons.list(d).suggested.length, lessons.list(d).noticed.length], [0, 0]);
+});

@@ -38,10 +38,16 @@ function progress(run) {
   return { pct: Math.round((at / of) * 100), step: at + 1, of, label, since: run.started };
 }
 
-function review(run) {
+function review(run, only) {
   const a = run.approval;
   if (!a || a.kind !== "final") return null;
   const warns = [], c = a.checks || {}, t = a.tests || {};
+  if (run.stale && run.stale.length) warns.push("Your folder changed since these agents started: " + run.stale.slice(0, 6).join(", ") + (run.stale.length > 6 ? " and more" : "") + ". Approving would be refused and nothing copied. Turn it down (under See everything), then give the task again.");
+  if (only && only.length) {
+    const globRe = require("./trail").globRe;
+    const out = (a.files || []).map((f) => String(f.file).replace(/\\/g, "/")).filter((f) => !only.some((g) => globRe(g).test(f)));
+    if (out.length) warns.push("They changed files outside the list you gave: " + out.slice(0, 6).join(", ") + (out.length > 6 ? " and more" : "") + ".");
+  }
   if (c.yours && c.yours.status === "fail") warns.push("They changed your tests, and your tests as they were fail on this work.");
   else if (c.yours && c.yours.status !== "pass") warns.push("They changed your tests, and your own version could not be run.");
   if (!t.ran) warns.push("Not tested: nothing was run to check this work.");
@@ -118,6 +124,7 @@ function said(r) {
 
 function columns(src) {
   const meta = src.meta || {}, now = src.now || Date.now();
+  const planBy = Object.fromEntries((((src.plan || {}).items) || []).map((p) => [p.id, p.contract || {}]));
   const out = Object.fromEntries(COLUMNS.map(([id]) => [id, []]));
   const runs = [...(src.runs || [])].sort((a, b) => (b.started || Infinity) - (a.started || Infinity) || 0);
   const claims = (src.claims || []).filter((c) => c.role === "build");
@@ -129,7 +136,7 @@ function columns(src) {
       const kept = mine.find((r) => r.status === "deployed");
       return out.done.push(kept && cost(kept) ? { ...card, cost: cost(kept) } : card);
     }
-    if (waiting) { const look = review(waiting); return out.waiting.push({ ...card, run: waiting.id, note: look ? "the agents are finished and want your answer" : "the agents need a word with you", ...(look ? { review: look } : {}) }); }
+    if (waiting) { const look = review(waiting, ((meta[card.id] || {}).onlyFiles || []).length ? meta[card.id].onlyFiles : (planBy[card.id] || {}).files); return out.waiting.push({ ...card, run: waiting.id, note: look ? "the agents are finished and want your answer" : "the agents need a word with you", ...(look ? { review: look } : {}) }); }
     if (working) return out.doing.push({ ...card, run: working.id, progress: progress(working) });
     const failed = mine.length ? failure(mine[0]) : "";
     const why = holdReason(mine, meta[card.id]);
@@ -166,6 +173,8 @@ function columns(src) {
     const who = live ? live.solo || "the agents" : holder === "swarm" ? "the agents" : holder || "";
     return {
       ...c, who, priority: m.priority || "medium", ...(m.due ? { due: m.due, late: m.due < today(now) } : {}),
+      ...(planBy[c.id] && (planBy[c.id].acceptance || []).length ? { doneWhen: planBy[c.id].acceptance, onlyFiles: planBy[c.id].files || [], fromPlan: true }
+        : { ...((m.doneWhen || []).length ? { doneWhen: m.doneWhen } : {}), ...((m.onlyFiles || []).length ? { onlyFiles: m.onlyFiles } : {}) }),
       ...(texts[c.id] ? { text: texts[c.id] } : {}), ...(m.seen ? { age: ago(Math.max(0, now - m.seen)) } : {}),
       ...((m.notes || []).length ? { notes: m.notes.length, noteList: m.notes.slice(-30) } : {}),
       history: mine.slice(0, 6).map((r) => ({ run: r.id, status: r.status, at: r.started || 0, text: said(r) })),

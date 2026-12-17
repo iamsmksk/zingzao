@@ -101,3 +101,33 @@ test("the details of a task come with its card", () => {
   const c = cardOf({ beads: [{ id: "t-1", title: "L", text: "Use the existing blue.", status: "open", holder: "", blockedBy: [] }], now: NOW });
   assert.strictEqual(c.text, "Use the existing blue.");
 });
+
+test("a plan item shows the done-when and files it already has, and a card shows the ones you wrote", () => {
+  const s = { now: NOW, plan: { items: [{ id: "SPC-0001", title: "web page", passes: false, closed: false, contract: { acceptance: ["page opens", "list shows"], files: ["index.html", "src/*.js"] } }] },
+    beads: [{ id: "t-1", title: "L", status: "open", holder: "", blockedBy: [] }], meta: { "t-1": { doneWhen: ["it works"], onlyFiles: ["a.js"] } } };
+  const p = cardOf(s, "SPC-0001"), b = cardOf(s, "t-1");
+  assert.deepStrictEqual([p.doneWhen, p.onlyFiles, p.fromPlan], [["page opens", "list shows"], ["index.html", "src/*.js"], true]);
+  assert.deepStrictEqual([b.doneWhen, b.onlyFiles, !!b.fromPlan], [["it works"], ["a.js"], false]);
+  assert.strictEqual(cardOf(one()).doneWhen, undefined);
+});
+
+test("the review warns about files the agents changed outside the list you gave", () => {
+  const approval = { kind: "final", review: "done", files: [{ file: "todo.js", change: "modified" }, { file: "docs/readme.md", change: "added" }, { file: "tests/a.test.js", change: "added" }], tests: { ran: true, output: "" }, checks: {} };
+  const waiting = { id: "r", ticket: "t-1", status: "waiting", started: 1, agents: [], approval };
+  const w = (meta) => cardOf(one({ runs: [waiting], meta })).review.warns.filter((x) => /outside/.test(x));
+  assert.strictEqual(w({}).length, 0);
+  const warned = w({ "t-1": { onlyFiles: ["todo.js", "tests/*.js"] } });
+  assert.strictEqual(warned.length, 1);
+  assert.match(warned[0], /docs\/readme\.md/);
+  assert.doesNotMatch(warned[0], /todo\.js|tests/);
+  assert.strictEqual(w({ "t-1": { onlyFiles: ["**"] } }).length, 0);
+});
+
+test("the review warns when your folder changed after the agents started, since approving would be refused", () => {
+  const approval = { kind: "final", review: "done", files: [{ file: "todo.js", change: "modified" }], tests: { ran: true, output: "" }, checks: {} };
+  const w = (stale) => cardOf(one({ runs: [{ id: "r", ticket: "t-1", status: "waiting", started: 1, agents: [], approval, stale }] })).review.warns.filter((x) => /changed since/.test(x));
+  assert.strictEqual(w([]).length, 0);
+  const got = w(["todo.js", "index.html"]);
+  assert.strictEqual(got.length, 1);
+  assert.match(got[0], /todo\.js, index\.html/);
+});

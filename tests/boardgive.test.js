@@ -235,6 +235,12 @@ test("the notes on a card go to the agents with the task, before what was typed 
   assert.ok(swarm.withNote("g".repeat(5000), { cardNotes: "- x".repeat(500), note: "LAST" }).length <= 4000);
 });
 
+test("what the card says is done and allowed goes in the goal, before the notes and the typed note", () => {
+  const g = swarm.withNote("Do this task: Login", { cardSpec: "It is done when:\n- it works\nOnly change these files: a.js", cardNotes: "Notes on this task: x", note: "LAST" });
+  assert.match(g, /Do this task: Login[\s\S]*It is done when:[\s\S]*Only change these files: a\.js[\s\S]*Notes on this task[\s\S]*LAST$/);
+  assert.ok(swarm.withNote("g".repeat(5000), { cardSpec: "s".repeat(3000), cardNotes: "n".repeat(3000), note: "LAST" }).length <= 4000);
+});
+
 test("the queue does not hand out a task that is on hold or parked", () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "qhold-"));
   const cm = require("../extension/cardmeta");
@@ -258,4 +264,37 @@ test("a note written on a card reaches the agents in the goal of the run", opts,
   let goal = "";
   for (let i = 0; i < 200 && !goal; i++) { goal = swarm.read(d, s.id).goal; if (!goal) await new Promise((x) => setTimeout(x, 200)); }
   assert.match(goal, /Keep it the same blue as the logo[\s\S]*go small$/);
+});
+
+// ---- 0.53.0: two tasks at once, only when you allow it
+async function waitFor(d, id, want, ms = 120000) {
+  for (let t = 0; t < ms; t += 300) {
+    const r = swarm.read(d, id);
+    if (want.includes(r.status)) return r;
+    await new Promise((x) => setTimeout(x, 300));
+  }
+  assert.fail("run " + id + " never reached " + want.join("/") + ": " + swarm.read(d, id).status);
+}
+test("two tasks run at once only when allowed, and the second one cannot be approved over the first one's changes", opts, async () => {
+  const d = path.join(tmp(), "p");
+  await demo.create(d);
+  const a = trail.add(d, { kind: "bug", title: "there is no way to clear ticked todos", text: "Add clearDone, with a test.", by: "you" }).id;
+  const b = trail.add(d, { kind: "bug", title: "the heading is dull", text: "Change the heading.", by: "you" }).id;
+  const first = swarm.give(d, a, "practice", env, { quick: true, maxParallel: 2 });
+  assert.throws(() => swarm.give(d, b, "practice", env, { quick: true }), /already running/);
+  assert.throws(() => swarm.give(d, b, "practice", env, { quick: true, maxParallel: 1 }), /already running/);
+  const second = swarm.give(d, b, "practice", env, { quick: true, maxParallel: 2 });
+  const third = trail.add(d, { kind: "bug", title: "a third thing", text: "x", by: "you" }).id;
+  assert.throws(() => swarm.give(d, third, "practice", env, { quick: true, maxParallel: 2 }), /Two swarms are already running/);
+  const ra = await waitFor(d, first.id, ["waiting"]), rb = await waitFor(d, second.id, ["waiting"]);
+  assert.deepStrictEqual([ra.stale, rb.stale], [[], []]);
+  swarm.decide(d, first.id, "approve", "", env);
+  await waitFor(d, first.id, ["deployed"]);
+  const after = swarm.read(d, second.id);
+  assert.ok(after.stale.length > 0, "the second run should know the folder changed under it");
+  assert.ok(after.stale.every((f) => typeof f === "string"));
+  swarm.decide(d, second.id, "approve", "", env);
+  const end = await waitFor(d, second.id, ["failed", "deployed", "gave-up"]);
+  assert.strictEqual(end.status, "failed");
+  assert.match(end.error, /was changed in your folder/);
 });

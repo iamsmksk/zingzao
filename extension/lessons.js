@@ -62,6 +62,7 @@ function writeRules(root, j) {
 
 function note(root, text, meta = {}) {
   text = String(text || "").trim();
+  if (/^Line-by-line review comments/.test(text)) return null; // comments about particular lines are not a habit to turn into a rule
   const mark = /^remember\s*[:\-–]\s*/i.exec(text);
   const explicit = !!mark;
   if (mark) text = text.slice(mark[0].length);
