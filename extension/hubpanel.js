@@ -6,6 +6,7 @@ const hub = require("./hub");
 const suggest = require("./whereto");
 const beads = require("./beads");
 const queue = require("./queue");
+const recur = require("./recur");
 const lessons = require("./lessons");
 const improve = require("./improve");
 const kanban = require("./kanban");
@@ -571,6 +572,15 @@ function bdDrawer() {
   const modelSel = el("select", {}, ...[["", "The usual (see the model settings)"], ["haiku", "Haiku (quickest, uses least)"], ["sonnet", "Sonnet"], ["opus", "Opus (thinks hardest, uses most)"]].map(([v, t]) => el("option", { value: v, textContent: t })));
   modelSel.value = x.model || "";
   modelSel.onchange = () => send({ type: "c-set", id: x.id, model: modelSel.value });
+  const repSel = el("select", {}, ...[["", "Never (the usual)"], ["1", "Every day"], ["2", "Every 2 days"], ["7", "Every week"], ["14", "Every 2 weeks"], ["30", "Every 30 days"]].map(([v, t]) => el("option", { value: v, textContent: t })));
+  if (x.repeatEvery && ![...repSel.options].some((o) => o.value === String(x.repeatEvery))) repSel.append(el("option", { value: String(x.repeatEvery), textContent: "Every " + x.repeatEvery + " days" }));
+  repSel.value = x.repeatEvery ? String(x.repeatEvery) : "";
+  repSel.onchange = () => send({ type: "c-set", id: x.id, repeatEvery: repSel.value });
+  const repAgent = el("select", {}, el("option", { value: "", textContent: "The usual team" }), ...(bdata.agents || []).map((n) => el("option", { value: n, textContent: "Only my agent: " + n })));
+  repAgent.value = x.repeatAgent || "";
+  repAgent.onchange = () => send({ type: "c-set", id: x.id, repeatAgent: repAgent.value });
+  const repAuto = el("input", { type: "checkbox", checked: !!x.repeatAuto });
+  repAuto.onchange = () => send({ type: "c-set", id: x.id, repeatAuto: repAuto.checked });
   const roundsSel = el("select", {}, ...[["", "The usual: 2 rounds"], ["1", "1 round"], ["3", "3 rounds"], ["4", "4 rounds"], ["5", "5 rounds"], ["6", "6 rounds (the most)"]].map(([v, t]) => el("option", { value: v, textContent: t })));
   roundsSel.value = x.rounds && x.rounds !== 2 ? String(x.rounds) : "";
   roundsSel.onchange = () => send({ type: "c-set", id: x.id, rounds: roundsSel.value });
@@ -600,6 +610,10 @@ function bdDrawer() {
     el("b", { textContent: "Claude model for this task" }), modelSel,
     el("b", { textContent: "How many rounds to keep trying" }), roundsSel,
     el("small", { textContent: "When the tests or the review say no, the agents fix it and check again, this many times. They stop sooner if a round changed nothing, so a stuck task does not burn more usage." }),
+    el("b", { textContent: "Repeat this task" }), repSel,
+    ...(x.repeatEvery ? [el("small", { textContent: "Next time it comes back: " + bdDate(x.repeatNext) + ", once it is done." }), el("b", { textContent: "Who does it" }), repAgent,
+      el("label", {}, repAuto, el("span", { textContent: " Start it by itself when it comes back" })),
+      el("small", { textContent: "Off by default. When on, the agents start it without you, only while ZingZao is open, with real Claude usage (the spending limits still stop it). What they make still waits for your approval." })] : [el("small", { textContent: "Off. When you pick a time, the task goes back to To do by itself after it is done." })]),
     el("b", { textContent: "Skill to use for this task" }), skillSel,
     el("small", { textContent: "Use these for a task that needs more thinking, or special know-how. Real agents only. This model beats the settings for each job." }),
     el("b", { textContent: "What happened so far" }),
@@ -1394,7 +1408,7 @@ function open(context, deps) {
   panel.zingGoto = (t) => { wantTab = t; panel.webview.postMessage({ kind: "goto", tab: t }); };
   const improveStates = () => Object.fromEntries(myagents.list(cwd).filter((a) => ["builder", "bugfixer"].includes(a.role)).map((a) => [a.name, { ...improve.status(cwd, a.name), history: improve.history(cwd, a.name).slice(0, 6) }]));
   const postSwarm = () => {
-    if (cwd) { try { swarm.settle(cwd); if (vscode.workspace.isTrusted !== false) queue.tick(cwd, queue.deps(home)); } catch (_) {} }
+    if (cwd) { try { swarm.settle(cwd); if (vscode.workspace.isTrusted !== false) { queue.tick(cwd, queue.deps(home)); recur.tick(cwd, recur.deps(home)); } } catch (_) {} }
     const now = cwd ? JSON.stringify([queue.get(cwd), lessons.list(cwd), swarm.list(cwd).map((r) => [r.id, r.status, r.ticket, r.agents.map((a) => a.agent + a.status).join()])]) : "";
     if (now !== runsWere) { runsWere = now; postBoard(); }
     const demoPath = demo.defaultDir(home);
@@ -1522,7 +1536,7 @@ function open(context, deps) {
         return await load("");
       }
       if (m.type === "c-set" && cwd && typeof m.id === "string") {
-        try { cardmeta.set(cwd, m.id, { ...(typeof m.priority === "string" ? { priority: m.priority } : {}), ...(typeof m.due === "string" ? { due: m.due } : {}), ...(typeof m.doneWhen === "string" ? { doneWhen: m.doneWhen } : {}), ...(typeof m.onlyFiles === "string" ? { onlyFiles: m.onlyFiles } : {}), ...(typeof m.mustNot === "string" ? { mustNot: m.mustNot } : {}), ...(typeof m.stopWhen === "string" ? { stopWhen: m.stopWhen } : {}), ...(typeof m.model === "string" ? { model: m.model } : {}), ...(typeof m.rounds === "string" ? { rounds: m.rounds } : {}), ...(typeof m.skill === "string" ? { skill: m.skill } : {}) }); }
+        try { cardmeta.set(cwd, m.id, { ...(typeof m.priority === "string" ? { priority: m.priority } : {}), ...(typeof m.due === "string" ? { due: m.due } : {}), ...(typeof m.doneWhen === "string" ? { doneWhen: m.doneWhen } : {}), ...(typeof m.onlyFiles === "string" ? { onlyFiles: m.onlyFiles } : {}), ...(typeof m.mustNot === "string" ? { mustNot: m.mustNot } : {}), ...(typeof m.stopWhen === "string" ? { stopWhen: m.stopWhen } : {}), ...(typeof m.model === "string" ? { model: m.model } : {}), ...(typeof m.rounds === "string" ? { rounds: m.rounds } : {}), ...(typeof m.repeatEvery === "string" ? { repeatEvery: m.repeatEvery } : {}), ...(typeof m.repeatAgent === "string" ? { repeatAgent: m.repeatAgent } : {}), ...(typeof m.repeatAuto === "boolean" ? { repeatAuto: m.repeatAuto } : {}), ...(typeof m.skill === "string" ? { skill: m.skill } : {}) }); }
         catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
         return postBoard();
       }

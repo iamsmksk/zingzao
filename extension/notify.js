@@ -32,6 +32,7 @@ function start(vscode, context, home, openBoard) {
   const beat = () => {
     if (!fs.existsSync(path.join(root, ".zing", "swarm"))) return;
     try { if (vscode.workspace.isTrusted !== false) queue.tick(root, queue.deps(home)); } catch (_) {}
+    try { if (vscode.workspace.isTrusted !== false) require("./recur").tick(root, require("./recur").deps(home)); } catch (_) {}
     try { check(); } catch (_) {}
   };
   try { check(); } catch (_) {}
