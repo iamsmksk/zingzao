@@ -67,6 +67,7 @@ function start(root, goal, runner, env = {}, opts = {}) {
   if (flow) fs.writeFileSync(path.join(dir, "workflow.json"), JSON.stringify(flow, null, 1));
   if (opts.trial) fs.writeFileSync(path.join(dir, "trial"), "");
   if (["haiku", "sonnet", "opus"].includes(opts.cardModel)) fs.writeFileSync(path.join(dir, "card-model.txt"), opts.cardModel);
+  if (opts.cardDebate === true && !flow && !opts.solo && !opts.quick) fs.writeFileSync(path.join(dir, "debate"), "");
   if (Number.isInteger(opts.cardRounds) && opts.cardRounds >= 1 && opts.cardRounds <= 6) fs.writeFileSync(path.join(dir, "fix-rounds.txt"), String(opts.cardRounds));
   if (opts.cardSkill) fs.writeFileSync(path.join(dir, "card-skill.json"), JSON.stringify({ name: String(opts.cardSkill.name).slice(0, 80), path: String(opts.cardSkill.path) }));
   if (opts.quick && !flow && !opts.solo) fs.writeFileSync(path.join(dir, "quick"), "");
@@ -178,6 +179,7 @@ function give(root, ticket, runner, env = {}, opts = {}) {
   const pinned = require("./cardmeta").get(root, ticket);
   if (pinned.model) opts.cardModel = pinned.model;
   if (pinned.rounds) opts.cardRounds = pinned.rounds;
+  if (pinned.debate) opts.cardDebate = true;
   if (pinned.skill) {
     const found = require("./hub").listSkills(opts.home || os.homedir(), root).find((x) => x.name === pinned.skill);
     if (!found || !found.file) throw new Error("The skill " + pinned.skill + " pinned to this task is not installed on this computer. Pick another one in the task's details, or clear it.");

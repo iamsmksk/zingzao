@@ -21,7 +21,7 @@ function writeAll(root, d) {
   fs.writeFileSync(fileOf(root), JSON.stringify(d, null, 1));
 }
 const check = (id) => { if (typeof id !== "string" || !ID.test(id) || id === "__proto__") throw new Error("That is not a task id."); return id; };
-const blank = () => ({ priority: "", due: "", seen: 0, notes: [], hold: false, resetAt: 0, doneWhen: [], onlyFiles: [], model: "", rounds: 0, repeatEvery: 0, repeatNext: "", repeatAuto: false, repeatAgent: "", repeatPending: "", skill: "", mustNot: [], stopWhen: [], snooze: "" });
+const blank = () => ({ priority: "", due: "", seen: 0, notes: [], hold: false, resetAt: 0, doneWhen: [], onlyFiles: [], model: "", rounds: 0, debate: false, repeatEvery: 0, repeatNext: "", repeatAuto: false, repeatAgent: "", repeatPending: "", skill: "", mustNot: [], stopWhen: [], snooze: "" });
 const own = (d, id) => (Object.prototype.hasOwnProperty.call(d.cards, id) ? d.cards[id] : null);
 const shape = (c) => ({ ...blank(), ...(c || {}), notes: Array.isArray(c && c.notes) ? c.notes : [], doneWhen: Array.isArray(c && c.doneWhen) ? c.doneWhen : [], onlyFiles: Array.isArray(c && c.onlyFiles) ? c.onlyFiles : [] });
 
@@ -82,6 +82,7 @@ function set(root, id, fields, now = Date.now()) {
     if (fields.mustNot !== undefined) c.mustNot = cleanMustNot(fields.mustNot);
     if (fields.stopWhen !== undefined) c.stopWhen = cleanStopWhen(fields.stopWhen);
     if (fields.model !== undefined) c.model = fields.model;
+    if (fields.debate !== undefined) c.debate = fields.debate === true;
     if (fields.repeatEvery !== undefined) {
       const n = fields.repeatEvery === "" ? 0 : Number(fields.repeatEvery);
       if (!n) Object.assign(c, { repeatEvery: 0, repeatNext: "", repeatAuto: false, repeatAgent: "", repeatPending: "" });

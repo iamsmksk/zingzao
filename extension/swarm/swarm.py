@@ -37,6 +37,7 @@ import calm
 import locked
 import rounds
 import guards
+import debate
 import budget
 import look
 import rolemodel
@@ -67,6 +68,13 @@ class Task(BaseModel):
 class Plan(BaseModel):
     summary: str = Field(min_length=1, max_length=600)
     tasks: List[Task] = Field(min_length=1, max_length=8)
+
+
+class Rebuttal(BaseModel):
+    agree: List[str] = Field(default_factory=list, max_length=4)
+    disagree: List[str] = Field(default_factory=list, max_length=4)
+    files: List[str] = Field(default_factory=list, max_length=6)
+    revised: str = Field(min_length=1, max_length=900)
 
 
 class Review(BaseModel):
@@ -285,6 +293,7 @@ class State(TypedDict, total=False):
     problem: str
     fixes: int
     stalled: bool
+    debate: str
     review: dict
     outcome: str
 
@@ -339,6 +348,7 @@ class Ctx:
         pin = self.dir / "card-model.txt"
         self.card_model = pin.read_text(encoding="utf-8").strip() if pin.is_file() else None
         self.max_fixes = rounds.limit(self.dir, MAX_FIXES)
+        self.debate = (self.dir / "debate").is_file()
         self.budget = budget.cap(os.environ)
         events = self.dir / "events.jsonl"
         self.spent = budget.spent_in(events.read_text(encoding="utf-8").splitlines()) if events.is_file() else 0.0
@@ -704,6 +714,8 @@ class PracticeRunner:
 
     def ask(self, ctx: Ctx, agent: str, prompt: str, write: bool) -> str:
         ctx.add_cost(agent, float(os.environ.get("ZING_SWARM_PRACTICE_COST") or 0))  # lets tests stand in for money
+        if agent.startswith("brainstorm-debate-"):
+            return json.dumps({"agree": ["Practice: the simplest idea is enough."], "disagree": ["Practice: the risks idea adds more than the task needs."], "files": ["todo.js"], "revised": "Practice: do the simplest change, and add the one test the risks idea asked for."})
         fail = json.loads(os.environ.get("ZING_SWARM_FAIL") or "null")
         if fail and fail["agent"] == agent:
             count = ctx.dir / "failed-times"
@@ -890,10 +902,23 @@ def build_graph(ctx: Ctx, runner):
             return idea, {"ideas": [title + ":\n" + idea]}
         return agent_step(agent, title, go)
 
+    def debater(state):
+        """Optional: the brainstormers answer each other (anonymously) before the planner decides."""
+        def go():
+            ideas = state["ideas"]
+            if not debate.worth(ideas):
+                return "Nothing to debate.", {"debate": ""}
+            with ThreadPoolExecutor(max_workers=len(ideas)) as pool:
+                jobs = [pool.submit(ask_typed, "brainstorm-debate-" + debate.LABELS[i], Rebuttal, debate.prompt(i, ideas, state["goal"])) for i in range(len(ideas))]
+                results = [j.result().model_dump() for j in jobs]
+            text = debate.digest(results)
+            return text, {"debate": text}
+        return agent_step("brainstorm-debate", "Brainstormers answer each other", go)
+
     def planner(state):
         ctx.keep_point("planner", state)
         def go():
-            plan = ask_typed("planner", Plan, "You are the planning agent. Goal:\n" + state["goal"] + "\n\nIdeas from three brainstormers:\n\n" + "\n\n".join(state["ideas"]) + "\n\nLook at the project in the current folder, then reply with ONLY a JSON object matching this JSON Schema, with few, small tasks:\n" + json.dumps(Plan.model_json_schema()))
+            plan = ask_typed("planner", Plan, "You are the planning agent. Goal:\n" + state["goal"] + "\n\nIdeas from three brainstormers:\n\n" + "\n\n".join(state["ideas"]) + (("\n\n" + state["debate"] + debate.NOTE) if state.get("debate") else "") + "\n\nLook at the project in the current folder, then reply with ONLY a JSON object matching this JSON Schema, with few, small tasks:\n" + json.dumps(Plan.model_json_schema()))
             return plan.summary + "\n" + "\n".join("- " + t.title for t in plan.tasks), {"plan": plan.model_dump()}
         return agent_step("planner", "Planner", go)
 
@@ -1127,7 +1152,12 @@ def build_graph(ctx: Ctx, runner):
         g.add_edge("quickstart", "builder")
     else:
         g.add_conditional_edges(START, fan_out, ["brainstorm"])
-    g.add_edge("brainstorm", "planner")
+    if ctx.debate:
+        g.add_node("debate", debater)
+        g.add_edge("brainstorm", "debate")
+        g.add_edge("debate", "planner")
+    else:
+        g.add_edge("brainstorm", "planner")
     g.add_edge("planner", "builder")
     g.add_conditional_edges("builder", or_help, ["tester", "help"])
     g.add_conditional_edges("bugfixer", or_help, ["tester", "help"])

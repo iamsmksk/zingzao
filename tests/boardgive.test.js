@@ -430,3 +430,29 @@ test("a run that changes the test guarding a rule is flagged next to Approve", {
   swarm.decide(d, one.id, "reject", "", env);
   await waitFor(d, one.id, ["rejected"]);
 });
+
+// ---- 0.66.0: the brainstormers answer each other
+test("with the debate switched on the brainstormers answer each other, and the planner hears it", { skip: (!swarm.ready() && "LangGraph is not set up") || (process.platform !== "win32" && "the sandbox is Windows only"), timeout: 300000 }, async () => {
+  const d = path.join(tmp(), "p");
+  await demo.create(d);
+  const a = trail.add(d, { kind: "bug", title: "no clear", text: "Add clearDone, with a test.", by: "you" }).id;
+  const b = trail.add(d, { kind: "bug", title: "no clear either", text: "Add clearDone, with a test.", by: "you" }).id;
+  require("../extension/cardmeta").set(d, a, { debate: true });
+  const one = swarm.give(d, a, "practice", env, {});
+  assert.ok(fs.existsSync(path.join(d, ".zing", "swarm", one.id, "debate")));
+  const r = await waitFor(d, one.id, ["waiting"]);
+  assert.ok(r.agents.some((x) => x.agent === "brainstorm-debate" && x.status === "done"), r.agents.map((x) => x.agent + ":" + x.status).join());
+  const prompts = fs.readdirSync(path.join(d, ".zing", "swarm", one.id, "prompts")).map((f) => fs.readFileSync(path.join(d, ".zing", "swarm", one.id, "prompts", f), "utf8"));
+  assert.strictEqual(prompts.filter((p) => /Idea A/.test(p) && /files you really opened/.test(p)).length, 3);
+  const planner = prompts.find((p) => /You are the planning agent/.test(p));
+  assert.match(planner, /answered each other/);
+  assert.match(planner, /where they disagreed and which side you took/);
+  swarm.decide(d, one.id, "reject", "", env);
+  await waitFor(d, one.id, ["rejected"]);
+  swarm.settle(d);
+  const two = swarm.give(d, b, "practice", env, {});
+  assert.ok(!fs.existsSync(path.join(d, ".zing", "swarm", two.id, "debate")), "off unless the card asks");
+  await waitFor(d, two.id, ["waiting"]);
+  swarm.decide(d, two.id, "reject", "", env);
+  await waitFor(d, two.id, ["rejected"]);
+});

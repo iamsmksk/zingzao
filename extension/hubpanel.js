@@ -581,6 +581,8 @@ function bdDrawer() {
   repAgent.onchange = () => send({ type: "c-set", id: x.id, repeatAgent: repAgent.value });
   const repAuto = el("input", { type: "checkbox", checked: !!x.repeatAuto });
   repAuto.onchange = () => send({ type: "c-set", id: x.id, repeatAuto: repAuto.checked });
+  const debateBox = el("input", { type: "checkbox", checked: !!x.debate });
+  debateBox.onchange = () => send({ type: "c-set", id: x.id, debate: debateBox.checked });
   const roundsSel = el("select", {}, ...[["", "The usual: 2 rounds"], ["1", "1 round"], ["3", "3 rounds"], ["4", "4 rounds"], ["5", "5 rounds"], ["6", "6 rounds (the most)"]].map(([v, t]) => el("option", { value: v, textContent: t })));
   roundsSel.value = x.rounds && x.rounds !== 2 ? String(x.rounds) : "";
   roundsSel.onchange = () => send({ type: "c-set", id: x.id, rounds: roundsSel.value });
@@ -610,6 +612,9 @@ function bdDrawer() {
     el("b", { textContent: "Claude model for this task" }), modelSel,
     el("b", { textContent: "How many rounds to keep trying" }), roundsSel,
     el("small", { textContent: "When the tests or the review say no, the agents fix it and check again, this many times. They stop sooner if a round changed nothing, so a stuck task does not burn more usage." }),
+    el("b", { textContent: "Let the brainstormers debate" }),
+    el("label", {}, debateBox, el("span", { textContent: " The three brainstormers answer each other before the plan is made" })),
+    el("small", { textContent: "Off by default. Adds three Claude calls and shows in the plan where they disagreed. Full team only (not the short team, one agent or a workflow)." }),
     el("b", { textContent: "Repeat this task" }), repSel,
     ...(x.repeatEvery ? [el("small", { textContent: "Next time it comes back: " + bdDate(x.repeatNext) + ", once it is done." }), el("b", { textContent: "Who does it" }), repAgent,
       el("label", {}, repAuto, el("span", { textContent: " Start it by itself when it comes back" })),
@@ -1536,7 +1541,7 @@ function open(context, deps) {
         return await load("");
       }
       if (m.type === "c-set" && cwd && typeof m.id === "string") {
-        try { cardmeta.set(cwd, m.id, { ...(typeof m.priority === "string" ? { priority: m.priority } : {}), ...(typeof m.due === "string" ? { due: m.due } : {}), ...(typeof m.doneWhen === "string" ? { doneWhen: m.doneWhen } : {}), ...(typeof m.onlyFiles === "string" ? { onlyFiles: m.onlyFiles } : {}), ...(typeof m.mustNot === "string" ? { mustNot: m.mustNot } : {}), ...(typeof m.stopWhen === "string" ? { stopWhen: m.stopWhen } : {}), ...(typeof m.model === "string" ? { model: m.model } : {}), ...(typeof m.rounds === "string" ? { rounds: m.rounds } : {}), ...(typeof m.repeatEvery === "string" ? { repeatEvery: m.repeatEvery } : {}), ...(typeof m.repeatAgent === "string" ? { repeatAgent: m.repeatAgent } : {}), ...(typeof m.repeatAuto === "boolean" ? { repeatAuto: m.repeatAuto } : {}), ...(typeof m.skill === "string" ? { skill: m.skill } : {}) }); }
+        try { cardmeta.set(cwd, m.id, { ...(typeof m.priority === "string" ? { priority: m.priority } : {}), ...(typeof m.due === "string" ? { due: m.due } : {}), ...(typeof m.doneWhen === "string" ? { doneWhen: m.doneWhen } : {}), ...(typeof m.onlyFiles === "string" ? { onlyFiles: m.onlyFiles } : {}), ...(typeof m.mustNot === "string" ? { mustNot: m.mustNot } : {}), ...(typeof m.stopWhen === "string" ? { stopWhen: m.stopWhen } : {}), ...(typeof m.model === "string" ? { model: m.model } : {}), ...(typeof m.rounds === "string" ? { rounds: m.rounds } : {}), ...(typeof m.repeatEvery === "string" ? { repeatEvery: m.repeatEvery } : {}), ...(typeof m.repeatAgent === "string" ? { repeatAgent: m.repeatAgent } : {}), ...(typeof m.repeatAuto === "boolean" ? { repeatAuto: m.repeatAuto } : {}), ...(typeof m.debate === "boolean" ? { debate: m.debate } : {}), ...(typeof m.skill === "string" ? { skill: m.skill } : {}) }); }
         catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
         return postBoard();
       }
