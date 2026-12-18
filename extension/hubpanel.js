@@ -1520,24 +1520,24 @@ function open(context, deps) {
         const b = { ...(settings().budget || {}) };
         if (m.value.trim() === "") delete b[m.key]; else b[m.key] = Math.round(n * 100) / 100;
         fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
-        fs.writeFileSync(settingsFile, JSON.stringify({ ...settings(), budget: b }, null, 1));
+        require("./safewrite").writeFile(settingsFile, JSON.stringify({ ...settings(), budget: b }, null, 1));
         return postBoard();
       }
       if (m.type === "b-role" && ["planning", "building", "testing", "reviewing"].includes(m.role) && ["", "haiku", "sonnet", "opus"].includes(m.model)) {
         const roles = { ...(settings().roleModels || {}) };
         if (m.model) roles[m.role] = m.model; else delete roles[m.role];
         fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
-        fs.writeFileSync(settingsFile, JSON.stringify({ ...settings(), roleModels: roles }, null, 1));
+        require("./safewrite").writeFile(settingsFile, JSON.stringify({ ...settings(), roleModels: roles }, null, 1));
         return postBoard();
       }
       if (m.type === "b-setting" && m.key === "parallel" && (m.value === 1 || m.value === 2)) {
         fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
-        fs.writeFileSync(settingsFile, JSON.stringify({ ...settings(), parallel: m.value }, null, 1));
+        require("./safewrite").writeFile(settingsFile, JSON.stringify({ ...settings(), parallel: m.value }, null, 1));
         return postBoard();
       }
       if (m.type === "b-setting" && ["waitWhenBusy", "testsOneAtATime"].includes(m.key)) {
         fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
-        fs.writeFileSync(settingsFile, JSON.stringify({ ...settings(), [m.key]: m.value === true }, null, 1));
+        require("./safewrite").writeFile(settingsFile, JSON.stringify({ ...settings(), [m.key]: m.value === true }, null, 1));
         return postBoard();
       }
       if (m.type === "b-setup" && cwd) {

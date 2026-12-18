@@ -31,7 +31,7 @@ function pair(r, oldText, newText) {
 }
 
 // ---- state kept on disk so the screen can follow along and a closed window loses nothing
-const write = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(data, null, 1)); };
+const write = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); require("./safewrite").writeFile(file, JSON.stringify(data, null, 1)); };
 function status(root, name) {
   let s; try { s = JSON.parse(fs.readFileSync(stateFile(root, name), "utf8")); } catch (_) { return { phase: "idle" }; }
   // The window was closed in the middle of it.

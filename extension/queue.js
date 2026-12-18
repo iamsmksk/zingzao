@@ -16,7 +16,7 @@ function save(root, q) {
   const dir = path.dirname(fileOf(root));
   fs.mkdirSync(dir, { recursive: true });
   if (!fs.existsSync(path.join(dir, ".gitignore"))) fs.writeFileSync(path.join(dir, ".gitignore"), "*\n");
-  fs.writeFileSync(fileOf(root), JSON.stringify(q, null, 1));
+  require("./safewrite").writeFile(fileOf(root), JSON.stringify(q, null, 1));
 }
 function set(root, ids, runner) {
   save(root, { runner, items: [...new Set(ids.map(String))].slice(0, 20), current: "", ticket: "", paused: "" });

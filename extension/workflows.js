@@ -68,7 +68,7 @@ function save(root, input, opts = {}) {
   const wf = validate(input), file = fileOf(root, wf.name);
   if (fs.existsSync(file) && !opts.replace) throw new Error("You already have a workflow called " + wf.name + ". Pick another name.");
   fs.mkdirSync(dirOf(root), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(wf, null, 2) + "\n");
+  require("./safewrite").writeFile(file, JSON.stringify(wf, null, 2) + "\n");
   return wf;
 }
 

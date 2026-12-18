@@ -37,7 +37,7 @@ function record(root, event, date = today()) {
   const events = load(root);
   events.push({ date, ...event });
   fs.mkdirSync(path.dirname(files(root).memory), { recursive: true });
-  fs.writeFileSync(files(root).memory, JSON.stringify({ events: events.slice(-2000) }, null, 1));
+  require("./safewrite").writeFile(files(root).memory, JSON.stringify({ events: events.slice(-2000) }, null, 1));
   if (event.type === "watched" && !rows(root).some((r) => r.cells[0] === event.item)) {
     writeRow(root, null, [event.item, event.pattern || "-", "watched the tutor solve it", date, addDays(date, 1), 1, "open"]);
   }

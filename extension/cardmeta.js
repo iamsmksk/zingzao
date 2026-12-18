@@ -18,7 +18,7 @@ function writeAll(root, d) {
   const dir = path.dirname(fileOf(root));
   fs.mkdirSync(dir, { recursive: true });
   if (!fs.existsSync(path.join(dir, ".gitignore"))) fs.writeFileSync(path.join(dir, ".gitignore"), "*\n");
-  fs.writeFileSync(fileOf(root), JSON.stringify(d, null, 1));
+  require("./safewrite").writeFile(fileOf(root), JSON.stringify(d, null, 1));
 }
 const check = (id) => { if (typeof id !== "string" || !ID.test(id) || id === "__proto__") throw new Error("That is not a task id."); return id; };
 const blank = () => ({ priority: "", due: "", seen: 0, notes: [], hold: false, resetAt: 0, doneWhen: [], onlyFiles: [], model: "", rounds: 0, debate: false, repeatEvery: 0, repeatNext: "", repeatAuto: false, repeatAgent: "", repeatPending: "", skill: "", mustNot: [], stopWhen: [], snooze: "" });

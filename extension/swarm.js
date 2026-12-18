@@ -231,7 +231,7 @@ function settleBead(root, run, file, t) {
     const stillOn = list(root).some((x) => x.id !== run && x.ticket === t.id && (x.active || x.status === "deployed"));
     if (b && !stillOn && b.status === "in_progress" && b.holder === "swarm") beads.unclaim(root, t.id, "swarm");
   } else return false;
-  fs.writeFileSync(file, JSON.stringify({ id: t.id, settled: outcome }));
+  require("./safewrite").writeFile(file, JSON.stringify({ id: t.id, settled: outcome }));
   return true;
 }
 
@@ -270,7 +270,7 @@ function settle(root) {
     } else continue;
     const stillOn = list(root).some((x) => x.id !== run && x.ticket === e.id && x.active);
     if (!stillOn && trail.claims(root).some((c) => c.target === e.id && c.role === "build" && c.by === "swarm")) trail.release(root, e.id, "swarm", "agent run " + run + ": " + outcome);
-    fs.writeFileSync(file, JSON.stringify({ id: t.id, settled: outcome }));
+    require("./safewrite").writeFile(file, JSON.stringify({ id: t.id, settled: outcome }));
     changed = true;
   }
   return changed;

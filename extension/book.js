@@ -20,7 +20,7 @@ function read(root) {
 
 function write(root, data) {
   fs.mkdirSync(folder(root), { recursive: true });
-  fs.writeFileSync(dataFile(root), JSON.stringify(data, null, 1));
+  require("./safewrite").writeFile(dataFile(root), JSON.stringify(data, null, 1));
 }
 
 const entry = (data, q) => (data.questions[q.item] ||= { title: q.title, methods: [], diagrams: [] });
