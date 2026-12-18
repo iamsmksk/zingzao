@@ -74,3 +74,25 @@ test("a start that fails is noted and does not stop the others or loop", () => {
   recur.tick(d, deps, day("2026-12-02"));
   assert.strictEqual(cm.get(d, "T-1").notes.filter((n) => /could not start/i.test(n.text)).length, 1);
 });
+
+test("the brake: after 3 tries in a row that did not work out, it stops starting by itself and says so", () => {
+  const d = tmp(), log = [];
+  cm.set(d, "T-1", { repeatEvery: 1, repeatAuto: true }, day("2026-12-01"));
+  const deps = { ...fake(new Set(["T-1"]), log), failStreak: () => 3 };
+  recur.tick(d, deps, day("2026-12-02"));            // comes back, waits to start
+  recur.tick(d, deps, day("2026-12-02"));            // would start: the brake holds
+  assert.ok(!log.some((l) => l.startsWith("give")), "it must not be started");
+  const c = cm.get(d, "T-1");
+  assert.strictEqual(c.repeatAuto, false);
+  assert.ok(c.repeatEvery === 1, "it still repeats");
+  assert.match(c.notes.map((n) => n.text).join(" "), /last 3 tries in a row did not work out/);
+});
+
+test("the brake does not hold when the streak is short", () => {
+  const d = tmp(), log = [];
+  cm.set(d, "T-1", { repeatEvery: 1, repeatAuto: true }, day("2026-12-01"));
+  const deps = { ...fake(new Set(["T-1"]), log), failStreak: () => 2 };
+  recur.tick(d, deps, day("2026-12-02")); recur.tick(d, deps, day("2026-12-02"));
+  assert.ok(log.some((l) => l.startsWith("give T-1")));
+  assert.strictEqual(cm.get(d, "T-1").repeatAuto, true);
+});

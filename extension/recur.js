@@ -3,6 +3,7 @@
 // the agents they chose are given it, one run at a time, and what they make still waits for the person's approval.
 // This only happens while ZingZao is open, and it stops at the spending limits like any other run.
 const cardmeta = require("./cardmeta");
+const STREAK = 3;
 
 function tick(root, deps, now = Date.now()) {
   const today = cardmeta.dayStr(now);
@@ -13,6 +14,12 @@ function tick(root, deps, now = Date.now()) {
     if (c.repeatPending) {                                    // it came back earlier and is waiting for its turn to start
       if (!c.repeatAuto || deps.busy(root) || deps.isClosed(root, id)) { if (!c.repeatAuto || deps.isClosed(root, id)) cardmeta.edit(root, id, (x) => { x.repeatPending = ""; }); continue; }
       cardmeta.edit(root, id, (x) => { x.repeatPending = ""; });
+      // The brake: a task whose last few runs all failed, gave up or were turned down is not started again by itself. It stays a repeating task.
+      if (deps.failStreak && deps.failStreak(root, id) >= STREAK) {
+        cardmeta.edit(root, id, (x) => { x.repeatAuto = false; });
+        cardmeta.addNote(root, id, "The last " + STREAK + " tries in a row did not work out, so \"start it by itself\" is switched off for this task. It still comes back to To do. Switch it on again when you have looked at why.", "swarm");
+        continue;
+      }
       try { deps.give(root, id, c.repeatAgent); }
       catch (e) { cardmeta.addNote(root, id, "The repeat could not start it: " + String(e.message).slice(0, 200), "swarm"); }
       continue;
@@ -34,6 +41,14 @@ function deps(home) {
       return !["open", ""].includes(trail.states(root)[id] || "");
     },
     reopen: (root, id) => { if (isBead(root, id)) beads.reopen(root, id, "you"); else trail.setStatus(root, id, "open", "it repeats and is due again", "you"); },
+    // How many of this task's most recent runs in a row did not work out (failed, gave up, or were turned down). A stopped or finished run ends the count.
+    failStreak: (root, id) => {
+      let n = 0;
+      for (const r of swarm.list(root).filter((x) => x.ticket === id).sort((a, b) => (b.started || 0) - (a.started || 0))) {
+        if (["failed", "gave-up", "rejected"].includes(r.status)) n++; else break;
+      }
+      return n;
+    },
     busy: (root) => { swarm.settle(root); return swarm.list(root).some((r) => ["starting", "running", "waiting"].includes(r.status)); },
     give: (root, id, agent) => {
       const t = isBead(root, id) ? beads.list(root).find((b) => b.id === id) : trail.get(root, id);
