@@ -13,7 +13,7 @@ You need Node, Git and Claude Code (signed in). Spec Kit also needs [uv](https:/
 
 ## What it installs
 
-Six plugin collections (superpowers, mattpocock-skills, claude-mem, gstack, agent-skills, foundry-research), Spec Kit, and a handful of single skills. `skills.json` lists each one with where it comes from and the version the original computer had.
+Six plugin collections (superpowers, mattpocock-skills, claude-mem, gstack, agent-skills, foundry-research), Spec Kit, and a handful of single skills, including the planner and parallel runners from am-will/swarms (they are fetched from that repository). `skills.json` lists each one with where it comes from and the version the original computer had.
 
 Anything already installed is skipped, and one failing step never stops the others. gstack needs one more step afterwards: in a Claude Code chat run `/gstack:gstack-setup`.
 
