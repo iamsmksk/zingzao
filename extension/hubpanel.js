@@ -360,14 +360,19 @@ function swTryPanel(run) {
   return box;
 }
 // What happened in a run, step by step, with the change after each round and what the tools did. Loaded only when opened.
-const swTl = {}, swTlOpen = {}, swTlDiff = {}, swTlAll = {};
+const swTl = {}, swTlOpen = {}, swTlDiff = {}, swTlAll = {}, swTlAsked = {};
 function swTimeline(run) {
   const box = el("details", {}, el("summary", { textContent: "Run timeline: what happened, step by step" }));
   box.open = !!swTlOpen[run.id];
-  box.ontoggle = () => { swTlOpen[run.id] = box.open; if (box.open) send({ type: "s-timeline", id: run.id }); };
+  // Only a real change by the person counts. A box that is drawn already open can fire its toggle event by itself, and answering that would
+  // ask again, redraw, and fire again without end, so the page would never hold still long enough to click.
+  box.ontoggle = () => { if (box.open === !!swTlOpen[run.id]) return; swTlOpen[run.id] = box.open; if (box.open) { swTlAsked[run.id] = true; send({ type: "s-timeline", id: run.id }); } };
   if (!box.open) return box;
   const items = swTl[run.id];
-  if (!items) return (box.append(el("small", { textContent: "Loading…" })), box);
+  if (!items) {
+    if (!swTlAsked[run.id]) { swTlAsked[run.id] = true; send({ type: "s-timeline", id: run.id }); }
+    return (box.append(el("small", { textContent: "Loading…" })), box);
+  }
   const quiet = !swTlAll[run.id];
   const shown = items.filter((x) => !quiet || !["call", "result"].includes(x.kind));
   box.append(el("small", { textContent: "Each step in order. The change after each round is saved, so you can see which round it went wrong in." }),
@@ -1345,8 +1350,8 @@ window.addEventListener("message", (e) => {
     if (tab === "board") draw();
     return;
   }
-  if (e.data.kind === "timeline") { swTl[e.data.id] = e.data.items; return tab === "swarm" ? draw() : undefined; }
-  if (e.data.kind === "snapshot") { swTlDiff[e.data.id + "/" + e.data.file] = e.data.text || "(empty)"; return tab === "swarm" ? draw() : undefined; }
+  if (e.data.kind === "timeline") { const j = JSON.stringify(e.data.items); if (swTl[e.data.id + "#"] === j) return; swTl[e.data.id + "#"] = j; swTl[e.data.id] = e.data.items; return tab === "swarm" ? draw() : undefined; }
+  if (e.data.kind === "snapshot") { const t = e.data.text || "(empty)"; if (swTlDiff[e.data.id + "/" + e.data.file] === t) return; swTlDiff[e.data.id + "/" + e.data.file] = t; return tab === "swarm" ? draw() : undefined; }
   if (e.data.kind === "swarm-told") { swTold = { key: e.data.key, text: e.data.text }; return draw(); }
   if (e.data.kind === "whatif-started") { swTry = { note: "", model: "", skill: "", adv: false }; swAgent = ""; swNew = false; swRun = e.data.run; return draw(); }
   if (e.data.kind === "goto") { tab = e.data.tab; swNew = false; swRun = e.data.run || ""; return draw(); }
