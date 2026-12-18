@@ -7,6 +7,7 @@ const suggest = require("./whereto");
 const beads = require("./beads");
 const queue = require("./queue");
 const recur = require("./recur");
+const VERSION = (() => { try { return require("./package.json").version; } catch (_) { return "?"; } })();
 const lessons = require("./lessons");
 const improve = require("./improve");
 const kanban = require("./kanban");
@@ -102,7 +103,7 @@ h3{font-size:14px;margin:22px 0 4px}
 .steprow.par{padding-left:26px;font-size:12px;opacity:.85}
 .steprow.par input{flex:none;min-width:0}
 </style></head><body>
-<header><h1>ZingZao agent hub</h1>
+<header><h1>ZingZao agent hub <small>v${VERSION}</small></h1>
 <div class="tabs" id="tabs"></div>
 <div class="bar"><input id="q" placeholder="Filter this list"><button id="search" title="Search claude-mem for this text">Search memory</button><button id="connect" title="Give Claude Code, Codex and Gemini a search tool for this project">Connect project search</button><button id="viewer">Open full claude-mem viewer</button><button id="refresh">Refresh</button><span class="who" id="agents"></span></div></header>
 <div id="list"></div>
@@ -1436,6 +1437,7 @@ function open(context, deps) {
     if (fresh.length) { try { cardmeta.touch(cwd, fresh); columns = make(); } catch (_) {} }
     return { columns, error };
   };
+  const tlAsked = new Map();
   const postBoard = () => {
     const m = { kind: "board", skills: skillNames(), snippets: snippets.list(home), folder: !!cwd, installed: beads.installed(), beads: beads.enabled(cwd), error: "", columns: [], settings: settings(), spentToday: cwd ? swarm.spentToday(cwd) : 0 };
     if (cwd) {
@@ -1465,7 +1467,13 @@ function open(context, deps) {
     try {
       if (wantTab) { panel.webview.postMessage({ kind: "goto", tab: wantTab }); wantTab = ""; }
       if (m.type === "s-poll") return postSwarm();
-      if (m.type === "s-timeline" && cwd && typeof m.id === "string") { panel.webview.postMessage({ kind: "timeline", id: m.id, items: swarm.timeline(cwd, m.id) }); return; }
+      // Asked again within a second for the same run: ignore it. A page that keeps asking can never lock the hub this way.
+      if (m.type === "s-timeline" && cwd && typeof m.id === "string") {
+        const k = cwd + "|" + m.id, nowMs = Date.now();
+        if (tlAsked.get(k) > nowMs - 1000) return;
+        tlAsked.set(k, nowMs);
+        panel.webview.postMessage({ kind: "timeline", id: m.id, items: swarm.timeline(cwd, m.id) }); return;
+      }
       if (m.type === "s-snapshot" && cwd && typeof m.id === "string" && typeof m.file === "string") {
         let text = ""; try { text = swarm.snapshotDiff(cwd, m.id, m.file); } catch (e) { text = e.message; }
         panel.webview.postMessage({ kind: "snapshot", id: m.id, file: m.file, text }); return;
