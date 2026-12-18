@@ -76,6 +76,48 @@
       "repo": "morluto/rea",
       "path": ".agents/skills/reverse-engineer-anything",
       "about": "Explains how a compiled app, package or website works without its source code (some tasks need the rea-agents npm tool, and Ghidra for native programs)"
+    },
+    {
+      "name": "swarm-planner",
+      "repo": "am-will/swarms",
+      "path": "skills/swarm-planner",
+      "about": "Plans a job as tasks that can run in parallel (type /swarm-planner)"
+    },
+    {
+      "name": "parallel-task",
+      "repo": "am-will/swarms",
+      "path": "skills/parallel-task",
+      "about": "Runs the tasks of a plan in parallel with sub-agents (type /parallel-task)"
+    },
+    {
+      "name": "parallel-task-spark",
+      "repo": "am-will/swarms",
+      "path": "skills/parallel-task-spark",
+      "about": "Parallel plan runner, Codex Spark flavour (type /parallel-task-spark; needs Codex)"
+    },
+    {
+      "name": "parallel-task-tmux",
+      "repo": "am-will/swarms",
+      "path": "skills/parallel-task-tmux",
+      "about": "Parallel plan runner with each worker in a live tmux pane (needs tmux and Codex)"
+    },
+    {
+      "name": "super-swarm",
+      "repo": "am-will/swarms",
+      "path": "skills/super-swarm",
+      "about": "Runs a big plan with many agents at once (type /super-swarm)"
+    },
+    {
+      "name": "super-swarm-spark",
+      "repo": "am-will/swarms",
+      "path": "skills/super-swarm-spark",
+      "about": "Super-swarm, Codex Spark flavour (needs Codex)"
+    },
+    {
+      "name": "co-design",
+      "repo": "am-will/swarms",
+      "path": "skills/co-design",
+      "about": "Routes design tasks to Claude for better front-end output (type /co-design)"
     }
   ]
 }
