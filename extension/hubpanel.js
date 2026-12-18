@@ -113,6 +113,12 @@ const TABS = [["swarm","Agent swarm"],["board","Board"],["harness","Harness"],["
 const $ = (id) => document.getElementById(id);
 const el = (tag, props, ...kids) => { const e = document.createElement(tag); Object.assign(e, props || {}); kids.forEach((k) => e.append(k)); return e; };
 const when = (ms) => ms ? new Date(Number(ms)).toLocaleString() : "";
+// A saved note or entry can become a Board task, or ride along as a note on a task that is already there (the agents read a task's notes).
+const toBoard = (r, title, text) => {
+  r.append(el("button", { textContent: "Make a task", title: "Put this on the Board as a new task. You can then give it to the agents.", onclick: () => send({ type: "x-task", title, text }) }),
+    el("button", { textContent: "Add to a task as a note", title: "Pick a task on the Board. The agents read its notes when they work on it.", onclick: () => send({ type: "x-note", text }) }));
+  return r;
+};
 const row = (title, sub, tag, label, act) => el("div", { className: "row" }, el("div", { className: "t" }, el("b", { textContent: title }), el("small", { textContent: sub || "" })), el("span", { className: "tag", textContent: tag || "" }), act ? el("button", { textContent: label, onclick: act }) : "");
 const send = (m) => vscode.postMessage(m);
 const NS = "http://www.w3.org/2000/svg";
@@ -285,7 +291,8 @@ function drawHarness(rows, keep) {
   w.specs.filter((x) => x.open && !x.implemented).forEach((x) => rows.push(row(x.id + "  " + x.title, "no implementation entry yet", "spec", "Mark done", mark(x, "done"))));
   w.followups.forEach((f) => { const r = giveTo(row(f.id + "  " + f.title, (f.due ? "due " + f.due + (f.overdue ? " OVERDUE" : "") : "no due date") + " · from " + f.from, "follow-up", "Mark done", mark(f, "done")), f.id); if (f.overdue) r.classList.add("bad"); rows.push(r); });
   w.bugs.forEach((b) => rows.push(giveTo(row(b.id + "  " + b.title, "open", "bug", "Mark fixed", mark(b, "fixed")), b.id)));
-  w.lookups.forEach((l) => rows.push(row(l.id + "  " + l.title, (l.refs || []).join(", "), "lookup", "Use in chat", () => ask("Look at lookup entry " + l.id + " first (node .zing/trail.js show " + l.id + ") before searching the code again."))));
+  w.lookups.forEach((l) => rows.push(toBoard(row(l.id + "  " + l.title, (l.refs || []).join(", "), "lookup", "Use in chat", () => ask("Look at lookup entry " + l.id + " first (node .zing/trail.js show " + l.id + ") before searching the code again.")), l.title, l.title + (l.text ? String.fromCharCode(10) + l.text : "") + " (trail entry " + l.id + ")")));
+  const wrapE = (e, r) => (["bug", "followup"].includes(e.kind) ? r : toBoard(r, e.title, e.title + (e.text ? String.fromCharCode(10) + e.text : "") + " (trail entry " + e.id + ")"));
   const sk = h.skills || { used: [], idle: [], never: 0 };
   rows.push(el("div", { className: "empty", textContent: "Skills seen in the trail: " + (sk.used.length ? sk.used.map((x) => x.name + " x" + x.uses).join(", ") : "none yet (agents log them with --ref skill:<name>)") + " · " + sk.never + " installed skills never referenced" + (sk.idle.length ? " · idle over 30 days: " + sk.idle.map((x) => x.name).join(", ") : "") }));
   const kindSel = el("select", {}, ...Object.entries(h.kinds).map(([k, name]) => el("option", { value: k, textContent: name })));
@@ -294,7 +301,7 @@ function drawHarness(rows, keep) {
   rows.push(el("div", { className: "bar" }, kindSel, title, text));
   rows.push(el("div", { className: "bar" }, refs, from, due, el("button", { textContent: "Add to trail", onclick: () => { if (title.value.trim()) send({ type: "h-add", kind: kindSel.value, title: title.value, text: text.value, refs: refs.value.split(",").map((x) => x.trim()).filter(Boolean), from: from.value.trim(), due: due.value.trim() }); } })));
   rows.push(el("div", { className: "bar" }, ...[["", "All"], ...Object.entries(h.kinds)].map(([k, name]) => el("button", { className: "chip" + (hkind === k ? " on" : ""), textContent: name + (k ? " (" + (h.counts[k] || 0) + ")" : " (" + h.total + ")"), onclick: () => { hkind = k; draw(); } }))));
-  h.entries.filter((e) => (!hkind || e.kind === hkind) && keep(e.id, e.title, e.text, e.by, e.kind, (e.refs || []).join(" "), (e.sources || []).join(" "))).slice(0, 120).forEach((e) => rows.push(row(e.id + "  " + e.title, new Date(e.ts).toLocaleString() + " · " + e.by + ((e.refs || []).length ? " · refs: " + e.refs.join(", ") : "") + ((e.sources || []).length ? " · sources: " + e.sources.join(" ") : "") + (e.verdict ? " · verdict: " + e.verdict : "") + (e.confidence ? " · confidence: " + e.confidence : "") + (e.rev ? " · rev " + e.rev : "") + (e.text ? " · " + e.text.slice(0, 140) : ""), e.kind + (h.states && h.states[e.id] ? " · " + h.states[e.id] : ""), "Use in chat", () => send({ type: "send", text: "Look at trail entry " + e.id + " first (run: node .zing/trail.js show " + e.id + ") and use it for this task." }))));
+  h.entries.filter((e) => (!hkind || e.kind === hkind) && keep(e.id, e.title, e.text, e.by, e.kind, (e.refs || []).join(" "), (e.sources || []).join(" "))).slice(0, 120).forEach((e) => rows.push(wrapE(e, row(e.id + "  " + e.title, new Date(e.ts).toLocaleString() + " · " + e.by + ((e.refs || []).length ? " · refs: " + e.refs.join(", ") : "") + ((e.sources || []).length ? " · sources: " + e.sources.join(" ") : "") + (e.verdict ? " · verdict: " + e.verdict : "") + (e.confidence ? " · confidence: " + e.confidence : "") + (e.rev ? " · rev " + e.rev : "") + (e.text ? " · " + e.text.slice(0, 140) : ""), e.kind + (h.states && h.states[e.id] ? " · " + h.states[e.id] : ""), "Use in chat", () => send({ type: "send", text: "Look at trail entry " + e.id + " first (run: node .zing/trail.js show " + e.id + ") and use it for this task." })))));
 }
 let swRev = { run: "", comments: [], open: "", draft: "", message: "" };
 let sw = null, swJson = "", swRun = "", swAgent = "", swGoal = "", swRunner = "claude", swNew = false, swNote = "";
@@ -1284,7 +1291,7 @@ function draw() {
     if (data.memory.loading) rows.push(el("div", { className: "empty", textContent: "Fetching your notes from claude-mem. The other tabs are ready." }));
     if (!data.memory.up) rows.push(el("div", { className: "empty", textContent: "claude-mem is not running. It starts with a Claude Code chat; then press Refresh." }));
     if (data.memory.found) rows.push(el("pre", { textContent: data.memory.found }));
-    data.memory.notes.filter((n) => keep(n.title, n.text)).forEach((n) => rows.push(row(n.title, n.text + " · " + when(n.when), n.type, "Use in chat", () => send({ type: "send", text: "Use this earlier note from claude-mem: " + n.title + " (observation #" + n.id + ")." }))));
+    data.memory.notes.filter((n) => keep(n.title, n.text)).forEach((n) => rows.push(toBoard(row(n.title, n.text + " · " + when(n.when), n.type, "Use in chat", () => send({ type: "send", text: "Use this earlier note from claude-mem: " + n.title + " (observation #" + n.id + ")." })), n.title, n.title + String.fromCharCode(10) + (n.text || "") + " (claude-mem note #" + n.id + ")")));
     data.memory.sessions.filter((s) => keep(s.title)).forEach((s) => rows.push(row(s.title, s.count + " notes · " + when(s.when), "session")));
   }
   if (tab === "skills") rows.push(el("div", { className: "empty", textContent: cline
@@ -1552,6 +1559,27 @@ function open(context, deps) {
         else return vscode.window.showInformationMessage("ZingZao: set up beads here, or set up the harness in the Harness tab first. One of them keeps the list.");
         if (made && Object.keys(extra).length) { try { cardmeta.set(cwd, made, extra); } catch (_) {} }
         panel.webview.postMessage({ kind: "board-added" });
+        return postBoard();
+      }
+      // A saved note or entry becomes a Board task, or a note on a task that is already there. The words are marked as possibly out of date.
+      if (m.type === "x-task" && cwd && typeof m.title === "string" && typeof m.text === "string") {
+        if (!beads.enabled(cwd) && !trail.config(cwd)) return vscode.window.showInformationMessage("ZingZao: set up beads here, or set up the harness in the Harness tab first. One of them keeps the list.");
+        const title = await vscode.window.showInputBox({ title: "Make a task from this", prompt: "Name the task. The saved words go into its details as background that may be out of date.", value: m.title.slice(0, 140) });
+        if (!title || !title.trim()) return;
+        const text = "From a saved note (background only, it may be out of date, so check it first):\n" + m.text.slice(0, 1500);
+        try {
+          const made = beads.enabled(cwd) ? beads.create(cwd, { title: title.trim().slice(0, 140), text, after: [] }) : (trail.add(cwd, { kind: "bug", title: title.trim().slice(0, 140), text, by: "you" }) || {}).id;
+          vscode.window.showInformationMessage("ZingZao: made task " + made + ". It is in To do on the Board.");
+        } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return postBoard();
+      }
+      if (m.type === "x-note" && cwd && typeof m.text === "string") {
+        const cards = columnsNow().columns.filter((c) => ["todo", "blocked"].includes(c.id)).flatMap((c) => c.cards);
+        if (!cards.length) return vscode.window.showInformationMessage("ZingZao: there is no task on the Board to add it to. Use Make a task instead.");
+        const pick = await vscode.window.showQuickPick(cards.map((c) => ({ label: c.title, description: c.id, id: c.id })), { title: "Add this note to which task?", placeHolder: "The agents read a task's notes when they work on it" });
+        if (!pick) return;
+        try { cardmeta.addNote(cwd, pick.id, "Saved note, may be out of date: " + m.text, "note"); vscode.window.showInformationMessage("ZingZao: added to " + pick.description + ". The agents will see it."); }
+        catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
         return postBoard();
       }
       if (m.type === "b-grill" && cwd) {
