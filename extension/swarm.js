@@ -305,6 +305,40 @@ function spentToday(root, now = Date.now()) {
   return Math.round(list(root).filter((r) => r.started && new Date(r.started * 1000).toDateString() === day).reduce((n, r) => n + (r.spent || 0), 0) * 100) / 100;
 }
 
+// Everything that happened in a run, in time order and in plain words: the agents' steps, what their tools did, the change after each
+// builder or bug-fixer round, the test results and the cost. For working out afterwards why a run went the way it did.
+function readLines(file) {
+  let raw = ""; try { raw = fs.readFileSync(file, "utf8"); } catch (_) { return []; }
+  const out = [];
+  for (const line of raw.split("\n")) { try { const e = JSON.parse(line); if (e && typeof e === "object") out.push(e); } catch (_) {} }
+  return out;
+}
+function timeline(root, id) {
+  if (!RUN_ID.test(String(id))) return [];
+  const dir = path.join(root, ".zing", "swarm", id), out = [];
+  const add = (e, kind, text, more = {}) => out.push({ t: e.t || 0, agent: e.agent || "", kind, text: String(text).slice(0, 600), ...more });
+  for (const e of readLines(path.join(dir, "events.jsonl"))) {
+    if (e.type === "agent-start") add(e, "start", "starts");
+    else if (e.type === "agent-end") add(e, "end", (e.status === "done" ? "finished: " : "stopped: ") + (e.summary || ""), e.status === "done" ? {} : { bad: true });
+    else if (e.type === "snapshot") add(e, "snapshot", "The change now: " + (e.files || []).map((f) => f.file).slice(0, 6).join(", ") + " (+" + (e.added || 0) + " -" + (e.removed || 0) + ")", { diff: e.file });
+    else if (e.type === "tests") add(e, "tests", (e.ok ? "Tests pass. " : "Tests fail. ") + String(e.tail || "").slice(-300), e.ok ? {} : { bad: true });
+    else if (e.type === "cost") add(e, "cost", "Cost so far about $" + Number(e.total || 0).toFixed(2));
+    else if (e.type === "approval") add(e, "approval", "Waiting for you");
+    else if (e.type === "decision") add(e, "decision", "You answered: " + (e.action || ""));
+    else if (e.type === "run-end") add(e, "run-end", "Run " + (e.status || "ended") + (e.error ? ": " + e.error : ""), e.status === "failed" ? { bad: true } : {});
+  }
+  for (const e of readLines(path.join(dir, "trace.jsonl"))) {
+    if (e.kind === "call") add(e, "call", e.tool + " " + Object.values(e.input || {})[0]);
+    else if (e.kind === "result") add(e, "result", (e.tool || "tool") + (e.error ? " failed: " : " returned: ") + (e.text || ""), e.error ? { bad: true } : {});
+  }
+  return out.map((x, i) => ({ ...x, i })).sort((a, b) => a.t - b.t || a.i - b.i).map(({ i, ...x }) => x).slice(0, 1500);
+}
+function snapshotDiff(root, id, file) {
+  if (!RUN_ID.test(String(id))) throw new Error("That is not a run.");
+  if (!/^\d{2,3}-[a-z]{3,12}\.diff$/.test(String(file))) throw new Error("That is not a snapshot I can open.");
+  try { return fs.readFileSync(path.join(root, ".zing", "swarm", id, "trace", file), "utf8"); } catch (_) { throw new Error("That snapshot is no longer there."); }
+}
+
 function launch(root, id, args, env) {
   const dir = path.join(root, ".zing", "swarm", id);
   const out = fs.openSync(path.join(dir, "process.log"), "a");
@@ -502,4 +536,4 @@ function stop(id) {
 
 function stopAll() { for (const id of [...children.keys()]) { try { stop(id); } catch (_) {} } }
 
-module.exports = { limits, budgetEnv, spentToday, rebase, rebaseText, roleModelsEnv, ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };
+module.exports = { timeline, snapshotDiff, limits, budgetEnv, spentToday, rebase, rebaseText, roleModelsEnv, ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };

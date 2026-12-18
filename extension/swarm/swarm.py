@@ -38,6 +38,7 @@ import locked
 import rounds
 import guards
 import debate
+import toolcalls
 import budget
 import look
 import rolemodel
@@ -459,6 +460,25 @@ class Ctx:
         with self.lock, open(self.dir / "events.jsonl", "a", encoding="utf-8") as f:
             f.write(line + "\n")
 
+    def trace(self, agent: str, entry: dict):
+        """A tool call or its result, kept apart from the run log (which stays short)."""
+        line = json.dumps({"t": round(time.time(), 2), "agent": agent, **entry}, ensure_ascii=False)
+        with self.lock, open(self.dir / "trace.jsonl", "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+    def snapshot(self, agent: str):
+        """The change as it stands after a working agent finished, so a later round that drifted can be told from the first."""
+        found = changes(self)
+        diff = diff_text(self, self.work, found)
+        with self.lock:
+            self.snaps = getattr(self, "snaps", 0) + 1
+            n = self.snaps
+        (self.dir / "trace").mkdir(exist_ok=True)
+        name = "%02d-%s.diff" % (n, agent)
+        (self.dir / "trace" / name).write_text(diff[:200000], encoding="utf-8")
+        self.emit("snapshot", agent=agent, file=name, files=[{"file": c["file"], "change": c["change"]} for c in found][:40],
+                  added=sum(1 for l in diff.splitlines() if l.startswith("+") and not l.startswith("+++")), removed=sum(1 for l in diff.splitlines() if l.startswith("-") and not l.startswith("---")))
+
     def add_cost(self, agent: str, usd):
         """What one call cost, as Claude Code reports it. Kept in the run's log so a retry or resume still counts it."""
         if not isinstance(usd, (int, float)) or usd <= 0:
@@ -644,7 +664,7 @@ class ClaudeRunner:
                 kill_tree(p)
                 return
         threading.Thread(target=watch, daemon=True).start()
-        result, other = None, []
+        result, other, names = None, [], {}
         try:
             p.stdin.write(prompt)
             p.stdin.close()
@@ -655,6 +675,11 @@ class ClaudeRunner:
                 except ValueError:
                     other.append(line.strip())
                     continue
+                try:
+                    for entry in toolcalls.events(ev, names):
+                        ctx.trace(agent, entry)
+                except Exception:
+                    pass  # tracing must never stop an agent
                 if ev.get("type") == "assistant":
                     for block in ev.get("message", {}).get("content", []):
                         if block.get("type") == "text" and block.get("text", "").strip():
@@ -881,6 +906,11 @@ def build_graph(ctx: Ctx, runner):
             ctx.emit("agent-end", agent=agent, status="failed", summary=str(e)[:600])
             raise
         ctx.emit("agent-end", agent=agent, status="done", summary=summary[:900])
+        if agent in ("builder", "bugfixer") and not ctx.workflow and not ctx.solo:
+            try:
+                ctx.snapshot(agent)
+            except Exception:
+                pass  # a missing snapshot must not fail the run
         return out
 
     def ask_typed(agent, model, prompt, write=False):

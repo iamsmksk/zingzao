@@ -352,6 +352,32 @@ function swTryPanel(run) {
       el("button", { textContent: "Run it again unchanged", title: "AI answers a little differently every time. This shows you how much changes by luck alone.", onclick: () => send({ type: "s-whatif", id: run.id, agent: swAgent, again: true }) })));
   return box;
 }
+// What happened in a run, step by step, with the change after each round and what the tools did. Loaded only when opened.
+const swTl = {}, swTlOpen = {}, swTlDiff = {}, swTlAll = {};
+function swTimeline(run) {
+  const box = el("details", {}, el("summary", { textContent: "Run timeline: what happened, step by step" }));
+  box.open = !!swTlOpen[run.id];
+  box.ontoggle = () => { swTlOpen[run.id] = box.open; if (box.open) send({ type: "s-timeline", id: run.id }); };
+  if (!box.open) return box;
+  const items = swTl[run.id];
+  if (!items) return (box.append(el("small", { textContent: "Loading…" })), box);
+  const quiet = !swTlAll[run.id];
+  const shown = items.filter((x) => !quiet || !["call", "result"].includes(x.kind));
+  box.append(el("small", { textContent: "Each step in order. The change after each round is saved, so you can see which round it went wrong in." }),
+    el("button", { textContent: "Refresh", onclick: () => send({ type: "s-timeline", id: run.id }) }),
+    el("label", {}, el("input", { type: "checkbox", checked: !quiet, onchange: (ev) => { swTlAll[run.id] = ev.target.checked; draw(); } }), el("span", { textContent: " Show every tool call and what it returned" })));
+  const start = (items[0] || {}).t || 0;
+  shown.forEach((x) => {
+    const row = el("div", { className: "hstat" + (x.bad ? " bad" : x.kind === "snapshot" ? " warn" : "") }, el("small", { textContent: "+" + Math.max(0, Math.round(x.t - start)) + "s  " }), el("b", { textContent: (x.agent ? x.agent + ": " : "") }), el("span", { textContent: x.text }));
+    if (x.diff) {
+      const key = run.id + "/" + x.diff;
+      row.append(el("button", { textContent: swTlDiff[key] ? "Hide the change" : "See the change", onclick: () => { if (swTlDiff[key]) { delete swTlDiff[key]; draw(); } else send({ type: "s-snapshot", id: run.id, file: x.diff }); } }));
+      if (swTlDiff[key]) row.append(el("pre", { className: "log", textContent: swTlDiff[key] }));
+    }
+    box.append(row);
+  });
+  return box;
+}
 function swVersions(run) {
   const of = (x) => (x.whatif ? x.whatif.root : x.id);
   const all = sw.runs.filter((x) => of(x) === of(run)).sort((a, b) => (a.started || 9e12) - (b.started || 9e12));
@@ -1212,6 +1238,7 @@ function drawSwarm(rows) {
         el("div", { className: "bar" }, el("button", { className: "on", textContent: ((run.approval.checks || {}).yours || {}).status === "fail" ? "Approve anyway" : "Approve and deploy", onclick: () => send({ type: "s-decide", id: run.id, action: "approve" }) }), el("button", { textContent: "Ask for changes", onclick: () => { send({ type: "s-decide", id: run.id, action: "revise", note: swNote }); if (swNote.trim()) swNote = ""; } }), el("button", { textContent: "Reject", onclick: () => send({ type: "s-decide", id: run.id, action: "reject" }) }))));
     }
     if (run.answer) rows.push(el("pre", { textContent: run.answer }));
+    rows.push(swTimeline(run));
     if (!run.workflow && !run.solo) rows.push(swVersions(run));
     if (run.workflow) rows.push(swFlowGraph(run.workflow.steps, run));
     else if (!run.solo) rows.push(swGraph(run), swAgent && swAgent !== "you" ? swTryPanel(run) : el("div", { className: "empty", textContent: "Click an agent to see what it was told, or to have it try its step again differently." }));
@@ -1311,6 +1338,8 @@ window.addEventListener("message", (e) => {
     if (tab === "board") draw();
     return;
   }
+  if (e.data.kind === "timeline") { swTl[e.data.id] = e.data.items; return tab === "swarm" ? draw() : undefined; }
+  if (e.data.kind === "snapshot") { swTlDiff[e.data.id + "/" + e.data.file] = e.data.text || "(empty)"; return tab === "swarm" ? draw() : undefined; }
   if (e.data.kind === "swarm-told") { swTold = { key: e.data.key, text: e.data.text }; return draw(); }
   if (e.data.kind === "whatif-started") { swTry = { note: "", model: "", skill: "", adv: false }; swAgent = ""; swNew = false; swRun = e.data.run; return draw(); }
   if (e.data.kind === "goto") { tab = e.data.tab; swNew = false; swRun = e.data.run || ""; return draw(); }
@@ -1424,6 +1453,11 @@ function open(context, deps) {
     try {
       if (wantTab) { panel.webview.postMessage({ kind: "goto", tab: wantTab }); wantTab = ""; }
       if (m.type === "s-poll") return postSwarm();
+      if (m.type === "s-timeline" && cwd && typeof m.id === "string") { panel.webview.postMessage({ kind: "timeline", id: m.id, items: swarm.timeline(cwd, m.id) }); return; }
+      if (m.type === "s-snapshot" && cwd && typeof m.id === "string" && typeof m.file === "string") {
+        let text = ""; try { text = swarm.snapshotDiff(cwd, m.id, m.file); } catch (e) { text = e.message; }
+        panel.webview.postMessage({ kind: "snapshot", id: m.id, file: m.file, text }); return;
+      }
       if (m.type === "l-approve" && cwd && typeof m.id === "string") { lessons.approve(cwd, m.id, typeof m.text === "string" ? m.text : undefined); return postBoard(); }
       if (m.type === "l-lock" && cwd && typeof m.id === "string" && typeof m.test === "string") { try { lessons.lock(cwd, m.id, m.test); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); } return postBoard(); }
       if (m.type === "l-unlock" && cwd && typeof m.id === "string") { try { lessons.unlock(cwd, m.id); } catch (_) {} return postBoard(); }
