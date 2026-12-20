@@ -18,12 +18,16 @@ except Exception:  # noqa: BLE001
 class Ctx:
     def __init__(self, where):
         self.where, self.whatif, self.logged = where, None, []
+        self.dir = Path(where)
         self.budget, self.spent = None, 0.0
 
     def log(self, agent, text):
         self.logged.append(text)
 
-    def add_cost(self, agent, usd):
+    def add_cost(self, agent, usd, tin=0, tout=0, secs=0.0):
+        pass
+
+    def emit(self, type_, **kw):
         pass
 
 

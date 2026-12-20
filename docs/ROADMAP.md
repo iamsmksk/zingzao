@@ -14,7 +14,7 @@ Agents work on a copy of the project and nothing changes in the real project unt
 | 2 | This roadmap file | **Done** |
 | 3 | Checks with no AI, with job history and a failure notice | **Done** (0.72.0) |
 | 4 | Per-file restore | **Done** (0.73.0) |
-| 5 | Per-agent pause, resume, kill; tokens and cost per agent | Planned |
+| 5 | Per-agent pause, resume, kill; tokens and cost per agent | **Done** (0.74.0) |
 | 6 | Skill curator: success rates, stale and archived skills, improvements the person approves | Planned |
 | 7 | Parallel builders (planner splits, each piece in its own copy, merge, test; default 3; cost preview) | Planned |
 | 8 | Worker adapter for Codex and Gemini, provider fallback, multiple boards, URL attachments | Planned |
@@ -33,7 +33,7 @@ Agents work on a copy of the project and nothing changes in the real project unt
 | Persistent task state | Done | beads or trail, `cards.json`, queue; saved by write-then-rename (`safewrite.js`) |
 | Task execution attempt history | Done | every run kept, timeline, compare versions |
 | Separate task and run lifecycle | Done | a task (card) has many runs |
-| Per-agent cost, tokens, duration, errors | Partly | cost is recorded per call and times are on the timeline; no per-agent rollup, no token counts (#5) |
+| Per-agent cost, tokens, duration, errors | Done (0.74.0) | "What each agent used" table in the run view: tokens in and out, cost, time, calls. Tokens are what Claude Code reports; the practice agents report none |
 | Per-file restore, file history, checkpoints | Done for approved runs (0.73.0) | "Put one file back" on a run, from the run's own backup; the change after every round is kept too. A general file history outside runs is not built |
 | Skill usage tracking | Done | Harness shows used and idle |
 | Skill success rate, staleness, versions, suggestions, approval | Planned (#6) | |
@@ -50,7 +50,7 @@ Agents work on a copy of the project and nothing changes in the real project unt
 | Multiple concurrent projects | Partly | each folder has its own runs; up to 2 runs at once per setting |
 | Automatic task decomposition | Partly | "Have an idea": questions, then tasks with dependencies, the person approves; no graph view; circular check not verified |
 | Genuinely parallel builders, isolated copies | Planned (#7) | today only brainstormers and the debate run in parallel; each run already works on its own copy |
-| Per-agent cancel and pause | Planned (#5) | a whole run can be stopped today |
+| Per-agent cancel and pause | Done (0.74.0) | Pause, Carry on and Stop it per working agent (Claude runs only) |
 | Nested delegation | Skipped | multiplies spend; the roadmap itself says not to prioritise it |
 | Independent reviewer, builder cannot approve own work | Done | the person approves; a separate reviewer and tester run first |
 | Review and rework cycles, limited | Done | rounds 1 to 6 per task, stops early if a round changed nothing |
@@ -64,11 +64,11 @@ Agents work on a copy of the project and nothing changes in the real project unt
 
 | Item | Status | Note |
 |------|--------|------|
-| Individual pause, resume, kill | Planned (#5) | |
+| Individual pause, resume, kill | Done (0.74.0) | pause freezes the agent's program and everything it started; stop keeps the run's finished steps so Retry carries on |
 | Global and per-project concurrency | Partly | 1 or 2 runs at once; per-project number Planned with #7 |
 | Configurable timeout, automatic resume | Partly | stall watchdog and retry; the timeout is not a setting |
 | Agent profiles (researcher, planner, builder, reviewer, tester) | Partly | roles, custom agents with instructions, a model per role; per-role tool permissions Skipped (agents are never given an allowed-tools list, by design) |
-| Live execution tree, files being changed, tokens, cost | Partly | run timeline and per-run cost exist; a live tree is part of #5 and #7 |
+| Live execution tree, files being changed, tokens, cost | Partly | the table shows live state, tokens and cost per agent; a tree of parent and child tasks comes with #7 |
 
 ## Phase 4: knowledge
 

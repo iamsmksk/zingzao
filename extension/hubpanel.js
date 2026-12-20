@@ -11,7 +11,6 @@ const dupes = require("./dupes");
 const usage = require("./usage");
 const checks = require("./checks");
 const bulk = require("./bulk");
-const VERSION = (() => { try { return require("./package.json").version; } catch (_) { return "?"; } })();
 const lessons = require("./lessons");
 const improve = require("./improve");
 const kanban = require("./kanban");
@@ -110,7 +109,7 @@ h3{font-size:14px;margin:22px 0 4px}
 .usage .ua{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.usage .uw{display:flex;gap:5px;align-items:center}.usage progress{width:70px;height:7px}
 .usage .lv-ok progress{accent-color:#3fb950}.usage .lv-warn progress{accent-color:#e3a008}.usage .lv-high progress{accent-color:#e5534b}.usage .lv-high b{color:#e5534b}.usage .lv-warn b{color:#e3a008}
 </style></head><body>
-<header><h1>ZingZao agent hub <small>v${VERSION}</small></h1>
+<header><h1>ZingZao agent hub</h1>
 <div class="tabs" id="tabs"></div>
 <div class="usage" id="usage"></div>
 <div class="bar"><input id="q" placeholder="Filter this list"><button id="search" title="Search claude-mem for this text">Search memory</button><button id="connect" title="Give Claude Code, Codex and Gemini a search tool for this project">Connect project search</button><button id="viewer">Open full claude-mem viewer</button><button id="refresh">Refresh</button><span class="who" id="agents"></span></div></header>
@@ -1152,6 +1151,30 @@ function swFlows(rows) {
   });
   rows.push(el("div", { className: "bar" }, el("button", { textContent: "New workflow", onclick: () => { swEdit = { name: "", steps: [], say: "", replace: "" }; draw(); } })));
 }
+// One row per agent that used Claude: what it is doing, what it has used, and buttons to pause, carry on or stop it.
+function swAgents(run) {
+  const rows = run.perAgent || [];
+  if (!rows.length) return "";
+  const tok = (n) => (n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "k" : String(n));
+  const secs = (s) => (s >= 90 ? Math.round(s / 60) + " min" : Math.round(s) + " s");
+  const STATE = { running: "working now", paused: "paused" };
+  const box = el("div", { className: "agents" }, el("b", { textContent: "What each agent used" }));
+  let usd = 0, tin = 0, tout = 0;
+  rows.forEach((a) => {
+    usd += a.usd; tin += a.tin; tout += a.tout;
+    const line = el("div", { className: "hstat" },
+      el("b", { textContent: a.agent + "  " }),
+      el("span", { className: a.state === "paused" ? "warn" : a.state ? "ok" : "tag", textContent: (STATE[a.state] || "finished") + "   " }),
+      el("small", { textContent: tok(a.tin) + " in, " + tok(a.tout) + " out, $" + a.usd.toFixed(2) + ", " + secs(a.secs) + (a.calls > 1 ? ", " + a.calls + " calls" : "") + "   " }));
+    if (run.active && a.state) {
+      line.appendChild(el("button", { textContent: a.state === "paused" ? "Carry on" : "Pause", title: a.state === "paused" ? "Let this agent carry on where it was" : "Freeze this agent until you press Carry on. Nothing is lost and nothing is used while it waits.", onclick: () => send({ type: "s-agent", id: run.id, agent: a.agent, action: a.state === "paused" ? "resume" : "pause" }) }));
+      line.appendChild(el("button", { textContent: "Stop it", title: "End this agent now. The run stops here and keeps what is finished.", onclick: () => send({ type: "s-agent", id: run.id, agent: a.agent, action: "stop" }) }));
+    }
+    box.appendChild(line);
+  });
+  if (rows.length > 1) box.appendChild(el("small", { textContent: "Together: " + tok(tin) + " in, " + tok(tout) + " out, $" + usd.toFixed(2) + ". Claude Code reports the cost; tokens include what it read from its cache." }));
+  return box;
+}
 function swStepCard(run) {
   const a = run.approval;
   const note = el("textarea", { value: swNote, placeholder: "Want something different? Say what, for example: make the button bigger" });
@@ -1296,6 +1319,7 @@ function drawSwarm(rows) {
   if (run) {
     rows.push(el("div", { className: "hstat" }, el("b", { className: run.status === "deployed" ? "ok" : ["failed", "gave-up"].indexOf(run.status) >= 0 ? "bad" : run.status === "waiting" ? "warn" : "", textContent: (SW_STATUS[run.status] || run.status) + "  " }), el("span", { textContent: run.goal + (run.runner === "practice" ? "  (practice agents)" : "") + (run.spent >= 0.005 ? "  (about $" + run.spent.toFixed(2) + " so far)" : "") })));
     if (run.error) rows.push(el("pre", { textContent: run.error }));
+    rows.push(swAgents(run));
     if (run.ticket) rows.push(el("div", { className: "tag", textContent: "From " + run.ticket + " in the Harness tab. Approving closes it; rejecting puts it back in the list." }));
     if (run.memory) rows.push(el("details", {}, el("summary", { textContent: "What the agents were told about earlier runs" }), el("pre", { textContent: run.memory })));
     if (run.canRetry) rows.push(el("div", { className: "bar" },
@@ -1872,6 +1896,11 @@ function open(context, deps) {
       if (m.type === "s-undo" && cwd && typeof m.id === "string") {
         if (!(await confirm("Undo this run?", "The files these agents changed go back to how they were before you approved. If you have edited any of them since, nothing is touched. The agents' version stays saved.", "Undo"))) return;
         swarm.undo(cwd, m.id);
+        return postSwarm();
+      }
+      if (m.type === "s-agent" && cwd && typeof m.id === "string" && typeof m.agent === "string" && typeof m.action === "string") {
+        if (m.action === "stop" && !(await confirm("Stop " + m.agent + "?", "This agent ends now, and so does the run, right where it is. What already finished is kept, and Retry from where it stopped runs this agent again from its start.", "Stop it"))) return;
+        try { swarm.agentControl(cwd, m.id, m.agent, m.action); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
         return postSwarm();
       }
       if (m.type === "s-undo-file" && cwd && typeof m.id === "string") {

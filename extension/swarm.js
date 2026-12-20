@@ -422,15 +422,25 @@ function read(root, id) {
   const r = { id, quick: fs.existsSync(path.join(dir, "quick")), trial: fs.existsSync(path.join(dir, "trial")), goal: "", runner: "", status: "starting", error: "", errorKind: "", retryable: false, memory: "", ticket: "", spent: 0, whatif: null, points: [], stats: null, agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
   let raw = "";
   try { raw = fs.readFileSync(path.join(dir, "events.jsonl"), "utf8"); } catch (_) {}
-  const open = {};
+  const open = {}, live = {};
+  r.usage = {};
   for (const line of raw.split("\n")) {
     let e; try { e = JSON.parse(line); } catch (_) { continue; }
     if (e.type === "run-start") Object.assign(r, { goal: e.goal, runner: e.runner, pid: e.pid, workDir: e.work || "", solo: e.solo || "", workflow: e.workflow || null, started: e.t, status: "running" });
     else if (e.type === "resume") r.pid = e.pid;
-    else if (e.type === "cost") r.spent = Number(e.total) || r.spent;
+    else if (e.type === "cost") {
+      r.spent = Number(e.total) || r.spent;
+      const u = r.usage[e.agent] || (r.usage[e.agent] = { calls: 0, usd: 0, tin: 0, tout: 0, secs: 0 });
+      u.calls += 1; u.usd += Number(e.usd) || 0; u.tin += Number(e.tin) || 0; u.tout += Number(e.tout) || 0; u.secs += Number(e.secs) || 0;
+    }
+    else if (e.type === "call-start") live[e.agent] = "running";
+    else if (e.type === "agent-paused" && live[e.agent]) live[e.agent] = "paused";
+    else if (e.type === "agent-resumed" && live[e.agent]) live[e.agent] = "running";
+    else if (e.type === "call-end") delete live[e.agent];
     else if (e.type === "memory") r.memory = e.text;
     else if (e.type === "retry") {
       Object.assign(r, { status: "running", error: "", errorKind: "", retryable: false, approval: null, pid: null });
+      for (const k of Object.keys(live)) delete live[k];
       r.agents.forEach((a) => { if (a.status === "working") a.status = "stopped"; });
     }
     else if (e.type === "handoff" && open[e.agent]) open[e.agent].handoff = { did: e.did, files: e.files, assumed: e.assumed, unsure: e.unsure, verified: e.verified || "", risks: e.risks || [] };
@@ -448,6 +458,9 @@ function read(root, id) {
     seen.images = {};
     for (const k of ["before", "after"]) try { seen.images[k] = "data:image/png;base64," + fs.readFileSync(path.join(dir, "look-" + k + ".png")).toString("base64"); } catch (_) {}
   }
+  // One row per agent that made a Claude call: what it is doing now (if anything), and what it has used so far.
+  const names = [...new Set([...Object.keys(r.usage), ...Object.keys(live)])];
+  r.perAgent = names.map((agent) => ({ agent, state: live[agent] || "", ...(r.usage[agent] || { calls: 0, usd: 0, tin: 0, tout: 0, secs: 0 }) }));
   // A workflow that is waiting for the person has saved itself to disk and has no process. It can wait for days.
   r.parked = !!r.workflow && r.status === "waiting" && !children.has(id);
   r.active = !r.parked && ["starting", "running", "waiting"].includes(r.status);
@@ -457,6 +470,7 @@ function read(root, id) {
       r.active = false; r.status = "stopped";
       if (!r.error) { try { r.error = fs.readFileSync(path.join(dir, "process.log"), "utf8").trim().slice(-500); } catch (_) {} }
       r.agents.forEach((a) => { if (a.status === "working") a.status = "stopped"; });
+      r.perAgent.forEach((a) => { a.state = ""; });
     }
   }
   // A run can pick up where it left off if it failed in a way that allows it, or was cut off before it began deploying.
@@ -572,6 +586,18 @@ function retry(root, id, env = {}) {
 }
 
 // Stops only a swarm that this window started, together with the agents it launched.
+// Asks one agent of a running run to pause, carry on, or stop. The agent's own call looks at the file about once a second.
+function agentControl(root, id, agent, action) {
+  if (!["pause", "resume", "stop"].includes(action)) throw new Error("Unknown action: " + action);
+  const r = read(root, id);
+  const row = r.perAgent.find((a) => a.agent === String(agent));
+  if (!r.active || !row || !row.state) throw new Error("That agent is not working right now.");
+  const file = path.join(root, ".zing", "swarm", id, "control.json");
+  let d = {}; try { d = JSON.parse(fs.readFileSync(file, "utf8")) || {}; } catch (_) {}
+  if (action === "resume") delete d[row.agent]; else d[row.agent] = { do: action };
+  require("./safewrite").writeFile(file, JSON.stringify(d));
+}
+
 function stop(id) {
   const child = children.get(id);
   if (!child) throw new Error("This window did not start that run. Close the window that did.");
@@ -581,4 +607,4 @@ function stop(id) {
 
 function stopAll() { for (const id of [...children.keys()]) { try { stop(id); } catch (_) {} } }
 
-module.exports = { changedFiles, undoFile, probe, timeline, snapshotDiff, limits, budgetEnv, spentToday, rebase, rebaseText, roleModelsEnv, ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };
+module.exports = { agentControl, changedFiles, undoFile, probe, timeline, snapshotDiff, limits, budgetEnv, spentToday, rebase, rebaseText, roleModelsEnv, ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };

@@ -45,6 +45,7 @@ import look
 import rolemodel
 import sandbox
 from watchdog import Watchdog, kill_tree
+import agentctl
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, Send, interrupt
@@ -206,6 +207,10 @@ class AgentError(RuntimeError):
 
 class NotRetryable(RuntimeError):
     pass
+
+
+class StoppedByPerson(RuntimeError):
+    """The person ended one agent from the hub. The run stops where it is and keeps its work, so Retry carries on."""
 
 
 class Part(BaseModel):
@@ -422,6 +427,8 @@ class Ctx:
                 raise AgentError("budget", agent + ": " + budget.why(self.budget, self.spent))
             try:
                 return runner.ask(self, agent, prompt, write)
+            except StoppedByPerson:
+                raise
             except Exception as e:
                 kind = error_kind(str(e))
                 waits, words = AUTO_RETRY.get(kind, ([], ""))
@@ -480,14 +487,15 @@ class Ctx:
         self.emit("snapshot", agent=agent, file=name, files=[{"file": c["file"], "change": c["change"]} for c in found][:40],
                   added=sum(1 for l in diff.splitlines() if l.startswith("+") and not l.startswith("+++")), removed=sum(1 for l in diff.splitlines() if l.startswith("-") and not l.startswith("---")))
 
-    def add_cost(self, agent: str, usd):
-        """What one call cost, as Claude Code reports it. Kept in the run's log so a retry or resume still counts it."""
-        if not isinstance(usd, (int, float)) or usd <= 0:
+    def add_cost(self, agent: str, usd, tokens_in=0, tokens_out=0, secs=0.0):
+        """What one call cost, as Claude Code reports it, with its tokens and time. Kept in the run's log so a retry or resume still counts it."""
+        usd = usd if isinstance(usd, (int, float)) and usd > 0 else 0
+        if not usd and not tokens_in and not tokens_out:
             return
         with self.lock:
             self.spent += usd
             total = self.spent
-        self.emit("cost", agent=agent, usd=round(usd, 6), total=round(total, 6))
+        self.emit("cost", agent=agent, usd=round(usd, 6), total=round(total, 6), tin=int(tokens_in or 0), tout=int(tokens_out or 0), secs=round(float(secs or 0), 1))
 
     def log(self, agent: str, text: str):
         self.emit("agent-log", agent=agent, text=text[:600])
@@ -653,8 +661,31 @@ class ClaudeRunner:
         idle, cap = Watchdog.limits(os.environ)
         dog, stopped, finished = Watchdog(idle, cap, time.monotonic()), [], threading.Event()
 
+        ctx.emit("call-start", agent=agent)
+        began, state = time.monotonic(), {"paused": None, "by_person": False}
+
         def watch():
-            while not finished.wait(min(5.0, max(0.2, idle / 20.0))):
+            while not finished.wait(min(1.0, max(0.2, idle / 20.0))):
+                ask_ = agentctl.wanted(ctx.dir, agent)
+                if ask_ == "stop":                       # the person ended this agent
+                    agentctl.set_wanted(ctx.dir, agent, None)
+                    state["by_person"] = True
+                    stopped.append("stopped by you")
+                    kill_tree(p)
+                    return
+                if ask_ == "pause" and state["paused"] is None:
+                    if agentctl.suspend_tree(p):
+                        state["paused"] = time.monotonic()
+                        ctx.emit("agent-paused", agent=agent)
+                elif ask_ != "pause" and state["paused"] is not None:
+                    agentctl.resume_tree(p)
+                    gap = time.monotonic() - state["paused"]
+                    state["paused"] = None
+                    dog.start += gap                      # time spent paused does not count as quiet or as running too long
+                    dog.saw(time.monotonic())
+                    ctx.emit("agent-resumed", agent=agent, secs=round(gap, 1))
+                if state["paused"] is not None:
+                    continue
                 verdict = dog.check(time.monotonic())
                 if not verdict:
                     continue
@@ -698,8 +729,13 @@ class ClaudeRunner:
             finished.set()
             if p.poll() is None:
                 kill_tree(p)
+        u = (result or {}).get("usage") or {}
+        tin = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+        ctx.add_cost(agent, (result or {}).get("total_cost_usd"), tin, int(u.get("output_tokens") or 0), time.monotonic() - began)
+        ctx.emit("call-end", agent=agent, how="stopped" if state["by_person"] else ("done" if result and not result.get("is_error") else "failed"))
+        if state["by_person"]:
+            raise StoppedByPerson(agent + " was stopped by you. Press Retry from where it stopped to run it again; the steps that finished are kept.")
         if result:
-            ctx.add_cost(agent, result.get("total_cost_usd"))
             if result.get("subtype") == "error_max_budget_usd":
                 raise RuntimeError(agent + ": " + budget.why(ctx.budget or ctx.spent, ctx.spent))
         if not result or result.get("is_error"):
@@ -1765,6 +1801,10 @@ def main(argv=None):
     ap.add_argument("--retry", action="store_true")
     a = ap.parse_args(argv)
     ctx = Ctx(Path(a.root).resolve(), a.run, a.goal, a.runner)
+    try:
+        (ctx.dir / agentctl.FILE).unlink()  # a pause or stop left from before must not hit the new attempt
+    except OSError:
+        pass
     keep, con, started = False, None, False
     saved = a.resume or a.retry
     forget_old_failures()

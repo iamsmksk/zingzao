@@ -198,3 +198,34 @@ test("a file you edited since is refused unless you say so, and the rest is neve
   swarm.undoFile(d, run.id, "todo.js", { force: true });
   assert.strictEqual(get(d, "todo.js"), before);
 });
+
+test("each agent's tokens, cost and time add up per agent, and a live agent can be asked to pause or stop", { skip, timeout: 120000 }, async () => {
+  const d = await make();
+  const run = swarm.start(d, "Add clearDone", "practice", { ...env, ZING_SWARM_DELAY: "0.3" });
+  const dir = path.join(d, ".zing", "swarm", run.id);
+  const ev = (o) => fs.appendFileSync(path.join(dir, "events.jsonl"), JSON.stringify({ t: Date.now() / 1000, ...o }) + "\n");
+  await until(d, run.id, (r) => r.status === "running" || r.status === "waiting");
+  ev({ type: "call-start", agent: "builder" });
+  ev({ type: "cost", agent: "builder", usd: 0.1, total: 0.1, tin: 1000, tout: 200, secs: 12 });
+  ev({ type: "cost", agent: "builder", usd: 0.05, total: 0.15, tin: 500, tout: 100, secs: 6 });
+  ev({ type: "call-start", agent: "tester" });
+  let r = swarm.read(d, run.id);
+  const b = r.perAgent.find((a) => a.agent === "builder");
+  assert.deepStrictEqual([b.calls, +b.usd.toFixed(2), b.tin, b.tout, b.secs, b.state], [2, 0.15, 1500, 300, 18, "running"]);
+  ev({ type: "agent-paused", agent: "builder" });
+  assert.strictEqual(swarm.read(d, run.id).perAgent.find((a) => a.agent === "builder").state, "paused");
+  assert.ok(r.active, "the run is still going");
+  {
+    swarm.agentControl(d, run.id, "builder", "pause");
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, "control.json"), "utf8")), { builder: { do: "pause" } });
+    swarm.agentControl(d, run.id, "builder", "resume");
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, "control.json"), "utf8")), {});
+    swarm.agentControl(d, run.id, "tester", "stop");
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, "control.json"), "utf8")), { tester: { do: "stop" } });
+    assert.throws(() => swarm.agentControl(d, run.id, "nobody", "stop"), /not working right now/);
+    assert.throws(() => swarm.agentControl(d, run.id, "builder", "explode"), /Unknown action/);
+  }
+  ev({ type: "call-end", agent: "builder", how: "done" });
+  assert.strictEqual(swarm.read(d, run.id).perAgent.find((a) => a.agent === "builder").state, "");
+  swarm.stopAll();
+});
