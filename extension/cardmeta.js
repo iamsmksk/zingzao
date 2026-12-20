@@ -21,9 +21,9 @@ function writeAll(root, d) {
   require("./safewrite").writeFile(fileOf(root), JSON.stringify(d, null, 1));
 }
 const check = (id) => { if (typeof id !== "string" || !ID.test(id) || id === "__proto__") throw new Error("That is not a task id."); return id; };
-const blank = () => ({ priority: "", due: "", seen: 0, notes: [], hold: false, resetAt: 0, doneWhen: [], onlyFiles: [], attached: [], model: "", rounds: 0, debate: false, repeatEvery: 0, repeatNext: "", repeatAuto: false, repeatAgent: "", repeatPending: "", skill: "", mustNot: [], stopWhen: [], snooze: "" });
+const blank = () => ({ priority: "", due: "", seen: 0, notes: [], hold: false, resetAt: 0, doneWhen: [], onlyFiles: [], attached: [], checkCmd: "", checks: [], model: "", rounds: 0, debate: false, repeatEvery: 0, repeatNext: "", repeatAuto: false, repeatAgent: "", repeatPending: "", skill: "", mustNot: [], stopWhen: [], snooze: "" });
 const own = (d, id) => (Object.prototype.hasOwnProperty.call(d.cards, id) ? d.cards[id] : null);
-const shape = (c) => ({ ...blank(), ...(c || {}), notes: Array.isArray(c && c.notes) ? c.notes : [], doneWhen: Array.isArray(c && c.doneWhen) ? c.doneWhen : [], onlyFiles: Array.isArray(c && c.onlyFiles) ? c.onlyFiles : [], attached: Array.isArray(c && c.attached) ? c.attached : [] });
+const shape = (c) => ({ ...blank(), ...(c || {}), notes: Array.isArray(c && c.notes) ? c.notes : [], doneWhen: Array.isArray(c && c.doneWhen) ? c.doneWhen : [], onlyFiles: Array.isArray(c && c.onlyFiles) ? c.onlyFiles : [], attached: Array.isArray(c && c.attached) ? c.attached : [], checks: Array.isArray(c && c.checks) ? c.checks : [] });
 
 // "Done when" lines and the files an agent may change. Written by the person; the agents are told both, and the review warns about the second.
 const toLines = (v) => (Array.isArray(v) ? v : String(v == null ? "" : v).split(/\r?\n/)).map((x) => String(x).trim()).filter(Boolean);
@@ -55,6 +55,10 @@ function attach(root, id, paths) {
     if (all.length > MAX_ATTACHED) throw new Error("A task can have up to " + MAX_ATTACHED + " files attached. Remove one first.");
     c.attached = all;
   });
+}
+// The result of one run of the card's check. Only the last 20 are kept.
+function addCheck(root, id, r, now = Date.now()) {
+  return edit(root, id, (c) => { c.checks = [...c.checks, { at: now, ok: !!r.ok, code: r.code, secs: r.secs, tail: String(r.tail || "").slice(-600) }].slice(-20); });
 }
 function detach(root, id, file) { return edit(root, id, (c) => { c.attached = c.attached.filter((f) => f !== file); }); }
 
@@ -88,6 +92,7 @@ function validate(fields) {
   if (fields.rounds !== undefined && fields.rounds !== "" && fields.rounds !== 0 && !(Number.isInteger(Number(fields.rounds)) && Number(fields.rounds) >= 1 && Number(fields.rounds) <= 6)) throw new Error("The rounds must be a whole number between 1 and 6 (or empty for the usual two).");
   if (fields.repeatEvery !== undefined && fields.repeatEvery !== "" && fields.repeatEvery !== 0 && !(Number.isInteger(Number(fields.repeatEvery)) && Number(fields.repeatEvery) >= 1 && Number(fields.repeatEvery) <= 365)) throw new Error("A repeating task comes back every whole number of days between 1 and 365 (or never).");
   if (fields.repeatAgent !== undefined && fields.repeatAgent !== "" && !/^[A-Za-z0-9._:\- ]{1,80}$/.test(String(fields.repeatAgent))) throw new Error("That is not an agent name I can use.");
+  if (fields.checkCmd !== undefined && (typeof fields.checkCmd !== "string" || fields.checkCmd.length > 200 || /[\r\n]/.test(fields.checkCmd))) throw new Error("A check command is one line, up to 200 letters.");
   if (fields.skill !== undefined && fields.skill !== "" && !/^[A-Za-z0-9._:\- ]{1,80}$/.test(String(fields.skill))) throw new Error("That is not a skill name I can use. Use the name shown on the Skills tab, up to 80 letters.");
 }
 const dayStr = (t) => { const d = new Date(t); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
@@ -109,6 +114,12 @@ function set(root, id, fields, now = Date.now()) {
       if (!n) Object.assign(c, { repeatEvery: 0, repeatNext: "", repeatAuto: false, repeatAgent: "", repeatPending: "" });
       else { if (n !== c.repeatEvery || !c.repeatNext) c.repeatNext = plusDays(now, n); c.repeatEvery = n; }
     }
+    if (fields.checkCmd !== undefined) {
+      const cmd = fields.checkCmd.trim();
+      if (cmd && !c.repeatEvery) throw new Error("Turn on Repeat this task first. A check runs every time the task comes due.");
+      c.checkCmd = cmd;
+    }
+    if (!c.repeatEvery) c.checkCmd = "";
     if (c.repeatEvery) {
       if (fields.repeatAuto !== undefined) c.repeatAuto = fields.repeatAuto === true;
       if (fields.repeatAgent !== undefined) c.repeatAgent = String(fields.repeatAgent).trim();
@@ -166,4 +177,4 @@ function snooze(root, id, date, now = Date.now()) {
   return edit(root, id, (c) => { c.snooze = day; });
 }
 
-module.exports = { attach, detach, MAX_ATTACHED, dayStr, plusDays, edit, PRIORITIES, validate, get, all, set, touch, addNote, notesText, specText, hold, release, snooze };
+module.exports = { addCheck, attach, detach, MAX_ATTACHED, dayStr, plusDays, edit, PRIORITIES, validate, get, all, set, touch, addNote, notesText, specText, hold, release, snooze };

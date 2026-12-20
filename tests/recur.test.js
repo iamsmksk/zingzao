@@ -111,3 +111,84 @@ test("plan limit: a repeat that starts by itself waits while Claude's limit is n
   recur.tick(d, deps, day("2026-12-02"));
   assert.ok(log.some((l) => l.startsWith("give T-1")));
 });
+
+// ---- checks with no AI
+const checks = require("../extension/checks");
+const checkDeps = (over = {}) => {
+  const closed = new Set(over.closed || []), log = [];
+  return {
+    isClosed: (r, id) => closed.has(id), reopen: (r, id) => { closed.delete(id); log.push("reopen " + id); }, close: (r, id, why) => { closed.add(id); log.push("close " + id + " " + why); },
+    give: (r, id) => { log.push("give " + id); }, busy: () => false, working: () => false, approved: () => over.approved !== false,
+    runCheck: async (r, cmd) => { log.push("run " + cmd); return over.result || { ok: true, code: 0, secs: 1, tail: "all good" }; }, title: () => "Nightly tests", log,
+  };
+};
+
+test("a check card runs its command when due: a pass keeps the task done and costs no agent", async () => {
+  const d = tmp(); cm.set(d, "T-1", { repeatEvery: 1 }, day("2026-12-01")); cm.set(d, "T-1", { checkCmd: "npm test" });
+  const deps = checkDeps();
+  assert.deepStrictEqual(await Promise.all(recur.tick(d, deps, day("2026-12-01"))), [], "not due on the first day");
+  await Promise.all(recur.tick(d, deps, day("2026-12-02")));
+  assert.deepStrictEqual(deps.log, ["run npm test", "close T-1 its check passed"]);
+  const c = cm.get(d, "T-1");
+  assert.strictEqual(c.checks.length, 1);
+  assert.strictEqual(c.checks[0].ok, true);
+  assert.strictEqual(c.repeatNext, "2026-12-03", "the next check is a day later");
+  assert.ok(!deps.log.some((l) => l.startsWith("give")), "no agent is involved when the check passes");
+});
+
+test("a failed check brings the task back with the output; agents start only if the person asked for that", async () => {
+  const fail = { ok: false, code: 1, secs: 2, tail: "1 test failed: adds up" };
+  const events = []; recur.onEvent((e) => events.push(e));
+  const d = tmp(); cm.set(d, "T-1", { repeatEvery: 1 }, day("2026-12-01")); cm.set(d, "T-1", { checkCmd: "npm test" });
+  const deps = checkDeps({ closed: ["T-1"], result: fail });
+  await Promise.all(recur.tick(d, deps, day("2026-12-02")));
+  assert.deepStrictEqual(deps.log, ["run npm test", "reopen T-1"]);
+  assert.match(cm.get(d, "T-1").notes.map((n) => n.text).join(" "), /The check failed \(npm test\)[\s\S]*1 test failed: adds up/);
+  assert.strictEqual(cm.get(d, "T-1").checks[0].ok, false);
+  assert.ok(events.some((e) => e.type === "check-failed" && e.id === "T-1"), "the editor is told");
+  await Promise.all(recur.tick(d, deps, day("2026-12-02")));
+  assert.ok(!deps.log.some((l) => l.startsWith("give")), "start-by-itself is off, so the agents wait");
+  const d2 = tmp(); cm.set(d2, "T-9", { repeatEvery: 1, repeatAuto: true }, day("2026-12-01")); cm.set(d2, "T-9", { checkCmd: "npm test" });
+  const deps2 = checkDeps({ closed: ["T-9"], result: fail });
+  await Promise.all(recur.tick(d2, deps2, day("2026-12-02")));
+  await Promise.all(recur.tick(d2, deps2, day("2026-12-02")));
+  assert.ok(deps2.log.includes("give T-9"), "with start-by-itself on, the agents try to fix it");
+});
+
+test("a check that was never approved on this computer does not run, and says so once", async () => {
+  const d = tmp(); cm.set(d, "T-1", { repeatEvery: 1 }, day("2026-12-01")); cm.set(d, "T-1", { checkCmd: "some-unapproved-command" });
+  const deps = checkDeps({ approved: false });
+  for (let i = 0; i < 3; i++) await Promise.all(recur.tick(d, deps, day("2026-12-02")));
+  assert.deepStrictEqual(deps.log, []);
+  assert.strictEqual(cm.get(d, "T-1").notes.filter((n) => /not been approved/.test(n.text)).length, 1);
+});
+
+test("a check needs Repeat switched on, is one line, and goes away with the repeat", () => {
+  const d = tmp();
+  assert.throws(() => cm.set(d, "T-1", { checkCmd: "npm test" }), /Repeat this task first/);
+  assert.throws(() => cm.set(d, "T-1", { checkCmd: "a\nb" }), /one line/);
+  cm.set(d, "T-1", { repeatEvery: 3 }); cm.set(d, "T-1", { checkCmd: "  npm test  " });
+  assert.strictEqual(cm.get(d, "T-1").checkCmd, "npm test");
+  cm.set(d, "T-1", { repeatEvery: 0 });
+  assert.strictEqual(cm.get(d, "T-1").checkCmd, "");
+});
+
+test("approval is per exact command, kept outside the project, and the real runner reports pass, fail and timeout", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "home-")), proj = tmp();
+  assert.strictEqual(checks.isApproved(home, "node -v"), false);
+  checks.approve(home, " node -v ");
+  assert.strictEqual(checks.isApproved(home, "node -v"), true);
+  assert.strictEqual(checks.isApproved(home, "node -v && echo more"), false, "a different command is not approved");
+  assert.ok(fs.existsSync(path.join(home, ".zingzao", "approved-checks.json")));
+  assert.ok(!fs.readFileSync(path.join(home, ".zingzao", "approved-checks.json"), "utf8").includes("node -v"), "only a fingerprint is kept");
+  const ok = await checks.run(proj, "node -e \"console.log('fine')\"");
+  assert.deepStrictEqual([ok.ok, ok.code], [true, 0]); assert.match(ok.tail, /fine/);
+  const bad = await checks.run(proj, "node -e \"console.error('broken'); process.exit(3)\"");
+  assert.deepStrictEqual([bad.ok, bad.code], [false, 3]); assert.match(bad.tail, /broken/);
+  const slow = await checks.run(proj, "node -e \"setTimeout(()=>{},60000)\"", { timeoutSec: 1 });
+  assert.strictEqual(slow.ok, false); assert.strictEqual(slow.timedOut, true);
+  const none = await checks.run(proj, "definitely-not-a-command-xyz");
+  assert.strictEqual(none.ok, false);
+  process.env.ZING_TEST_API_KEY = "shh"; const env = await checks.run(proj, "node -e \"console.log(process.env.ZING_TEST_API_KEY||'hidden')\""); delete process.env.ZING_TEST_API_KEY;
+  assert.match(env.tail, /hidden/, "secrets in the environment are not passed on");
+});

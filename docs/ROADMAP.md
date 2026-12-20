@@ -1,0 +1,116 @@
+# ZingZao roadmap and status
+
+This maps the Hermes-inspired wish list to what the code does today. **Read this before starting any work, so finished things are not rebuilt.**
+Status words: **Done** (built and tested), **Partly** (some of it exists), **Planned** (agreed, in the build order below), **Skipped** (on purpose, with the reason).
+
+ZingZao is IDE-only: the Board and the agents are driven from the hub inside the editor, and things only run while the editor is open.
+Agents work on a copy of the project and nothing changes in the real project until the person approves.
+
+## Build order (agreed)
+
+| # | What | Status |
+|---|------|--------|
+| 1 | Plan limits meter in the hub and the Coach, warning before a run, team size line | **Done** (0.71.0) |
+| 2 | This roadmap file | **Done** |
+| 3 | Checks with no AI, with job history and a failure notice | **Done** (0.72.0) |
+| 4 | Per-file restore | Planned |
+| 5 | Per-agent pause, resume, kill; tokens and cost per agent | Planned |
+| 6 | Skill curator: success rates, stale and archived skills, improvements the person approves | Planned |
+| 7 | Parallel builders (planner splits, each piece in its own copy, merge, test; default 3; cost preview) | Planned |
+| 8 | Worker adapter for Codex and Gemini, provider fallback, multiple boards, URL attachments | Planned |
+
+## Phase 1: foundation
+
+| Item | Status | Where / note |
+|------|--------|--------------|
+| File attachments on a task | Done (0.70.0) | `cardmeta.attach`, card Details |
+| URL attachments | Planned (#8) | |
+| Bulk task operations | Done (0.70.0) | `bulk.js`: priority, snooze, hold, release. No bulk delete, the Board has no single delete either |
+| Idempotent task creation, duplicate detection | Done (0.70.0) | `dupes.js` |
+| Completion contracts | Done | "done when", "must not change", "stop and ask me if", files allowed |
+| Structured task metadata | Done | `cardmeta.js` |
+| Multiple project boards | Partly | one Board per project folder; several boards in one folder is Planned (#8) |
+| Persistent task state | Done | beads or trail, `cards.json`, queue; saved by write-then-rename (`safewrite.js`) |
+| Task execution attempt history | Done | every run kept, timeline, compare versions |
+| Separate task and run lifecycle | Done | a task (card) has many runs |
+| Per-agent cost, tokens, duration, errors | Partly | cost is recorded per call and times are on the timeline; no per-agent rollup, no token counts (#5) |
+| Per-file restore, file history, checkpoints | Partly | whole-run Undo and the change after every round exist; per file is Planned (#4) |
+| Skill usage tracking | Done | Harness shows used and idle |
+| Skill success rate, staleness, versions, suggestions, approval | Planned (#6) | |
+| Deterministic recurring checks, script-only jobs, job history, failure notices | Done (0.72.0) | `checks.js`, `recur.runCheck`; a command the person approved runs when the task comes due; a pass keeps it done, a failure brings it back and the agents start only if asked |
+
+## Phase 2: orchestration
+
+| Item | Status | Where / note |
+|------|--------|--------------|
+| Durable queue that survives restarts | Done | `queue.js`; the next task starts only after the person approves the last, on purpose |
+| Automatic dispatch of eligible tasks | Partly | the queue and "start it by itself" repeats; needs the editor open |
+| Priorities | Done | |
+| Dependencies and dependency-aware scheduling | Partly | beads "only after"; Blocked moves back to To do by itself; the queue skips tasks that are waiting |
+| Multiple concurrent projects | Partly | each folder has its own runs; up to 2 runs at once per setting |
+| Automatic task decomposition | Partly | "Have an idea": questions, then tasks with dependencies, the person approves; no graph view; circular check not verified |
+| Genuinely parallel builders, isolated copies | Planned (#7) | today only brainstormers and the debate run in parallel; each run already works on its own copy |
+| Per-agent cancel and pause | Planned (#5) | a whole run can be stopped today |
+| Nested delegation | Skipped | multiplies spend; the roadmap itself says not to prioritise it |
+| Independent reviewer, builder cannot approve own work | Done | the person approves; a separate reviewer and tester run first |
+| Review and rework cycles, limited | Done | rounds 1 to 6 per task, stops early if a round changed nothing |
+| Review approval before merging | Done | "Merge it for me" still asks |
+| Bounded retries, failure types | Done | usage limit, budget, and others |
+| Circuit breakers | Done | failing cards park; repeating tasks stop starting by themselves after 3 failures in a row |
+| Heartbeats, stalled agents, abandoned tasks, reclaiming | Done | watchdog, claim expiry |
+| Recover and resume interrupted runs | Done | LangGraph checkpoints; Retry and resume |
+
+## Phase 3: agent management
+
+| Item | Status | Note |
+|------|--------|------|
+| Individual pause, resume, kill | Planned (#5) | |
+| Global and per-project concurrency | Partly | 1 or 2 runs at once; per-project number Planned with #7 |
+| Configurable timeout, automatic resume | Partly | stall watchdog and retry; the timeout is not a setting |
+| Agent profiles (researcher, planner, builder, reviewer, tester) | Partly | roles, custom agents with instructions, a model per role; per-role tool permissions Skipped (agents are never given an allowed-tools list, by design) |
+| Live execution tree, files being changed, tokens, cost | Partly | run timeline and per-run cost exist; a live tree is part of #5 and #7 |
+
+## Phase 4: knowledge
+
+| Item | Status | Note |
+|------|--------|------|
+| Project and user memory, session search | Partly | the Memory tab searches claude-mem; no memory of our own |
+| Automatic memory changes | Skipped | the roadmap says not to do unrestricted automatic changes; rules and lessons are approved by the person |
+| Skill library, discovery, recommendations | Partly | Skills and Find skills tabs; recommendations Planned with #6 |
+| Project context discovery | Partly | the Harness and the Coach read the project |
+
+## Phase 5 and 6: extensions and scheduling
+
+| Item | Status | Note |
+|------|--------|------|
+| Worker adapters for Codex, Gemini, custom CLIs | Planned (#8) | Claude Code only today |
+| MCP | Partly | the harness connects Claude Code, Codex and Gemini to the project search |
+| Provider fallback, model routing | Partly | a model per role and per task; fallback when a limit is hit is Planned (#8) |
+| Prompt caching, session continuation | Done by Claude Code itself | |
+| GitHub, external databases, custom tools | Skipped for now | |
+| Webhooks, an API for outside clients, event triggers, always-on dispatch | Skipped | need something running while the editor is closed; ZingZao is IDE-only |
+| One-time and recurring tasks, pause and resume | Done | repeat every N days, off by default |
+| Cron expressions | Skipped | day-based repeats are enough so far |
+| Automation budgets | Done | per-run and daily spending limits; plan limits meter |
+
+## Phase 7 and 8: safety and differentiators
+
+| Item | Status | Note |
+|------|--------|------|
+| Checkpoints before risky steps | Partly | agents work on a copy, so the real project is not touched until approval; snapshot after every round |
+| Command and file protections | Done | protected files, tests run in a sandbox on Windows |
+| Timeouts, CPU, memory limits | Partly | time limits and the sandbox; no CPU or memory caps |
+| Human approval for sensitive operations | Done | approval before anything changes, confirmations on risky buttons |
+| Verified merging, no unverified work accepted | Done | tests gate, guard checks, review |
+| Intelligent recovery (do not repeat finished steps) | Done | resumed runs reuse saved steps |
+| Agent quality scores | Planned (after #5) | |
+| Evidence-based completion | Partly | tests, guards and file-scope warnings are checked by programs; "done when" lines are judged in review, not by a program |
+| Unified execution timeline | Partly | per-run timeline; parent and child task view comes with #7 |
+
+## Not prioritised (on purpose)
+
+Messaging platforms, voice, an always-on personal assistant, unrestricted automatic memory changes, unlimited nested agents, large default swarms, a separate orchestration runtime.
+
+## Architecture rule
+
+The Board is the control surface. It must not become the engine. Planner, orchestration (queue, runs, retries, recovery, budgets), execution agents, verification and safety, and the knowledge and activity trail stay separate modules.

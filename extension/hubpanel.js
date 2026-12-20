@@ -9,6 +9,7 @@ const queue = require("./queue");
 const recur = require("./recur");
 const dupes = require("./dupes");
 const usage = require("./usage");
+const checks = require("./checks");
 const bulk = require("./bulk");
 const VERSION = (() => { try { return require("./package.json").version; } catch (_) { return "?"; } })();
 const lessons = require("./lessons");
@@ -630,6 +631,20 @@ function bdDrop(to, ev) {
   if (["done", "blocked", "todo"].includes(to)) { send({ type: "c-move", id, to }); return; }
   bdSay("The agents move cards in and out of that column by themselves. To start one, drop it on Being worked on, or press Give to agents.");
 }
+// A command that runs every time the task comes due, with no AI. Only a failure brings the task back, and the agents join only if asked.
+function bdCheck(x) {
+  const cmd = el("input", { value: x.checkCmd || "", placeholder: "For example: npm test (leave empty for no check)" });
+  const out = [el("b", { textContent: "Check it with no AI" }), cmd,
+    el("div", { className: "bar" }, el("button", { textContent: "Save check", title: "You will be asked to approve the exact command", onclick: () => send({ type: "c-check-set", id: x.id, cmd: cmd.value }) }),
+      ...(x.checkCmd ? [el("button", { textContent: "Run it now", onclick: () => send({ type: "c-check-run", id: x.id }) })] : []))];
+  out.push(el("small", { textContent: "Instead of agents, ZingZao runs this command each time the task comes due, here on your computer. If it passes, the task stays done and nothing is spent. If it fails, the task comes back with the output, and the agents are started only if you switched on Start it by itself." }));
+  if (x.checkCmd && x.checkOk === false) out.push(el("small", { className: "why", textContent: "This command is not approved on this computer yet, so it will not run. Press Save check to approve it." }));
+  (x.checks || []).slice().reverse().forEach((c) => {
+    out.push(el("div", { className: "hstat" + (c.ok ? " ok" : " bad"), title: c.tail || "" }, el("small", { textContent: new Date(c.at).toLocaleString() + "  " }), el("span", { textContent: c.ok ? "passed (" + c.secs + "s)" : "failed, exit " + c.code + " (" + c.secs + "s)" })));
+    if (!c.ok && c.tail) out.push(el("pre", { className: "log", textContent: c.tail }));
+  });
+  return out;
+}
 function bdDrawer() {
   const at = bdDetail && bdata ? bdFind(bdDetail) : null;
   if (!at) return "";
@@ -700,6 +715,7 @@ function bdDrawer() {
     ...(x.repeatEvery ? [el("small", { textContent: "Next time it comes back: " + bdDate(x.repeatNext) + ", once it is done." }), el("b", { textContent: "Who does it" }), repAgent,
       el("label", {}, repAuto, el("span", { textContent: " Start it by itself when it comes back" })),
       el("small", { textContent: "Off by default. When on, the agents start it without you, only while ZingZao is open, with real Claude usage (the spending limits still stop it). What they make still waits for your approval." })] : [el("small", { textContent: "Off. When you pick a time, the task goes back to To do by itself after it is done." })]),
+    ...(x.repeatEvery ? bdCheck(x) : []),
     el("b", { textContent: "Skill to use for this task" }), skillSel,
     el("small", { textContent: "Use these for a task that needs more thinking, or special know-how. Real agents only. This model beats the settings for each job." }),
     el("b", { textContent: "What happened so far" }),
@@ -1496,6 +1512,7 @@ function open(context, deps) {
     let h = {}; try { if (trail.config(cwd)) h = trail.snapshot(cwd, home); } catch (_) {}
     const make = () => kanban.columns({ work: h.work, plan: h.plan, claims: h.claims, runs: swarm.list(cwd), beads: tasks, meta: cardmeta.all(cwd), now: Date.now() });
     let columns = make();
+    columns.forEach((c) => c.cards.forEach((x) => { if (x.checkCmd) x.checkOk = checks.isApproved(home, x.checkCmd); }));
     const fresh = columns.flatMap((c) => c.cards).filter((x) => !x.age).map((x) => x.id);
     if (fresh.length) { try { cardmeta.touch(cwd, fresh); columns = make(); } catch (_) {} }
     return { columns, error };
@@ -1711,6 +1728,21 @@ function open(context, deps) {
         if (!swarm.ready()) { postUsage("Open the Agent swarm tab and press Set up LangGraph first, so Claude can be asked."); return; }
         try { await swarm.probe(); postUsage(); } catch (e) { postUsage("Could not read Claude's limits: " + e.message); }
         return;
+      }
+      if (m.type === "c-check-set" && cwd && typeof m.id === "string" && typeof m.cmd === "string") {
+        const cmd = m.cmd.trim();
+        if (cmd) {
+          const go = await confirm("Approve this check?", cmd + "\n\nThis command will run on your computer, in this folder, every time the task comes due, with no AI and no sandbox, using your normal rights. Only approve a command you wrote or understand.", "Approve");
+          if (!go) return;
+        }
+        try { cardmeta.set(cwd, m.id, { checkCmd: cmd }); if (cmd) checks.approve(home, cmd); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return postBoard();
+      }
+      if (m.type === "c-check-run" && cwd && typeof m.id === "string") {
+        if (vscode.workspace.isTrusted === false) return vscode.window.showInformationMessage("ZingZao: trust this folder first. A check runs a command in it.");
+        const res = await recur.runCheck(cwd, m.id, recur.deps(home));
+        vscode.window.showInformationMessage(res ? (res.ok ? "ZingZao: the check passed (" + res.secs + "s)." : "ZingZao: the check failed (exit " + res.code + "). The task is back in To do with the output.") : "ZingZao: the check did not run. It needs to be approved first, or it is already running.");
+        return postBoard();
       }
       if (m.type === "c-bulk" && cwd && Array.isArray(m.ids)) {
         const cols = columnsNow().columns, find = (id) => { for (const c of cols) for (const x of c.cards) if (x.id === id) return { x, col: c.id }; return null; };

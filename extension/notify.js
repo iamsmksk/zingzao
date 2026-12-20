@@ -26,6 +26,8 @@ function start(vscode, context, home, openBoard) {
   const fs = require("fs"), path = require("path"), swarm = require("./swarm"), queue = require("./queue");
   const root = (vscode.workspace.workspaceFolders || [])[0]?.uri.fsPath;
   if (!root) return;
+  // A check with no AI that failed: say so, in the editor, with a way to the Board.
+  require("./recur").onEvent((e) => vscode.window.showInformationMessage(e.text + ". The Board has the output.", "Open the Board").then((picked) => { if (picked) openBoard(); }));
   const check = watcher(() => swarm.list(root), titleOf, (text) => {
     vscode.window.showInformationMessage(text, "Open the Board").then((picked) => { if (picked) openBoard(); });
   });
