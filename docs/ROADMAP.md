@@ -15,28 +15,28 @@ Agents work on a copy of the project and nothing changes in the real project unt
 | 3 | Checks with no AI, with job history and a failure notice | **Done** (0.72.0) |
 | 4 | Per-file restore | **Done** (0.73.0) |
 | 5 | Per-agent pause, resume, kill; tokens and cost per agent | **Done** (0.74.0) |
-| 6 | Skill curator: success rates, stale and archived skills, improvements the person approves | Planned |
-| 7 | Parallel builders (planner splits, each piece in its own copy, merge, test; default 3; cost preview) | Planned |
-| 8 | Worker adapter for Codex and Gemini, provider fallback, multiple boards, URL attachments | Planned |
+| 6 | Skill curator: success rates, stale and archived skills, improvements the person approves | Not now (the person chose to build only #7 for now) |
+| 7 | Parallel builders (planner splits, each piece in its own copy, merge, test; default 3; cost preview) | **Done** (0.76.0) |
+| 8 | Worker adapter for Codex and Gemini, provider fallback, multiple boards, URL attachments | Not now (the person chose to build only #7 for now; later as needed) |
 
 ## Phase 1: foundation
 
 | Item | Status | Where / note |
 |------|--------|--------------|
 | File attachments on a task | Done (0.70.0) | `cardmeta.attach`, card Details |
-| URL attachments | Planned (#8) | |
+| URL attachments | Not now | |
 | Bulk task operations | Done (0.70.0) | `bulk.js`: priority, snooze, hold, release. No bulk delete, the Board has no single delete either |
 | Idempotent task creation, duplicate detection | Done (0.70.0) | `dupes.js` |
 | Completion contracts | Done | "done when", "must not change", "stop and ask me if", files allowed |
 | Structured task metadata | Done | `cardmeta.js` |
-| Multiple project boards | Partly | one Board per project folder; several boards in one folder is Planned (#8) |
+| Multiple project boards | Partly | one Board per project folder; several boards in one folder is not built |
 | Persistent task state | Done | beads or trail, `cards.json`, queue; saved by write-then-rename (`safewrite.js`) |
 | Task execution attempt history | Done | every run kept, timeline, compare versions |
 | Separate task and run lifecycle | Done | a task (card) has many runs |
 | Per-agent cost, tokens, duration, errors | Done (0.74.0) | "What each agent used" table in the run view: tokens in and out, cost, time, calls. Tokens are what Claude Code reports; the practice agents report none |
 | Per-file restore, file history, checkpoints | Done for approved runs (0.73.0) | "Put one file back" on a run, from the run's own backup; the change after every round is kept too. A general file history outside runs is not built |
 | Skill usage tracking | Done | Harness shows used and idle |
-| Skill success rate, staleness, versions, suggestions, approval | Planned (#6) | |
+| Skill success rate, staleness, versions, suggestions, approval | Not now | skipped for the moment |
 | Deterministic recurring checks, script-only jobs, job history, failure notices | Done (0.72.0) | `checks.js`, `recur.runCheck`; a command the person approved runs when the task comes due; a pass keeps it done, a failure brings it back and the agents start only if asked |
 
 ## Phase 2: orchestration
@@ -49,7 +49,7 @@ Agents work on a copy of the project and nothing changes in the real project unt
 | Dependencies and dependency-aware scheduling | Partly | beads "only after"; Blocked moves back to To do by itself; the queue skips tasks that are waiting |
 | Multiple concurrent projects | Partly | each folder has its own runs; up to 2 runs at once per setting |
 | Automatic task decomposition | Partly | "Have an idea": questions, then tasks with dependencies, the person approves; no graph view; circular check not verified |
-| Genuinely parallel builders, isolated copies | Planned (#7) | today only brainstormers and the debate run in parallel; each run already works on its own copy |
+| Genuinely parallel builders, isolated copies | Done (0.76.0) | `team_build`: pieces with dependencies run in rounds, at most 3 together by default (2 to 6), each in its own copy, merged, then tested; a price preview in Details |
 | Per-agent cancel and pause | Done (0.74.0) | Pause, Carry on and Stop it per working agent (Claude runs only) |
 | Nested delegation | Skipped | multiplies spend; the roadmap itself says not to prioritise it |
 | Independent reviewer, builder cannot approve own work | Done | the person approves; a separate reviewer and tester run first |
@@ -65,7 +65,7 @@ Agents work on a copy of the project and nothing changes in the real project unt
 | Item | Status | Note |
 |------|--------|------|
 | Individual pause, resume, kill | Done (0.74.0) | pause freezes the agent's program and everything it started; stop keeps the run's finished steps so Retry carries on |
-| Global and per-project concurrency | Partly | 1 or 2 runs at once; per-project number Planned with #7 |
+| Global and per-project concurrency | Partly | 1 or 2 runs at once; 2 to 6 builders at once inside one run (0.76.0) |
 | Configurable timeout, automatic resume | Partly | stall watchdog and retry; the timeout is not a setting |
 | Agent profiles (researcher, planner, builder, reviewer, tester) | Partly | roles, custom agents with instructions, a model per role; per-role tool permissions Skipped (agents are never given an allowed-tools list, by design) |
 | Live execution tree, files being changed, tokens, cost | Partly | the table shows live state, tokens and cost per agent; a tree of parent and child tasks comes with #7 |
@@ -76,16 +76,16 @@ Agents work on a copy of the project and nothing changes in the real project unt
 |------|--------|------|
 | Project and user memory, session search | Partly | the Memory tab searches claude-mem; no memory of our own |
 | Automatic memory changes | Skipped | the roadmap says not to do unrestricted automatic changes; rules and lessons are approved by the person |
-| Skill library, discovery, recommendations | Partly | Skills and Find skills tabs; recommendations Planned with #6 |
+| Skill library, discovery, recommendations | Partly | Skills and Find skills tabs; recommendations not built |
 | Project context discovery | Partly | the Harness and the Coach read the project |
 
 ## Phase 5 and 6: extensions and scheduling
 
 | Item | Status | Note |
 |------|--------|------|
-| Worker adapters for Codex, Gemini, custom CLIs | Planned (#8) | Claude Code only today |
+| Worker adapters for Codex, Gemini, custom CLIs | Not now | Claude Code only today |
 | MCP | Partly | the harness connects Claude Code, Codex and Gemini to the project search |
-| Provider fallback, model routing | Partly | a model per role and per task; fallback when a limit is hit is Planned (#8) |
+| Provider fallback, model routing | Partly | a model per role and per task; fallback when a limit is hit is not built |
 | Prompt caching, session continuation | Done by Claude Code itself | |
 | GitHub, external databases, custom tools | Skipped for now | |
 | Webhooks, an API for outside clients, event triggers, always-on dispatch | Skipped | need something running while the editor is closed; ZingZao is IDE-only |
@@ -103,7 +103,7 @@ Agents work on a copy of the project and nothing changes in the real project unt
 | Human approval for sensitive operations | Done | approval before anything changes, confirmations on risky buttons |
 | Verified merging, no unverified work accepted | Done | tests gate, guard checks, review |
 | Intelligent recovery (do not repeat finished steps) | Done | resumed runs reuse saved steps |
-| Agent quality scores | Planned (after #5) | |
+| Agent quality scores | Not now | the per-agent numbers from 0.74.0 are the base for it |
 | Evidence-based completion | Partly | tests, guards and file-scope warnings are checked by programs; "done when" lines are judged in review, not by a program |
 | Unified execution timeline | Partly | per-run timeline; parent and child task view comes with #7 |
 

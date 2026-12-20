@@ -68,6 +68,7 @@ function start(root, goal, runner, env = {}, opts = {}) {
   if (opts.trial) fs.writeFileSync(path.join(dir, "trial"), "");
   if (["haiku", "sonnet", "opus"].includes(opts.cardModel)) fs.writeFileSync(path.join(dir, "card-model.txt"), opts.cardModel);
   if (opts.cardDebate === true && !flow && !opts.solo && !opts.quick) fs.writeFileSync(path.join(dir, "debate"), "");
+  if (Number.isInteger(opts.cardBuilders) && opts.cardBuilders >= 2 && opts.cardBuilders <= 6 && !flow && !opts.solo) fs.writeFileSync(path.join(dir, "builders.txt"), String(opts.cardBuilders));
   if (Number.isInteger(opts.cardRounds) && opts.cardRounds >= 1 && opts.cardRounds <= 6) fs.writeFileSync(path.join(dir, "fix-rounds.txt"), String(opts.cardRounds));
   if (opts.cardSkill) fs.writeFileSync(path.join(dir, "card-skill.json"), JSON.stringify({ name: String(opts.cardSkill.name).slice(0, 80), path: String(opts.cardSkill.path) }));
   if (opts.quick && !flow && !opts.solo) fs.writeFileSync(path.join(dir, "quick"), "");
@@ -179,6 +180,7 @@ function give(root, ticket, runner, env = {}, opts = {}) {
   const pinned = require("./cardmeta").get(root, ticket);
   if (pinned.model) opts.cardModel = pinned.model;
   if (pinned.rounds) opts.cardRounds = pinned.rounds;
+  if (pinned.builders) opts.cardBuilders = pinned.builders;
   if (pinned.debate) opts.cardDebate = true;
   if (pinned.skill) {
     const found = require("./hub").listSkills(opts.home || os.homedir(), root).find((x) => x.name === pinned.skill);
@@ -345,8 +347,10 @@ function launch(root, id, args, env) {
   const child = cp.spawn(venvPython(), ["-I", SCRIPT, "--root", root, "--run", id, ...args], { cwd: dir, stdio: ["ignore", out, out], windowsHide: true, detached: process.platform !== "win32", env: { ...process.env, ...(roleModelsEnv() ? { ZING_SWARM_ROLE_MODELS: roleModelsEnv() } : {}), ...(budgetEnv() ? { ZING_SWARM_BUDGET: budgetEnv() } : {}), ZING_USAGE_FILE: require("./usage").file(), ...env } });
   fs.closeSync(out);
   children.set(id, child);
-  child.on("exit", () => children.delete(id));
-  child.on("error", () => children.delete(id));
+  // Only forget this process if it is still the one on file: an old run that exits late must not hide the one that replaced it (Retry).
+  const forget = () => { if (children.get(id) === child) children.delete(id); };
+  child.on("exit", forget);
+  child.on("error", forget);
   return child;
 }
 
@@ -585,7 +589,23 @@ function retry(root, id, env = {}) {
   return launch(root, id, ["--retry", "--runner", r.runner], env);
 }
 
-// Stops only a swarm that this window started, together with the agents it launched.
+// What one builder call has cost in the person's own recent runs, to preview what parallel builders would cost. Kept for 30 seconds.
+const costMemo = new Map();
+function buildCost(root, now = Date.now()) {
+  const hit = costMemo.get(root);
+  if (hit && now - hit.at < 30000) return hit.value;
+  let sum = 0, n = 0;
+  try {
+    for (const r of list(root)) {
+      const b = (r.perAgent || []).find((a) => a.agent === "builder");
+      if (b && b.calls && b.usd > 0) { sum += b.usd / b.calls; n += 1; }
+    }
+  } catch (_) {}
+  const value = { perCall: n ? sum / n : null, runs: n };
+  costMemo.set(root, { at: now, value });
+  return value;
+}
+
 // Asks one agent of a running run to pause, carry on, or stop. The agent's own call looks at the file about once a second.
 function agentControl(root, id, agent, action) {
   if (!["pause", "resume", "stop"].includes(action)) throw new Error("Unknown action: " + action);
@@ -598,6 +618,7 @@ function agentControl(root, id, agent, action) {
   require("./safewrite").writeFile(file, JSON.stringify(d));
 }
 
+// Stops only a swarm that this window started, together with the agents it launched.
 function stop(id) {
   const child = children.get(id);
   if (!child) throw new Error("This window did not start that run. Close the window that did.");
@@ -607,4 +628,4 @@ function stop(id) {
 
 function stopAll() { for (const id of [...children.keys()]) { try { stop(id); } catch (_) {} } }
 
-module.exports = { agentControl, changedFiles, undoFile, probe, timeline, snapshotDiff, limits, budgetEnv, spentToday, rebase, rebaseText, roleModelsEnv, ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };
+module.exports = { buildCost, agentControl, changedFiles, undoFile, probe, timeline, snapshotDiff, limits, budgetEnv, spentToday, rebase, rebaseText, roleModelsEnv, ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };

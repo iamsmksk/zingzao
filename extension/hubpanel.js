@@ -500,6 +500,15 @@ function bdLessons() {
   box.append(el("div", { className: "lrow" }, add, el("button", { textContent: "Teach this rule", onclick: () => { const v = lsAdd.trim(); if (!v) return; lsAdd = ""; send({ type: "l-add", text: v }); } })));
   return box;
 }
+// What parallel builders mean for one task, in plain words, with a cost preview from the person's own runs.
+function bdBuildersNote(n) {
+  if (!n || n < 2) return "";
+  const bc = (bdata && bdata.buildCost) || {};
+  let text = "The plan is split into up to " + n + " pieces. Each piece is built in its own copy of the project, at the same time. A piece that needs another piece's result waits for it. Then the pieces are put together and the tests and review run on the whole thing, as usual. That is one extra Claude call to split, plus one call per piece: at most " + (n + 1) + " calls for building, instead of 1.";
+  if (bc.perCall) text += " In your last " + bc.runs + (bc.runs === 1 ? " run" : " runs") + " a single builder call cost about $" + bc.perCall.toFixed(2) + ", so building could cost up to about $" + ((n + 1) * bc.perCall).toFixed(2) + " instead of about $" + bc.perCall.toFixed(2) + ". The review and the fixing cost the same as before.";
+  else text += " ZingZao has no earlier runs to estimate the price from yet. Each piece costs about as much as a smaller builder call.";
+  return text + " If two pieces that run together change the same file, the later one is done again on top of the first.";
+}
 function bdPicker(x) {
   const p = bdPick, box = el("div", { className: "bdpick" });
   const opt = (mode, label, about, extra) => {
@@ -522,6 +531,7 @@ function bdPicker(x) {
   if ((bdata.agents || []).length) opt("agent", "One of my agents", "", choose("agent", bdata.agents));
   if ((bdata.workflows || []).length) opt("workflow", "One of my workflows", "", choose("workflow", bdata.workflows));
   const kind = p.mode === "auto" ? x.pick.mode : p.mode;
+  if (["team", "quick", "full"].includes(kind) && x.builders) box.append(el("small", { className: "why", textContent: "Parallel building is on for this task: " + bdBuildersNote(x.builders) }));
   if (["team", "quick", "full"].includes(kind)) box.append(el("small", { className: "why", textContent: kind === "quick" ? "This uses about 3 Claude calls (builder, tester, reviewer), plus more if the tests fail." : "This uses about 7 Claude calls (3 brainstormers, planner, builder, tester, reviewer), plus more if the tests fail, and 3 more with the debate switched on." }));
   const note = el("textarea", { value: p.note, rows: 2, placeholder: x.failed ? "What should they do differently this time?" : "Anything they should know? For example: keep it simple, don't touch the colours" });
   note.oninput = () => { p.note = note.value; };
@@ -649,6 +659,9 @@ function bdDrawer() {
   const roundsSel = el("select", {}, ...[["", "The usual: 2 rounds"], ["1", "1 round"], ["3", "3 rounds"], ["4", "4 rounds"], ["5", "5 rounds"], ["6", "6 rounds (the most)"]].map(([v, t]) => el("option", { value: v, textContent: t })));
   roundsSel.value = x.rounds && x.rounds !== 2 ? String(x.rounds) : "";
   roundsSel.onchange = () => send({ type: "c-set", id: x.id, rounds: roundsSel.value });
+  const buildSel = el("select", {}, ...[["", "One builder (the usual)"], ["3", "Up to 3 builders at the same time (suggested)"], ["2", "Up to 2 builders"], ["4", "Up to 4 builders"], ["5", "Up to 5 builders"], ["6", "Up to 6 builders (the most)"]].map(([v, t]) => el("option", { value: v, textContent: t })));
+  buildSel.value = x.builders ? String(x.builders) : "";
+  buildSel.onchange = () => send({ type: "c-set", id: x.id, builders: buildSel.value });
   const skillSel = el("select", {}, el("option", { value: "", textContent: "None" }), ...((bdata && bdata.skills) || []).concat(x.skill && !((bdata && bdata.skills) || []).includes(x.skill) ? [x.skill] : []).map((n) => el("option", { value: n, textContent: n })));
   skillSel.value = x.skill || "";
   skillSel.onchange = () => send({ type: "c-set", id: x.id, skill: skillSel.value });
@@ -677,6 +690,8 @@ function bdDrawer() {
     el("b", { textContent: "Stop and ask me if" }), stopWhen,
     el("small", { textContent: "They are told these too. For the second one they stop and put the question to you instead of guessing." }),
     el("b", { textContent: "Claude model for this task" }), modelSel,
+    el("b", { textContent: "Builders" }), buildSel,
+    el("small", { textContent: x.builders ? bdBuildersNote(x.builders) : "One builder does the whole job. For a big job that touches several separate parts, several builders can each take a piece. Real Claude agents only, in the full or short team (not one agent or a workflow, which has its own Team build step)." }),
     el("b", { textContent: "How many rounds to keep trying" }), roundsSel,
     el("small", { textContent: "When the tests or the review say no, the agents fix it and check again, this many times. They stop sooner if a round changed nothing, so a stuck task does not burn more usage." }),
     el("b", { textContent: "Let the brainstormers debate" }),
@@ -1513,7 +1528,7 @@ function open(context, deps) {
   };
   const tlAsked = new Map();
   const postBoard = () => {
-    const m = { kind: "board", skills: skillNames(), snippets: snippets.list(home), folder: !!cwd, installed: beads.installed(), beads: beads.enabled(cwd), error: "", columns: [], settings: settings(), spentToday: cwd ? swarm.spentToday(cwd) : 0 };
+    const m = { kind: "board", skills: skillNames(), snippets: snippets.list(home), folder: !!cwd, installed: beads.installed(), beads: beads.enabled(cwd), error: "", columns: [], settings: settings(), spentToday: cwd ? swarm.spentToday(cwd) : 0, buildCost: cwd ? swarm.buildCost(cwd) : { perCall: null, runs: 0 } };
     if (cwd) {
       try { swarm.settle(cwd); } catch (_) {}
       const now = columnsNow();
@@ -1694,7 +1709,7 @@ function open(context, deps) {
         return await load("");
       }
       if (m.type === "c-set" && cwd && typeof m.id === "string") {
-        try { cardmeta.set(cwd, m.id, { ...(typeof m.priority === "string" ? { priority: m.priority } : {}), ...(typeof m.due === "string" ? { due: m.due } : {}), ...(typeof m.doneWhen === "string" ? { doneWhen: m.doneWhen } : {}), ...(typeof m.onlyFiles === "string" ? { onlyFiles: m.onlyFiles } : {}), ...(typeof m.mustNot === "string" ? { mustNot: m.mustNot } : {}), ...(typeof m.stopWhen === "string" ? { stopWhen: m.stopWhen } : {}), ...(typeof m.model === "string" ? { model: m.model } : {}), ...(typeof m.rounds === "string" ? { rounds: m.rounds } : {}), ...(typeof m.repeatEvery === "string" ? { repeatEvery: m.repeatEvery } : {}), ...(typeof m.repeatAgent === "string" ? { repeatAgent: m.repeatAgent } : {}), ...(typeof m.repeatAuto === "boolean" ? { repeatAuto: m.repeatAuto } : {}), ...(typeof m.debate === "boolean" ? { debate: m.debate } : {}), ...(typeof m.skill === "string" ? { skill: m.skill } : {}) }); }
+        try { cardmeta.set(cwd, m.id, { ...(typeof m.priority === "string" ? { priority: m.priority } : {}), ...(typeof m.due === "string" ? { due: m.due } : {}), ...(typeof m.doneWhen === "string" ? { doneWhen: m.doneWhen } : {}), ...(typeof m.onlyFiles === "string" ? { onlyFiles: m.onlyFiles } : {}), ...(typeof m.mustNot === "string" ? { mustNot: m.mustNot } : {}), ...(typeof m.stopWhen === "string" ? { stopWhen: m.stopWhen } : {}), ...(typeof m.model === "string" ? { model: m.model } : {}), ...(typeof m.rounds === "string" ? { rounds: m.rounds } : {}), ...(typeof m.builders === "string" ? { builders: m.builders } : {}), ...(typeof m.repeatEvery === "string" ? { repeatEvery: m.repeatEvery } : {}), ...(typeof m.repeatAgent === "string" ? { repeatAgent: m.repeatAgent } : {}), ...(typeof m.repeatAuto === "boolean" ? { repeatAuto: m.repeatAuto } : {}), ...(typeof m.debate === "boolean" ? { debate: m.debate } : {}), ...(typeof m.skill === "string" ? { skill: m.skill } : {}) }); }
         catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
         return postBoard();
       }

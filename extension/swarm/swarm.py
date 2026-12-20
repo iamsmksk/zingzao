@@ -216,11 +216,15 @@ class StoppedByPerson(RuntimeError):
 class Part(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     do: str = Field(min_length=1, max_length=2000, description="Everything this builder needs to know to do its part without seeing the others.")
-    files: List[str] = Field(default_factory=list, max_length=60, description="The files this builder will create or change. No file may appear in two parts.")
+    files: List[str] = Field(default_factory=list, max_length=60, description="The files this builder will create or change. No file may appear in two parts that work at the same time.")
+    after: List[int] = Field(default_factory=list, max_length=5, description="The numbers (counting from 0) of the parts that must be finished and merged before this one starts, because it needs their result. Empty if it needs none.")
 
 
 class Split(BaseModel):
-    parts: List[Part] = Field(min_length=1, max_length=4)
+    parts: List[Part] = Field(min_length=1, max_length=6)
+
+
+MAX_BUILDERS, DEFAULT_BUILDERS = 6, 3
 
 
 WRITES = ("prototype", "build", "team")
@@ -356,6 +360,11 @@ class Ctx:
         self.card_model = pin.read_text(encoding="utf-8").strip() if pin.is_file() else None
         self.max_fixes = rounds.limit(self.dir, MAX_FIXES)
         self.debate = (self.dir / "debate").is_file()
+        try:
+            n = int((self.dir / "builders.txt").read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            n = 1
+        self.builders = n if 2 <= n <= MAX_BUILDERS and not self.workflow and not self.solo else 1
         self.budget = budget.cap(os.environ)
         events = self.dir / "events.jsonl"
         self.spent = budget.spent_in(events.read_text(encoding="utf-8").splitlines()) if events.is_file() else 0.0
@@ -877,6 +886,26 @@ class PracticeRunner:
         if agent == "planner":
             self.say(ctx, agent, "Combining the three ideas into two tasks.")
             return json.dumps({"summary": "Add clearDone to todo.js, proved by a test.", "tasks": [{"title": "Add clearDone(todos)", "files": ["todo.js"]}, {"title": "Test it with a mixed list", "files": ["tests/clear.test.js"]}]})
+        if agent == "planner:split":
+            self.say(ctx, agent, "Splitting the job.")
+            goal = prompt
+            if "PRACTICE_MANY" in goal:
+                parts = [{"title": "Note " + n, "do": "PRACTICE_PART=" + n, "files": ["notes/%s.txt" % n], "after": []} for n in ("one", "two", "three", "four", "five")]
+            elif "PRACTICE_CYCLE" in goal:
+                parts = [{"title": "Note one", "do": "PRACTICE_PART=one", "files": ["notes/one.txt"], "after": [1]}, {"title": "Note two", "do": "PRACTICE_PART=two", "files": ["notes/two.txt"], "after": [0]}]
+            elif "PRACTICE_DEPS" in goal:
+                parts = [{"title": "Note one", "do": "PRACTICE_PART=one", "files": ["notes/one.txt"], "after": []}, {"title": "Note two", "do": "PRACTICE_PART=two", "files": ["notes/two.txt"], "after": []},
+                         {"title": "Note three", "do": "PRACTICE_PART=three", "files": ["notes/three.txt"], "after": [0, 1]}]
+            else:
+                parts = [{"title": "Note " + n, "do": "PRACTICE_PART=" + n, "files": ["notes/%s.txt" % n], "after": []} for n in ("one", "two", "three")]
+            return json.dumps({"parts": parts})
+        if agent.startswith("builder:part:"):
+            n = prompt.split("PRACTICE_PART=", 1)[1].split()[0] if "PRACTICE_PART=" in prompt else "x"
+            self.say(ctx, agent, "Write the note called " + n)
+            (ctx.where / "notes").mkdir(exist_ok=True)
+            seen = sorted(f.name for f in (ctx.where / "notes").iterdir() if f.name != n + ".txt")
+            (ctx.where / "notes" / (n + ".txt")).write_bytes((n + " saw: " + ",".join(seen) + "\n").encode("utf-8"))
+            return "Wrote note " + n + "."
         if agent == "builder":
             if not todo.is_file():
                 (ctx.where / "SWARM-PRACTICE.md").write_text("A practice swarm ran here. No model was called.\n", encoding="utf-8")
@@ -934,6 +963,149 @@ def parse(model, text: str):
     if start < 0 or end <= start:
         raise ValueError("no JSON object in the answer")
     return model.model_validate_json(text[start:end + 1])
+
+
+def clean_parts(parts, cap):
+    """The split as plain dicts: no more than `cap` parts (the extra ones are folded into the one before) and only sensible `after` numbers."""
+    parts = [dict(p) for p in parts]
+    for p in parts:
+        p["after"] = list(p.get("after") or [])
+    while len(parts) > cap:
+        last, last_k = parts.pop(), len(parts)
+        prev = parts[-1]
+        prev["do"] = (prev["do"] + "\n\nYou also do this part: " + last["title"] + "\n" + last["do"])[:2000]
+        prev["title"] = (prev["title"] + " and " + last["title"])[:120]
+        prev["files"] = sorted(set(prev["files"]) | set(last["files"]))
+        prev["after"] = prev["after"] + last["after"]
+        for q in parts:
+            q["after"] = [last_k - 1 if d == last_k else d for d in q["after"]]
+    for k, p in enumerate(parts):
+        p["after"] = sorted({d for d in p["after"] if isinstance(d, int) and 0 <= d < len(parts) and d != k})
+    return parts
+
+
+def plan_waves(parts, cap):
+    """The order the parts are built in: each round holds the parts whose earlier parts are finished, at most `cap` together.
+    Returns (rounds, cycle). Parts that wait for each other in a circle are built one at a time instead of never."""
+    deps, done, left, waves, cycle = [set(p["after"]) for p in parts], set(), set(range(len(parts))), [], False
+    while left:
+        ready = sorted(k for k in left if deps[k] <= done)
+        if not ready:
+            cycle, ready = True, [min(left)]
+        wave = ready[:cap]
+        waves.append(wave)
+        done |= set(wave)
+        left -= set(wave)
+    return waves, cycle
+
+
+def team_build(ctx: Ctx, runner, ask_typed, agent_step, *, ledger, agent, names, intro, job, persona="", cap=4, tail="", log_as=None):
+    """Splits a big job between builders that work at the same time, each in its own copy, then puts their work together.
+
+    A part can say which earlier parts it needs (`after`). Parts run in rounds: everything whose earlier parts are done runs together
+    (at most `cap` at once), is merged into the working copy, and only then do the parts that needed it start, on top of it.
+    What is finished is written down as it happens, so a retry only redoes the builder that failed. Two builders in the same round that
+    touched the same file are never merged blindly: the later one does its part again, on top of the earlier one.
+    Returns (what to say, the builders' reports as one text)."""
+    say, ledger_file = log_as or agent, ctx.dir / ledger
+    book = json.loads(ledger_file.read_text(encoding="utf-8")) if ledger_file.is_file() else None
+    if book and "waves" not in book:  # written by an older version, before parts could wait for each other
+        book = None
+
+    def write_down():
+        ledger_file.write_text(json.dumps(book), encoding="utf-8")
+    ctx.where = ctx.work
+    if not book:
+        split = ask_typed(agent, Split, intro + "\n\nSplit this job between up to %d builders who will work at the same time, each in their own copy of the project, without seeing each other's work: " % cap + job + "\n\nLook at the project in the current folder first. Give every part its own files: no file may belong to two parts that work at the same time. If a part needs the result of another (for example tests that need the code, or code that needs a shared helper), put the number of that other part, counting from 0, in its \"after\" list: it then starts only when that part is finished and merged, and it sees that part's work. Leave \"after\" empty for parts that are really independent, so they can run together. Use no more than %d parts. If the job cannot sensibly be split, return one part. Do not edit anything. Reply with ONLY a JSON object matching this JSON Schema:\n" % cap + json.dumps(Split.model_json_schema()))
+        parts = clean_parts([p.model_dump() for p in split.parts], cap)
+        waves, cycle = plan_waves(parts, cap)
+        book = {"parts": parts, "waves": waves, "cycle": cycle, "done": {}, "merged": [], "redo": {}, "finished": []}
+        write_down()
+    parts, waves = book["parts"], book["waves"]
+    ctx.log(say, "%d builder%s: %s" % (len(parts), "" if len(parts) == 1 else "s at the same time" if len(waves) == 1 else "s", "; ".join(p["title"] for p in parts)))
+    if len(waves) > 1:
+        ctx.log(say, "They work in %d rounds, because some parts need the result of an earlier part." % len(waves))
+    if book.get("cycle"):
+        ctx.log(say, "Some parts wait for each other in a circle, so those are built one at a time.")
+
+    def place(k):
+        return ctx.work.parent / ("part-%s-%d" % (ledger.split(".")[0].replace("team-", ""), k))
+
+    def brief_for(k):
+        p = parts[k]
+        built_on = "".join("\n\nAlready built for you, and in the current folder now (" + parts[d]["title"] + "):\n" + book["done"][str(d)]["note"] for d in p["after"] if str(d) in book["done"])
+        return intro + "\n\nYou are one of several builders sharing a bigger job: " + job + persona + "\n\nYour part: " + p["title"] + "\n" + p["do"] + ("\nYour files: " + ", ".join(p["files"]) if p["files"] else "") + built_on + "\n\nDo only your part, and keep to your files: other builders are doing the rest. Work in a disposable copy of the project (the current folder), with your edit tools. You have no shell; tests are run by another step. Stay inside this folder." + tail
+
+    def build(k):
+        p, name = parts[k], names(k)
+
+        def go():
+            top = place(k)
+            shutil.rmtree(top, ignore_errors=True)
+            shutil.copytree(ctx.work, top)
+            ctx.where = top
+            before = {rel: digest(f) for rel, f in walk(top)}
+            h, _ = ctx.work_as(runner, name, brief_for(k), True, False)
+            after = {rel: digest(f) for rel, f in walk(top)}
+            files = sorted(f for f in set(before) | set(after) if before.get(f) != after.get(f))
+            return h.did, {"files": files, "deleted": [f for f in files if f not in after], "note": p["title"] + ":\n" + handoff_text(h, files)}
+        return agent_step(name, "Builder %d: %s" % (k + 1, p["title"]), go)
+
+    for w, wave in enumerate(waves):
+        if w in book["finished"]:
+            continue
+        if w not in book["merged"]:
+            waiting = [k for k in wave if str(k) not in book["done"]]
+            failed = None
+            if waiting:
+                with ThreadPoolExecutor(max_workers=len(waiting)) as pool:
+                    jobs = {k: pool.submit(build, k) for k in waiting}
+                    for k, job_ in jobs.items():  # let every builder finish, so a retry keeps as much as possible
+                        try:
+                            book["done"][str(k)] = job_.result()
+                        except Exception as err:
+                            failed = failed or err
+                write_down()
+            if failed:
+                raise failed
+            taken, redo = set(), []
+            for k in wave:
+                r = book["done"][str(k)]
+                clash = taken & set(r["files"])
+                if clash:
+                    ctx.log(say, "Two builders changed the same file (" + ", ".join(sorted(clash)) + "). " + parts[k]["title"] + " will be done again, on top of the other one's work.")
+                    redo.append(k)
+                    continue
+                taken |= set(r["files"])
+                for f in r["files"]:
+                    target = ctx.work / f
+                    if f in r["deleted"]:
+                        if target.is_file():
+                            target.unlink()
+                    else:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(place(k) / f, target)
+            book["merged"].append(w)
+            book["redo"][str(w)] = redo
+            write_down()
+        for k in list(book["redo"].get(str(w), [])):
+            name = names(k)
+
+            def again(k=k, name=name):
+                ctx.where = ctx.work
+                h, files = ctx.work_as(runner, name, brief_for(k) + "\n\nAnother builder already changed some of the same files, and their work is in the current folder now. Do your part on top of it, and keep what they did.", True, False)
+                return h.did, parts[k]["title"] + ":\n" + handoff_text(h, files)
+            book["done"][str(k)]["note"] = agent_step(name, "Builder %d again: %s" % (k + 1, parts[k]["title"]), again)
+            book["redo"][str(w)].remove(k)
+            write_down()
+        book["finished"].append(w)
+        write_down()
+    ctx.where = ctx.work
+    notes = [book["done"][str(k)]["note"] for k in range(len(parts))]
+    for k in range(len(parts)):
+        shutil.rmtree(place(k), ignore_errors=True)
+    ledger_file.unlink()
+    return "%d builder%s finished: %s" % (len(parts), "" if len(parts) == 1 else "s", "; ".join(p["title"] for p in parts)), "\n\n".join(notes)
 
 
 def build_graph(ctx: Ctx, runner):
@@ -1006,6 +1178,11 @@ def build_graph(ctx: Ctx, runner):
         ctx.keep_point("builder", state)
         def go():
             ctx.where = ctx.work
+            if ctx.builders > 1:  # the person asked for parallel builders: the job is split, built in separate copies, then put together
+                said, notes = team_build(ctx, runner, ask_typed, agent_step, ledger="parallel.json", agent="planner:split", names=lambda k: "builder:part:%d" % k,
+                                         intro="The person's task:\n" + state["goal"] + answers(state) + "\n\nThe plan:\n" + json.dumps(state["plan"], indent=1),
+                                         job=state["goal"][:1500], cap=ctx.builders, tail=ctx.acting("builder"), log_as="builder")
+                return said, {"fixes": 0, "stalled": False, "blocked": {}, "handoffs": ["The builders:\n" + notes[:6000]]}
             h, files = ctx.work_as(runner, "builder", "You are the building agent, working in a disposable copy of the project (the current folder). Goal:\n" + state["goal"] + answers(state) + "\n\nPlan:\n" + json.dumps(state["plan"], indent=1) + "\n\nMake the change with your edit tools, including tests where the project has tests. You have no shell; another agent runs the tests. Stay inside this folder." + ctx.acting("builder"), True, may_ask(state, "builder"))
             if h.blocked:
                 return question_from(state, "builder", h)
@@ -1336,91 +1513,11 @@ def workflow_graph(ctx: Ctx, runner, agent_step, ask_typed, freeze, approval, de
         return said, result
 
     def run_team(i, state):
-        """Splits a big job between builders that work at the same time, each in its own copy, then puts their work together.
-
-        What is finished is written down as it happens, so a retry only redoes the builder that failed. Two builders that
-        touched the same file are never merged blindly: the later one does its part again, on top of the earlier one."""
-        s, agent = steps[i], "step:%d" % i
-        ledger = ctx.dir / ("team-%d.json" % i)
-        book = json.loads(ledger.read_text(encoding="utf-8")) if ledger.is_file() else None
-        def write_down():
-            ledger.write_text(json.dumps(book), encoding="utf-8")
-        ctx.where = ctx.work
-        if not book:
-            split = ask_typed(agent, Split, context(state) + "\n\nSplit this job between up to 4 builders who will work at the same time, each in their own copy of the project, without seeing each other's work: " + s["do"] + "\n\nLook at the project in the current folder first. Make the parts independent: no file may belong to two parts, and no part may need another part's result. If the job cannot be split like that, return one part. Do not edit anything. Reply with ONLY a JSON object matching this JSON Schema:\n" + json.dumps(Split.model_json_schema()))
-            book = {"parts": [p.model_dump() for p in split.parts], "done": {}, "merged": False, "redo": []}
-            write_down()
-        parts = book["parts"]
-        ctx.log(agent, "%d builder%s: %s" % (len(parts), "" if len(parts) == 1 else "s at the same time", "; ".join(p["title"] for p in parts)))
-        def place(k):
-            return ctx.work.parent / ("part-%d-%d" % (i, k))
-
-        def brief_for(p):
-            return context(state) + "\n\nYou are one of several builders sharing a bigger job: " + s["do"] + persona(s) + "\n\nYour part: " + p["title"] + "\n" + p["do"] + ("\nYour files: " + ", ".join(p["files"]) if p["files"] else "") + "\n\nDo only your part, and keep to your files: other builders are doing the rest. Work in a disposable copy of the project (the current folder), with your edit tools. You have no shell; tests are run by another step. Stay inside this folder."
-
-        def build(k):
-            p, name = parts[k], "step:%d:part:%d" % (i, k)
-            def go():
-                top = place(k)
-                shutil.rmtree(top, ignore_errors=True)
-                shutil.copytree(ctx.work, top)
-                ctx.where = top
-                before = {rel: digest(f) for rel, f in walk(top)}
-                h, _ = ctx.work_as(runner, name, brief_for(p), True, False)
-                after = {rel: digest(f) for rel, f in walk(top)}
-                files = sorted(f for f in set(before) | set(after) if before.get(f) != after.get(f))
-                return h.did, {"files": files, "deleted": [f for f in files if f not in after], "note": p["title"] + ":\n" + handoff_text(h, files)}
-            return agent_step(name, "Builder %d: %s" % (k + 1, p["title"]), go)
-
-        if not book["merged"]:
-            waiting = [k for k in range(len(parts)) if str(k) not in book["done"]]
-            failed = None
-            if waiting:
-                with ThreadPoolExecutor(max_workers=len(waiting)) as pool:
-                    jobs = {k: pool.submit(build, k) for k in waiting}
-                    for k, job in jobs.items():  # let every builder finish, so a retry keeps as much as possible
-                        try:
-                            book["done"][str(k)] = job.result()
-                        except Exception as err:
-                            failed = failed or err
-                write_down()
-            if failed:
-                raise failed
-            taken, redo = set(), []
-            for k in range(len(parts)):
-                r = book["done"][str(k)]
-                clash = taken & set(r["files"])
-                if clash:
-                    ctx.log(agent, "Two builders changed the same file (" + ", ".join(sorted(clash)) + "). " + parts[k]["title"] + " will be done again, on top of the other one's work.")
-                    redo.append(k)
-                    continue
-                taken |= set(r["files"])
-                for f in r["files"]:
-                    target = ctx.work / f
-                    if f in r["deleted"]:
-                        if target.is_file():
-                            target.unlink()
-                    else:
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copyfile(place(k) / f, target)
-            book["merged"], book["redo"] = True, redo
-            write_down()
-        for k in list(book["redo"]):
-            p, name = parts[k], "step:%d:part:%d" % (i, k)
-            def again(p=p, name=name):
-                ctx.where = ctx.work
-                h, files = ctx.work_as(runner, name, brief_for(p) + "\n\nAnother builder already changed some of the same files, and their work is in the current folder now. Do your part on top of it, and keep what they did.", True, False)
-                return h.did, p["title"] + ":\n" + handoff_text(h, files)
-            book["done"][str(k)]["note"] = agent_step(name, "Builder %d again: %s" % (k + 1, p["title"]), again)
-            book["redo"].remove(k)
-            write_down()
-        ctx.where = ctx.work
-        notes = [book["done"][str(k)]["note"] for k in range(len(parts))]
-        for k in range(len(parts)):
-            shutil.rmtree(place(k), ignore_errors=True)
-        ledger.unlink()
-        said = "%d builder%s finished: %s" % (len(parts), "" if len(parts) == 1 else "s", "; ".join(p["title"] for p in parts))
-        return said, {"ok": True, "note": "Step %d (team build):\n%s" % (i + 1, "\n\n".join(notes)[:8000])}
+        """A workflow's team-build step: see team_build."""
+        st = steps[i]
+        said, notes = team_build(ctx, runner, ask_typed, agent_step, ledger="team-%d.json" % i, agent="step:%d" % i, names=lambda k: "step:%d:part:%d" % (i, k),
+                                 intro=context(state), job=st["do"], persona=persona(st), cap=4)
+        return said, {"ok": True, "note": "Step %d (team build):\n%s" % (i + 1, notes[:8000])}
 
     def work_step(i, state):
         """Does one step of work. Returns (summary, result); it does not decide what is next."""
