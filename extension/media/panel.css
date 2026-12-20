@@ -122,14 +122,3 @@ body.in-project .topbar > :is(#itemSelect, #more, #prevItem, #nextItem, .switch,
 .diagram img { width: 100%; cursor: zoom-in; display: block; }
 .diagram .enlarge { font-size: 12px; padding: 2px 8px; margin-bottom: 6px; }
 
-/* Plan limits strip at the top of the Coach */
-.zing-usage { display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; margin: 0; font-size: 12px; border-bottom: 1px solid #8885; background: rgba(0, 0, 0, .25); }
-.zing-usage .zu-row { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
-.zing-usage .zu-w { display: inline-flex; gap: 5px; align-items: center; }
-.zing-usage progress { width: 64px; height: 7px; }
-.zing-usage .zu-ok progress { accent-color: #3fb950; }
-.zing-usage .zu-warn progress { accent-color: #e3a008; }
-.zing-usage .zu-warn b { color: #e3a008; }
-.zing-usage .zu-high progress { accent-color: #e5534b; }
-.zing-usage .zu-high b { color: #e5534b; }
-.zing-usage button { align-self: flex-start; }

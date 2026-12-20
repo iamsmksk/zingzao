@@ -10,7 +10,7 @@ Agents work on a copy of the project and nothing changes in the real project unt
 
 | # | What | Status |
 |---|------|--------|
-| 1 | Plan limits meter in the hub and the Coach, warning before a run, team size line | **Done** (0.71.0) |
+| 1 | Plan limits meter in the hub and the Coach, warning before a run, team size line | Built in 0.71.0; the meter, Check now and the warnings were removed in 0.75.0 at the person's request. The team size line and the quiet queue/repeat pause near a limit stay |
 | 2 | This roadmap file | **Done** |
 | 3 | Checks with no AI, with job history and a failure notice | **Done** (0.72.0) |
 | 4 | Per-file restore | **Done** (0.73.0) |
@@ -91,7 +91,7 @@ Agents work on a copy of the project and nothing changes in the real project unt
 | Webhooks, an API for outside clients, event triggers, always-on dispatch | Skipped | need something running while the editor is closed; ZingZao is IDE-only |
 | One-time and recurring tasks, pause and resume | Done | repeat every N days, off by default |
 | Cron expressions | Skipped | day-based repeats are enough so far |
-| Automation budgets | Done | per-run and daily spending limits; plan limits meter |
+| Automation budgets | Done | per-run and daily spending limits; the queue and repeats pause quietly when Claude reports 90% of a plan limit |
 
 ## Phase 7 and 8: safety and differentiators
 

@@ -8,7 +8,6 @@ const beads = require("./beads");
 const queue = require("./queue");
 const recur = require("./recur");
 const dupes = require("./dupes");
-const usage = require("./usage");
 const checks = require("./checks");
 const bulk = require("./bulk");
 const lessons = require("./lessons");
@@ -105,13 +104,9 @@ h3{font-size:14px;margin:22px 0 4px}
 .steprow b{width:20px}
 .steprow.par{padding-left:26px;font-size:12px;opacity:.85}
 .steprow.par input{flex:none;min-width:0}
-.usage{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;border:1px solid #8884;border-radius:8px;padding:6px 10px;margin:6px 0;font-size:12px}
-.usage .ua{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.usage .uw{display:flex;gap:5px;align-items:center}.usage progress{width:70px;height:7px}
-.usage .lv-ok progress{accent-color:#3fb950}.usage .lv-warn progress{accent-color:#e3a008}.usage .lv-high progress{accent-color:#e5534b}.usage .lv-high b{color:#e5534b}.usage .lv-warn b{color:#e3a008}
 </style></head><body>
 <header><h1>ZingZao agent hub</h1>
 <div class="tabs" id="tabs"></div>
-<div class="usage" id="usage"></div>
 <div class="bar"><input id="q" placeholder="Filter this list"><button id="search" title="Search claude-mem for this text">Search memory</button><button id="connect" title="Give Claude Code, Codex and Gemini a search tool for this project">Connect project search</button><button id="viewer">Open full claude-mem viewer</button><button id="refresh">Refresh</button><span class="who" id="agents"></span></div></header>
 <div id="list"></div>
 <script nonce="${nonce}">
@@ -368,29 +363,6 @@ function swTryPanel(run) {
   return box;
 }
 // What happened in a run, step by step, with the change after each round and what the tools did. Loaded only when opened.
-let usageData = null, usageBusy = false;
-const usageSpan = (sec) => { const m = Math.round(sec / 60); return m >= 60 ? Math.floor(m / 60) + "h " + (m % 60) + "m" : m + "m"; };
-function drawUsage() {
-  const box = $("usage");
-  if (!usageData) return box.replaceChildren();
-  const parts = [el("b", { textContent: "Plan limits" })];
-  usageData.rows.forEach((r) => {
-    if (r.agent === "others") return;
-    const a = el("div", { className: "ua" }, el("span", { textContent: r.label }));
-    if (r.windows.length) r.windows.forEach((w) => a.append(el("span", { className: "uw lv-" + w.level, title: w.label + " window: resets in " + usageSpan(w.resetsInSec) }, el("small", { textContent: w.label }), el("progress", { max: 100, value: w.pct }), el("b", { textContent: Math.round(w.pct) + "%" }), el("small", { textContent: "resets in " + usageSpan(w.resetsInSec) }))));
-    else a.append(el("small", { textContent: r.note }));
-    if (r.windows.length && r.old) a.append(el("small", { textContent: "(as of " + usageSpan(r.ageSec) + " ago)" }));
-    parts.push(a);
-  });
-  parts.push(el("button", { textContent: usageBusy ? "Asking Claude..." : "Check now", disabled: usageBusy, title: "Makes one tiny Claude call (a few cents of your plan) to read the current numbers", onclick: () => { usageBusy = true; drawUsage(); send({ type: "u-refresh" }); } }));
-  const other = usageData.rows.find((r) => r.agent === "others");
-  const bits = [];
-  if (typeof usageData.spentToday === "number") bits.push("Spent by ZingZao today: about $" + usageData.spentToday.toFixed(2) + ".");
-  if (other) bits.push(other.note);
-  if (usageData.error) bits.push(usageData.error);
-  parts.push(el("small", { textContent: bits.join(" ") }));
-  box.replaceChildren(...parts);
-}
 let bdSelMode = false, bdSel = [];
 const swTl = {}, swTlOpen = {}, swTlDiff = {}, swTlAll = {}, swTlAsked = {};
 function swTimeline(run) {
@@ -1375,8 +1347,6 @@ function drawSwarm(rows) {
   }
 }
 setInterval(() => { if (tab === "swarm" || tab === "board") send({ type: "s-poll" }); }, 1200);
-send({ type: "u-get" });
-setInterval(() => send({ type: "u-get" }), 60000);
 setInterval(() => { if (tab === "board" && !(document.activeElement && ["INPUT", "SELECT", "TEXTAREA"].indexOf(document.activeElement.tagName) >= 0)) send({ type: "b-load" }); }, 6000);
 function draw() {
   $("tabs").replaceChildren(...TABS.map(([id, name]) => el("button", { textContent: name + (data && data.counts && data.counts[id] !== undefined ? " (" + data.counts[id] + ")" : ""), className: id === tab ? "on" : "", onclick: () => { tab = id; if (id === "find" && !catalog) send({ type: "catalog" }); if (id === "board") send({ type: "b-load" }); draw(); } })));
@@ -1443,7 +1413,6 @@ window.addEventListener("message", (e) => {
   if (e.data.kind === "board") { const j = JSON.stringify(e.data); if (j === bdJson) return; bdJson = j; bdata = e.data; if (tab !== "board") return; const a = document.activeElement; if (a && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && a.type !== "checkbox" && a.type !== "radio")) && $("list").contains(a)) return; return draw(); }
   if (e.data.kind === "improve-ideas") { if (swImp && swImp.name === e.data.name) { swImp.tasks = e.data.tasks.map((t) => ({ text: t, on: false })); swImp.tasks.slice(0, 2).forEach((t) => { t.on = true; }); if (tab === "swarm") draw(); } return; }
   if (e.data.kind === "board-given") { bdPick = null; bdTicks = []; if (tab === "board") draw(); return; }
-  if (e.data.kind === "usage") { usageData = e.data; usageBusy = false; drawUsage(); return; }
   if (e.data.kind === "bulk-done") { bdSel = []; return; }
   if (e.data.kind === "board-added") { bdForm = { title: "", text: "", after: "", priority: "", due: "" }; return; }
   if (e.data.kind === "grill") {
@@ -1542,8 +1511,6 @@ function open(context, deps) {
     if (fresh.length) { try { cardmeta.touch(cwd, fresh); columns = make(); } catch (_) {} }
     return { columns, error };
   };
-  const postUsage = (error) => panel.webview.postMessage({ kind: "usage", ...usage.snapshot(home), spentToday: cwd ? swarm.spentToday(cwd) : undefined, error: error || "" });
-  const limNote = () => (usage.warning(home) ? "\n\n" + usage.warning(home) + " Practice agents do not use your plan." : "");
   const tlAsked = new Map();
   const postBoard = () => {
     const m = { kind: "board", skills: skillNames(), snippets: snippets.list(home), folder: !!cwd, installed: beads.installed(), beads: beads.enabled(cwd), error: "", columns: [], settings: settings(), spentToday: cwd ? swarm.spentToday(cwd) : 0 };
@@ -1610,7 +1577,7 @@ function open(context, deps) {
         if (!swarm.ready()) return vscode.window.showInformationMessage("ZingZao: open the Agent swarm tab and press Set up LangGraph first.");
         if (improve.busy(cwd) || swarm.list(cwd).some((r) => r.active)) return vscode.window.showInformationMessage("ZingZao: agents are working in this folder right now. Wait for them to finish first.");
         const tasks = m.tasks.filter((t) => typeof t === "string" && t.trim()).slice(0, 3);
-        const pick = await vscode.window.showWarningMessage("Try to improve " + m.name + "?", { modal: true, detail: "I will run " + m.name + " " + tasks.length * 2 + " times, on copies of your project: " + tasks.length + " with its job as it is now, then " + tasks.length + " with one small change to the job. Nothing is added to your project, and the job changes only if you press Keep.\n\nReal agents are Claude Code and use your plan. Practice agents are free and scripted." + limNote() }, "Real agents", "Practice agents");
+        const pick = await vscode.window.showWarningMessage("Try to improve " + m.name + "?", { modal: true, detail: "I will run " + m.name + " " + tasks.length * 2 + " times, on copies of your project: " + tasks.length + " with its job as it is now, then " + tasks.length + " with one small change to the job. Nothing is added to your project, and the job changes only if you press Keep.\n\nReal agents are Claude Code and use your plan. Practice agents are free and scripted." }, "Real agents", "Practice agents");
         if (pick !== "Real agents" && pick !== "Practice agents") return;
         improveSignal = { stopped: false };
         improve.run(cwd, m.name, improve.realDeps(cwd, { runner: pick === "Real agents" ? "claude" : "practice", env: {}, name: m.name, home }), { tasks, signal: improveSignal }).catch((e) => vscode.window.showWarningMessage("ZingZao: " + e.message)).then(() => postSwarm());
@@ -1619,7 +1586,7 @@ function open(context, deps) {
       if (m.type === "b-queue" && cwd && Array.isArray(m.ids) && m.ids.length) {
         if (vscode.workspace.isTrusted === false) return vscode.window.showInformationMessage("ZingZao: trust this folder first. The swarm runs agents and this folder's test command.");
         if (!swarm.ready()) return vscode.window.showInformationMessage("ZingZao: open the Agent swarm tab and press Set up LangGraph first.");
-        const pick = await vscode.window.showWarningMessage("Do these " + m.ids.length + " tasks in order?", { modal: true, detail: "The agents take them one at a time. Each one stops and waits for your approval, and the next starts only after you approve. If you turn one down or it doesn't work out, the queue stops.\n\nReal agents are Claude Code and use your plan. Practice agents are free and scripted." + limNote() }, "Real agents", "Practice agents");
+        const pick = await vscode.window.showWarningMessage("Do these " + m.ids.length + " tasks in order?", { modal: true, detail: "The agents take them one at a time. Each one stops and waits for your approval, and the next starts only after you approve. If you turn one down or it doesn't work out, the queue stops.\n\nReal agents are Claude Code and use your plan. Practice agents are free and scripted." }, "Real agents", "Practice agents");
         if (pick !== "Real agents" && pick !== "Practice agents") return;
         queue.set(cwd, m.ids.filter((x) => typeof x === "string"), pick === "Real agents" ? "claude" : "practice");
         panel.webview.postMessage({ kind: "board-given" });
@@ -1748,12 +1715,6 @@ function open(context, deps) {
         try { cardmeta.snooze(cwd, m.id, m.date); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
         return postBoard();
       }
-      if (m.type === "u-get") return postUsage();
-      if (m.type === "u-refresh") {
-        if (!swarm.ready()) { postUsage("Open the Agent swarm tab and press Set up LangGraph first, so Claude can be asked."); return; }
-        try { await swarm.probe(); postUsage(); } catch (e) { postUsage("Could not read Claude's limits: " + e.message); }
-        return;
-      }
       if (m.type === "c-check-set" && cwd && typeof m.id === "string" && typeof m.cmd === "string") {
         const cmd = m.cmd.trim();
         if (cmd) {
@@ -1840,7 +1801,7 @@ function open(context, deps) {
           ? "Seven or more Claude Code agents will run one after another or in parallel, on your signed-in account. This uses your plan's usage. They can read this folder and edit a temporary copy of it; they have no terminal."
           : "Scripted practice agents will run. No model is called and nothing is used from your plan.";
         const writes = flow ? flow.steps.some((x) => ["build", "team", "test"].includes(x.type)) : !solo || ["builder", "bugfixer"].includes(solo.role);
-        if (!(await confirm(flow ? "Run " + flow.name + "?" : solo ? "Run " + solo.name + "?" : "Deploy the agent swarm?", (m.runner === "claude" && usage.warning(home) ? usage.warning(home) + " " : "") + what + (writes ? (gate && gate.command ? " The tests run in a sandbox, with this command: " + gate.command : " No test command is set up, so nothing will be tested.") + " Your files do not change until you press Approve." : ""), solo || flow ? "Run" : "Deploy"))) return;
+        if (!(await confirm(flow ? "Run " + flow.name + "?" : solo ? "Run " + solo.name + "?" : "Deploy the agent swarm?", what + (writes ? (gate && gate.command ? " The tests run in a sandbox, with this command: " + gate.command : " No test command is set up, so nothing will be tested.") + " Your files do not change until you press Approve." : ""), solo || flow ? "Run" : "Deploy"))) return;
         swarm.start(cwd, m.goal, m.runner, {}, { home, maxParallel: settings().parallel === 2 ? 2 : 1, solo: solo ? solo.name : null, workflow: flow ? flow.name : null });
         return postSwarm();
       }
@@ -2063,7 +2024,7 @@ function open(context, deps) {
         else if (how.mode === "workflow" && typeof how.workflow === "string" && how.workflow) opts.workflow = how.workflow;
         if (typeof how.note === "string") opts.note = how.note;
         const whom = opts.solo ? "Your agent " + opts.solo + " does it." : opts.workflow ? "Your workflow " + opts.workflow + " does it." : opts.quick ? "The short team does it: builder, your tests, reviewer." : "The full team does it.";
-        const pick = await vscode.window.showWarningMessage("Give " + e.id + " to the agents?", { modal: true, detail: e.title + "\n\n" + whom + " They claim it, work on it in a copy of this folder, and ask you before anything changes. If you approve, it is marked done. If you reject, it goes back in the list.\n\nReal agents are Claude Code and use your plan. Practice agents are free and scripted." + limNote() }, "Real agents", "Practice agents");
+        const pick = await vscode.window.showWarningMessage("Give " + e.id + " to the agents?", { modal: true, detail: e.title + "\n\n" + whom + " They claim it, work on it in a copy of this folder, and ask you before anything changes. If you approve, it is marked done. If you reject, it goes back in the list.\n\nReal agents are Claude Code and use your plan. Practice agents are free and scripted." }, "Real agents", "Practice agents");
         if (pick !== "Real agents" && pick !== "Practice agents") return;
         const s = swarm.give(cwd, e.id, pick === "Real agents" ? "claude" : "practice", {}, opts);
         postSwarm();
