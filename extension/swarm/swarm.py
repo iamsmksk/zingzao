@@ -43,7 +43,6 @@ import toolcalls
 import budget
 import limits
 import look
-import projectmap
 import rolemodel
 import sandbox
 from watchdog import Watchdog, kill_tree
@@ -381,13 +380,6 @@ class Ctx:
                 self.mcp = {"path": str(cfg), "allow": ",".join("mcp__" + k for k in names)}
         except (OSError, ValueError, AttributeError):
             pass
-        # A short map of the project (file: function and class names), put in front of every real agent's job so none of them has to explore first.
-        self.map = ""
-        if runner == "claude" and os.environ.get("ZING_SWARM_MAP", "1") != "0" and not (self.dir / "no-map").is_file():
-            try:
-                self.map = projectmap.prefix(projectmap.build(root))
-            except Exception:  # noqa: BLE001  a map is a help, never a reason to stop
-                self.map = ""
         # Which agents the person ticked for this task (in Details). Empty means the usual full team. Not used by one agent, a workflow, the short team or a "what if".
         try:
             raw = (self.dir / "agents.txt").read_text(encoding="utf-8").strip().split(",")
@@ -741,7 +733,7 @@ class ClaudeRunner:
         threading.Thread(target=watch, daemon=True).start()
         result, other, names = None, [], {}
         try:
-            p.stdin.write(getattr(ctx, "map", "") + prompt)
+            p.stdin.write(prompt)
             p.stdin.close()
             for line in p.stdout:
                 dog.saw(time.monotonic())
@@ -999,7 +991,23 @@ def parse(model, text: str):
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:
         raise ValueError("no JSON object in the answer")
-    return model.model_validate_json(text[start:end + 1])
+    raw = text[start:end + 1]
+    try:
+        return model.model_validate_json(raw)
+    except ValidationError as e:
+        # A title that runs a few letters over its limit is not worth failing the whole run for: cut it to the limit.
+        # Anything else that is wrong (a missing field, a wrong type) is still refused.
+        errs = e.errors()
+        if not errs or any(x["type"] != "string_too_long" for x in errs):
+            raise
+        data = json.loads(raw)
+        for x in errs:
+            node = data
+            for key in x["loc"][:-1]:
+                node = node[key]
+            last = x["loc"][-1]
+            node[last] = node[last][: x["ctx"]["max_length"]].rstrip()
+        return model.model_validate(data)
 
 
 def clean_parts(parts, cap):
