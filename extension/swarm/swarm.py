@@ -22,6 +22,7 @@ import hashlib
 import json
 import operator
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -365,6 +366,21 @@ class Ctx:
         except (OSError, ValueError):
             n = 1
         self.builders = n if 2 <= n <= MAX_BUILDERS and not self.workflow and not self.solo else 1
+        # MCP servers the person chose for this task: a settings file kept beside the run's working copy (it may hold secrets). Never from the project.
+        self.mcp = None
+        try:
+            cfg = work_home() / run / "mcp.json"
+            names = [k for k in (json.loads(cfg.read_text(encoding="utf-8")).get("mcpServers") or {}) if re.fullmatch(r"[A-Za-z0-9_-]{1,40}", k)]
+            if names:
+                self.mcp = {"path": str(cfg), "allow": ",".join("mcp__" + k for k in names)}
+        except (OSError, ValueError, AttributeError):
+            pass
+        try:
+            stop = (self.dir / "stop-after.txt").read_text(encoding="utf-8").strip()
+        except OSError:
+            stop = ""
+        # A draft run: only part of the team works (ideas, a plan, or a spec), nothing is built, and the answer is shown to the person.
+        self.stop_after = stop if stop in ("ideas", "plan", "spec") and not self.workflow and not self.solo and not (self.dir / "quick").is_file() else ""
         self.budget = budget.cap(os.environ)
         events = self.dir / "events.jsonl"
         self.spent = budget.spent_in(events.read_text(encoding="utf-8").splitlines()) if events.is_file() else 0.0
@@ -649,8 +665,9 @@ class ClaudeRunner:
     Keep --setting-sources empty: the working folder is writable by agents and by the tests they write, and a
     .claude/settings.json loaded from it can name a command that Claude Code then runs with the person's full rights.
 
-    Never add --allowedTools here: it pre-approves the file tools for every path on the computer. Without it Claude Code
-    allows reads in the working folder (and edits too, under acceptEdits) and refuses everything outside."""
+    Never add --allowedTools for files: it pre-approves the file tools for every path on the computer. Without it Claude Code
+    allows reads in the working folder (and edits too, under acceptEdits) and refuses everything outside. The one exception is the
+    person's chosen MCP servers (ctx.mcp), and then the list holds only names of the form mcp__<server>, never a file tool."""
 
     def __init__(self):
         self.exe = shutil.which("claude")
@@ -665,6 +682,9 @@ class ClaudeRunner:
         if model:
             cmd += ["--model", model]
         cmd += budget.flags(ctx.budget, ctx.spent)
+        if getattr(ctx, "mcp", None):
+            # Only the servers the person chose, and only permission to use their tools. Nothing about files is ever pre-approved.
+            cmd += ["--mcp-config", ctx.mcp["path"], "--allowedTools", ctx.mcp["allow"]]
         p = subprocess.Popen(cmd, cwd=ctx.where, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", **({"start_new_session": True} if os.name != "nt" else {}))
         # Stopped only when it goes quiet for a long while (or runs far too long), never just for being busy.
         idle, cap = Watchdog.limits(os.environ)
@@ -886,6 +906,9 @@ class PracticeRunner:
         if agent == "planner":
             self.say(ctx, agent, "Combining the three ideas into two tasks.")
             return json.dumps({"summary": "Add clearDone to todo.js, proved by a test.", "tasks": [{"title": "Add clearDone(todos)", "files": ["todo.js"]}, {"title": "Test it with a mixed list", "files": ["tests/clear.test.js"]}]})
+        if agent == "planner:spec":
+            self.say(ctx, agent, "Writing the spec.")
+            return "# Spec\n\n## Goal\nPractice: add clearDone.\n\n## What it must do\n- Remove ticked todos.\n\n## How we will know it is done\n- A test with one ticked and one unticked item passes.\n"
         if agent == "planner:split":
             self.say(ctx, agent, "Splitting the job.")
             goal = prompt
@@ -1398,13 +1421,44 @@ def build_graph(ctx: Ctx, runner):
         g.add_edge("quickstart", "builder")
     else:
         g.add_conditional_edges(START, fan_out, ["brainstorm"])
+    after_ideas = "ideas_end" if ctx.stop_after == "ideas" else "planner"
     if ctx.debate:
         g.add_node("debate", debater)
         g.add_edge("brainstorm", "debate")
-        g.add_edge("debate", "planner")
+        g.add_edge("debate", after_ideas)
     else:
-        g.add_edge("brainstorm", "planner")
-    g.add_edge("planner", "builder")
+        g.add_edge("brainstorm", after_ideas)
+    drafts = {"ideas": "ideas_end", "plan": "plan_end", "spec": "spec_end"}
+    if ctx.stop_after:
+        def say_answer(text):
+            ctx.emit("answer", text=text[:20000])
+            return {"outcome": "answered"}
+
+        def ideas_end(state):
+            text = "\n\n".join(state.get("ideas") or [])
+            if state.get("debate"):
+                text += "\n\n" + state["debate"]
+            return say_answer("Ideas for: " + state["goal"] + "\n\n" + text)
+
+        def plan_text(plan):
+            return plan["summary"] + "\n\n" + "\n".join("- " + t["title"] + (" (" + ", ".join(t.get("files") or []) + ")" if t.get("files") else "") for t in plan.get("tasks") or [])
+
+        def plan_end(state):
+            return say_answer("Plan for: " + state["goal"] + "\n\n" + plan_text(state["plan"]))
+
+        def spec_end(state):
+            def go():
+                text = ctx.ask(runner, "planner:spec", "You are the spec-writing agent. Goal:\n" + state["goal"] + "\n\nIdeas from the brainstormers:\n\n" + "\n\n".join(state.get("ideas") or []) + "\n\nThe plan:\n" + plan_text(state["plan"]) + "\n\nLook at the project in the current folder as needed. You cannot change anything. Write a short spec in Markdown, in plain words, with these headings: Goal, What it must do, What it must not do, How we will know it is done (checks someone can run or look at), Files likely involved, Open questions. Reply with the Markdown only.", False)
+                return text[:600], {"spec": text}
+            ctx.where = ctx.work
+            out = agent_step("planner:spec", "Spec writer", go)
+            return say_answer("Spec for: " + state["goal"] + "\n\n" + out["spec"])
+        g.add_node(drafts[ctx.stop_after], {"ideas": ideas_end, "plan": plan_end, "spec": spec_end}[ctx.stop_after])
+        g.add_edge(drafts[ctx.stop_after], END)
+        if ctx.stop_after != "ideas":
+            g.add_edge("planner", drafts[ctx.stop_after])
+    else:
+        g.add_edge("planner", "builder")
     g.add_conditional_edges("builder", or_help, ["tester", "help"])
     g.add_conditional_edges("bugfixer", or_help, ["tester", "help"])
     g.add_conditional_edges("tester", after_tests, ["reviewer", "freeze", "bugfixer", "give_up"])

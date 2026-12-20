@@ -160,7 +160,12 @@ test("real agents are never given pre-approved file tools, which would let them 
   const src = fs.readFileSync(path.join(__dirname, "..", "extension", "swarm", "swarm.py"), "utf8");
   const cmd = src.slice(src.indexOf("cmd = [self.exe"), src.indexOf("model = os.environ"));
   assert.ok(cmd.includes('"--tools"'));
-  assert.ok(!/allowedTools|allowed-tools|dangerously|bypassPermissions/.test(cmd), cmd);
+  // The one permitted use: the person's chosen MCP servers, and the list comes only from names built as mcp__<server>.
+  const mcpBlock = /if getattr\(ctx, "mcp", None\):[\s\S]*?"--allowedTools", ctx\.mcp\["allow"\]\]\r?\n/;
+  assert.ok(mcpBlock.test(src), "the MCP branch is the only place that passes --allowedTools");
+  assert.ok(!/allowedTools|allowed-tools|dangerously|bypassPermissions/.test(src.slice(src.indexOf("cmd = [self.exe"), src.indexOf("model = os.environ")).replace(mcpBlock, "")), cmd);
+  assert.strictEqual((src.match(/"--allowedTools"/g) || []).length, 1, "and it appears once in the whole file (plus the comment)".replace(" (plus the comment)", ""));
+  assert.ok(src.includes('"allow": ",".join("mcp__" + k for k in names)'), "only mcp__ names");
 });
 
 test("one file can be put back while the run's other files stay", { skip, timeout: 120000 }, async () => {

@@ -48,6 +48,8 @@ function start(root, goal, runner, env = {}, opts = {}) {
   if (!goal) throw new Error("Write what the agents should do first.");
   if (goal.length > 4000) throw new Error("That goal is too long (4000 characters at most).");
   if (!["claude", "practice"].includes(runner)) throw new Error("Unknown runner: " + runner);
+  // MCP servers chosen on the task: checked before anything starts, so a missing or changed server stops the run with a clear reason.
+  const mcpConfig = runner === "claude" && Array.isArray(opts.cardMcp) && opts.cardMcp.length ? require("./mcpservers").forRun(opts.home || os.homedir(), root, opts.cardMcp) : null;
   if (!ready()) throw new Error("LangGraph is not set up yet. Press Set up LangGraph first.");
   // One at a time unless the person allowed two. A run that is waiting for their answer still holds its place.
   const cap = Number(opts.maxParallel) === 2 ? 2 : 1, running = list(root).filter((r) => r.active).length;
@@ -66,8 +68,15 @@ function start(root, goal, runner, env = {}, opts = {}) {
   fs.writeFileSync(path.join(dir, "agents.json"), JSON.stringify(team, null, 1));
   if (flow) fs.writeFileSync(path.join(dir, "workflow.json"), JSON.stringify(flow, null, 1));
   if (opts.trial) fs.writeFileSync(path.join(dir, "trial"), "");
+  if (mcpConfig && Object.keys(mcpConfig.mcpServers).length) {
+    // Kept with the run's working copy, not in the project: the settings may hold secrets, and the folder goes when the run is over.
+    const top = path.join(env.ZING_SWARM_WORK || process.env.ZING_SWARM_WORK || path.join(os.homedir(), ".zingzao", "swarm-work"), id);
+    fs.mkdirSync(top, { recursive: true });
+    require("./safewrite").writeFile(path.join(top, "mcp.json"), JSON.stringify(mcpConfig));
+  }
   if (["haiku", "sonnet", "opus"].includes(opts.cardModel)) fs.writeFileSync(path.join(dir, "card-model.txt"), opts.cardModel);
   if (opts.cardDebate === true && !flow && !opts.solo && !opts.quick) fs.writeFileSync(path.join(dir, "debate"), "");
+  if (["ideas", "plan", "spec"].includes(opts.stopAfter) && !flow && !opts.solo && !opts.quick) fs.writeFileSync(path.join(dir, "stop-after.txt"), opts.stopAfter);
   if (Number.isInteger(opts.cardBuilders) && opts.cardBuilders >= 2 && opts.cardBuilders <= 6 && !flow && !opts.solo) fs.writeFileSync(path.join(dir, "builders.txt"), String(opts.cardBuilders));
   if (Number.isInteger(opts.cardRounds) && opts.cardRounds >= 1 && opts.cardRounds <= 6) fs.writeFileSync(path.join(dir, "fix-rounds.txt"), String(opts.cardRounds));
   if (opts.cardSkill) fs.writeFileSync(path.join(dir, "card-skill.json"), JSON.stringify({ name: String(opts.cardSkill.name).slice(0, 80), path: String(opts.cardSkill.path) }));
@@ -181,6 +190,7 @@ function give(root, ticket, runner, env = {}, opts = {}) {
   if (pinned.model) opts.cardModel = pinned.model;
   if (pinned.rounds) opts.cardRounds = pinned.rounds;
   if (pinned.builders) opts.cardBuilders = pinned.builders;
+  if ((pinned.mcp || []).length) opts.cardMcp = pinned.mcp;
   if (pinned.debate) opts.cardDebate = true;
   if (pinned.skill) {
     const found = require("./hub").listSkills(opts.home || os.homedir(), root).find((x) => x.name === pinned.skill);
@@ -216,6 +226,12 @@ function giveBead(root, id, runner, env, opts) {
   catch (err) { try { beads.unclaim(root, id, "swarm"); } catch (_) {} throw err; }
 }
 
+const DRAFT_WORD = { ideas: "list of ideas", plan: "plan", spec: "spec" };
+// A card whose agents only drafted something gets a note saying so, once, so the next person or the next full run knows it exists.
+function draftNote(root, id, r, run) {
+  try { require("./cardmeta").addNote(root, id, "The agents drafted a " + DRAFT_WORD[r.draft] + " for this task (run " + run + "). Open the Agent swarm tab to read it, save it as a file, or carry on in chat. Nothing in your files was changed.", "swarm"); } catch (_) {}
+}
+
 function settleBead(root, run, file, t) {
   const r = read(root, run);
   if (r.status === t.settled) return false;
@@ -230,6 +246,7 @@ function settleBead(root, run, file, t) {
     outcome = "undone";
   } else if (["rejected", "gave-up", "finished", "answered"].includes(r.status) || (["failed", "stopped"].includes(r.status) && !r.canRetry)) {
     outcome = r.status;
+    if (r.status === "answered" && r.draft) draftNote(root, t.id, r, run);
     const stillOn = list(root).some((x) => x.id !== run && x.ticket === t.id && (x.active || x.status === "deployed"));
     if (b && !stillOn && b.status === "in_progress" && b.holder === "swarm") beads.unclaim(root, t.id, "swarm");
   } else return false;
@@ -269,6 +286,7 @@ function settle(root) {
       outcome = "undone";
     } else if (["rejected", "gave-up", "finished", "answered"].includes(r.status) || (["failed", "stopped"].includes(r.status) && !r.canRetry)) {
       outcome = r.status;
+      if (r.status === "answered" && r.draft) draftNote(root, e.id, r, run);
     } else continue;
     const stillOn = list(root).some((x) => x.id !== run && x.ticket === e.id && x.active);
     if (!stillOn && trail.claims(root).some((c) => c.target === e.id && c.role === "build" && c.by === "swarm")) trail.release(root, e.id, "swarm", "agent run " + run + ": " + outcome);
@@ -426,6 +444,7 @@ function read(root, id) {
   const r = { id, quick: fs.existsSync(path.join(dir, "quick")), trial: fs.existsSync(path.join(dir, "trial")), goal: "", runner: "", status: "starting", error: "", errorKind: "", retryable: false, memory: "", ticket: "", spent: 0, whatif: null, points: [], stats: null, agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
   let raw = "";
   try { raw = fs.readFileSync(path.join(dir, "events.jsonl"), "utf8"); } catch (_) {}
+  try { const d = fs.readFileSync(path.join(dir, "stop-after.txt"), "utf8").trim(); if (["ideas", "plan", "spec"].includes(d)) r.draft = d; } catch (_) {}
   const open = {}, live = {};
   r.usage = {};
   for (const line of raw.split("\n")) {
@@ -589,6 +608,21 @@ function retry(root, id, env = {}) {
   return launch(root, id, ["--retry", "--runner", r.runner], env);
 }
 
+// Where a finished draft (ideas, plan or spec) is saved as a file, and saving it. The file name comes from the task's first words.
+function draftFile(root, id) {
+  const r = read(root, id);
+  if (!r.draft || r.status !== "answered" || !r.answer) throw new Error("That run has no draft to save.");
+  const first = String(r.goal || "").split("\n")[0].replace(/^.*?\): /, "");
+  const slug = first.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "task";
+  return { rel: "docs/drafts/" + r.draft + "-" + slug + "-" + id.slice(-4) + ".md", text: r.answer, kind: r.draft, goal: first, ticket: r.ticket };
+}
+function saveDraft(root, id) {
+  const d = draftFile(root, id), file = path.join(root, d.rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  require("./safewrite").writeFile(file, d.text.trim() + "\n");
+  return d;
+}
+
 // What one builder call has cost in the person's own recent runs, to preview what parallel builders would cost. Kept for 30 seconds.
 const costMemo = new Map();
 function buildCost(root, now = Date.now()) {
@@ -628,4 +662,4 @@ function stop(id) {
 
 function stopAll() { for (const id of [...children.keys()]) { try { stop(id); } catch (_) {} } }
 
-module.exports = { buildCost, agentControl, changedFiles, undoFile, probe, timeline, snapshotDiff, limits, budgetEnv, spentToday, rebase, rebaseText, roleModelsEnv, ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };
+module.exports = { draftFile, saveDraft, buildCost, agentControl, changedFiles, undoFile, probe, timeline, snapshotDiff, limits, budgetEnv, spentToday, rebase, rebaseText, roleModelsEnv, ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };

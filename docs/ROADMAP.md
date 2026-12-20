@@ -17,6 +17,8 @@ Agents work on a copy of the project and nothing changes in the real project unt
 | 5 | Per-agent pause, resume, kill; tokens and cost per agent | **Done** (0.74.0) |
 | 6 | Skill curator: success rates, stale and archived skills, improvements the person approves | Not now (the person chose to build only #7 for now) |
 | 7 | Parallel builders (planner splits, each piece in its own copy, merge, test; default 3; cost preview) | **Done** (0.76.0) |
+| 9 | Draft only: brainstorm, plan or spec with part of the team, then save or carry on in chat | **Done** (0.77.0) |
+| 10 | MCP from the hub: find (short list, GitHub link, added sources), add, remove, and use per task | **Done** (0.77.0) |
 | 8 | Worker adapter for Codex and Gemini, provider fallback, multiple boards, URL attachments | Not now (the person chose to build only #7 for now; later as needed) |
 
 ## Phase 1: foundation

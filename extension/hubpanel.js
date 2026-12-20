@@ -21,6 +21,7 @@ const demo = require("./demo");
 const fs = require("fs");
 const path = require("path");
 const swarm = require("./swarm");
+const mcp = require("./mcpservers");
 const myagents = require("./myagents");
 const workflows = require("./workflows");
 let board = null; // the local REST server and board, started by the Open the board button
@@ -124,6 +125,7 @@ const toBoard = (r, title, text) => {
 };
 const row = (title, sub, tag, label, act) => el("div", { className: "row" }, el("div", { className: "t" }, el("b", { textContent: title }), el("small", { textContent: sub || "" })), el("span", { className: "tag", textContent: tag || "" }), act ? el("button", { textContent: label, onclick: act }) : "");
 const send = (m) => vscode.postMessage(m);
+let mcpCat = null, mcpSources = [];
 const NS = "http://www.w3.org/2000/svg";
 const sv = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); if (text) e.textContent = text; return e; };
 let hkind = "", selNode = "", howSel = "";
@@ -501,6 +503,15 @@ function bdLessons() {
   return box;
 }
 // What parallel builders mean for one task, in plain words, with a cost preview from the person's own runs.
+function mcpBox(x) {
+  const have = (bdata && bdata.mcpServers) || [];
+  if (!have.length) return el("small", { className: "why", textContent: "No MCP servers are installed for this project yet." });
+  return el("div", { className: "bdmcp" }, ...have.map((s) => {
+    const box = el("input", { type: "checkbox", checked: (x.mcp || []).includes(s.name) });
+    box.onchange = () => send({ type: "c-mcp", id: x.id, name: s.name, on: box.checked });
+    return el("label", { className: "bdck" }, box, el("span", { textContent: " " + s.name + (s.approved ? "" : " (not approved yet)") }));
+  }));
+}
 function bdBuildersNote(n) {
   if (!n || n < 2) return "";
   const bc = (bdata && bdata.buildCost) || {};
@@ -528,9 +539,13 @@ function bdPicker(x) {
   opt("auto", "Let ZingZao pick", (x.pick.mode === "quick" ? "Short team: " : "Full team: ") + x.pick.why);
   opt("team", "Full team", "brainstorm, plan, build, test, review");
   opt("quick", "Short team", "build, test, review");
+  opt("ideas", "Only brainstorm ideas", "3 brainstormers, nothing is built");
+  opt("plan", "Only draft a plan", "brainstorm and plan, nothing is built");
+  opt("spec", "Only draft a spec", "brainstorm, plan and write a spec, nothing is built");
   if ((bdata.agents || []).length) opt("agent", "One of my agents", "", choose("agent", bdata.agents));
   if ((bdata.workflows || []).length) opt("workflow", "One of my workflows", "", choose("workflow", bdata.workflows));
   const kind = p.mode === "auto" ? x.pick.mode : p.mode;
+  if (["ideas", "plan", "spec"].includes(kind)) box.append(el("small", { className: "why", textContent: "This uses about " + ({ ideas: "3", plan: "4", spec: "5" })[kind] + " Claude calls" + (kind === "ideas" ? " (and 3 more with the debate switched on)" : "") + " and changes nothing in your files. The answer shows in the Agent swarm tab, where you can save it as a file or carry on in your chat. The task stays in To do." }));
   if (["team", "quick", "full"].includes(kind) && x.builders) box.append(el("small", { className: "why", textContent: "Parallel building is on for this task: " + bdBuildersNote(x.builders) }));
   if (["team", "quick", "full"].includes(kind)) box.append(el("small", { className: "why", textContent: kind === "quick" ? "This uses about 3 Claude calls (builder, tester, reviewer), plus more if the tests fail." : "This uses about 7 Claude calls (3 brainstormers, planner, builder, tester, reviewer), plus more if the tests fail, and 3 more with the debate switched on." }));
   const note = el("textarea", { value: p.note, rows: 2, placeholder: x.failed ? "What should they do differently this time?" : "Anything they should know? For example: keep it simple, don't touch the colours" });
@@ -692,6 +707,8 @@ function bdDrawer() {
     el("b", { textContent: "Claude model for this task" }), modelSel,
     el("b", { textContent: "Builders" }), buildSel,
     el("small", { textContent: x.builders ? bdBuildersNote(x.builders) : "One builder does the whole job. For a big job that touches several separate parts, several builders can each take a piece. Real Claude agents only, in the full or short team (not one agent or a workflow, which has its own Team build step)." }),
+    el("b", { textContent: "MCP servers for this task" }), mcpBox(x),
+    el("small", { textContent: "Extra tools the agents may use on this task only. Add servers in the MCP tab. The first time you tick one, ZingZao shows its command and asks. Real Claude agents only." }),
     el("b", { textContent: "How many rounds to keep trying" }), roundsSel,
     el("small", { textContent: "When the tests or the review say no, the agents fix it and check again, this many times. They stop sooner if a round changed nothing, so a stuck task does not burn more usage." }),
     el("b", { textContent: "Let the brainstormers debate" }),
@@ -1338,6 +1355,9 @@ function drawSwarm(rows) {
         el("div", { className: "bar" }, el("button", { className: "on", textContent: ((run.approval.checks || {}).yours || {}).status === "fail" ? "Approve anyway" : "Approve and deploy", onclick: () => send({ type: "s-decide", id: run.id, action: "approve" }) }), el("button", { textContent: "Ask for changes", onclick: () => { send({ type: "s-decide", id: run.id, action: "revise", note: swNote }); if (swNote.trim()) swNote = ""; } }), el("button", { textContent: "Reject", onclick: () => send({ type: "s-decide", id: run.id, action: "reject" }) }))));
     }
     if (run.answer) rows.push(el("pre", { textContent: run.answer }));
+    if (run.draft && run.status === "answered") rows.push(el("div", { className: "bar" },
+      el("button", { textContent: "Save as a file", title: "Saves it in docs/drafts in your project. If it came from a task, the file is attached to it, so the agents read it first next time.", onclick: () => send({ type: "s-draft", id: run.id, then: "save" }) }),
+      el("button", { textContent: "Carry on in chat", title: "Saves it as a file, then tells your assistant to read it and talk it through with you", onclick: () => send({ type: "s-draft", id: run.id, then: "chat" }) })));
     rows.push(swTimeline(run));
     if (!run.workflow && !run.solo) rows.push(swVersions(run));
     if (run.workflow) rows.push(swFlowGraph(run.workflow.steps, run));
@@ -1396,7 +1416,18 @@ function draw() {
     : "Press Use and the skill name lands in your Claude Code chat box. Press Enter there to run it, or add what you want after it, for example: /superpowers:brainstorming a login page. Skills from a plugin are written plugin:skill." }));
   if (tab === "skills") skills.filter((s) => keep(s.name, s.description)).forEach((s) => rows.push(row(s.name, s.description, s.source, "Use", () => send({ type: "send", text: s.slash ? "/" + s.name + " " : (codex || gemini) ? 'Use the "' + s.name + '" skill for this task: ' : "/" + s.name + " " }))));
   if (tab === "chats") data.chats.filter((c) => keep(c.title)).forEach((c) => rows.push(row(c.title, when(c.when), c.agent, "Open", () => send({ type: "chat", agent: c.agent, id: c.id }))));
+  if (tab === "mcp") {
+    rows.push(el("div", { className: "empty", textContent: "MCP servers are extra tools an agent can use, like looking up library documentation or opening a browser. Each one is a program that runs on your computer with your own rights, so ZingZao shows you the exact command and asks before it adds one. Adding a server does not give it to any agent: you choose it per task, in the task's Details." }));
+    rows.push(el("div", { className: "bar" },
+      el("button", { textContent: "Add from a GitHub link", title: "Paste the link of an MCP server's GitHub page. ZingZao reads its README to find the start command and shows it to you first.", onclick: () => send({ type: "mcp-add", how: "github" }) }),
+      el("button", { textContent: "Add a source (GitHub owner/repo)", title: "Like a skills marketplace: a GitHub page that lists MCP servers. Its servers then appear in this list.", onclick: () => send({ type: "mcp-source", do: "add" }) }),
+      el("button", { textContent: "Type a command or web address", onclick: () => send({ type: "mcp-add", how: "text" }) })));
+    if (mcpCat === null) { mcpCat = []; send({ type: "mcp-catalog" }); }
+    mcpCat.filter((c) => keep(c.id, c.about)).forEach((c) => rows.push(row(c.id, c.about + (c.ready ? "" : " (needs " + (c.needs === "uv" ? "uv" : "Node.js") + " installed first)"), c.repo || "ready to add", "Add", () => send(c.repo ? { type: "mcp-add", how: "source", repo: c.repo, id: c.id } : { type: "mcp-add", how: "catalog", id: c.id }))));
+    mcpSources.forEach((r) => rows.push(row(r, "A source you added. Its servers are in the list above.", "source", "Remove source", () => send({ type: "mcp-source", do: "remove", repo: r }))));
+  }
   if (tab === "mcp") data.mcp.filter((m) => keep(m.name, m.where, m.runs)).forEach((m) => rows.push(row(m.name, m.runs ? "runs: " + m.runs : "", m.where, "Open config", () => send({ type: "file", file: m.file }))));
+  if (tab === "mcp") data.mcp.filter((m) => m.where === "this project (.mcp.json)" && keep(m.name)).forEach((m) => rows.push(row(m.name, "added in this project", "remove", "Remove", () => send({ type: "mcp-remove", name: m.name }))));
   if (tab === "beads") {
     if (data.beads === null) rows.push(el("div", { className: "empty", textContent: "Beads is a task list where one task can wait for another. It is not switched on in this folder yet." }), el("div", { className: "bar" }, el("button", { className: "on", textContent: "Set up beads in this folder", onclick: () => send({ type: "b-setup" }) })));
     else rows.push(el("div", { className: "empty", textContent: data.beads.length ? "Tasks you can start now. Tasks that are waiting for another one are on the Board." : "No task is ready to start. Add tasks on the Board, or finish the ones that others are waiting for." }), el("div", { className: "bar" }, el("button", { textContent: "Open the Board", onclick: () => { tab = "board"; send({ type: "b-load" }); draw(); } })));
@@ -1448,6 +1479,8 @@ window.addEventListener("message", (e) => {
   if (e.data.kind === "swarm-draft") { swBusy = false; if (swEdit && e.data.workflow) { swEdit.steps = e.data.workflow.steps; swEdit.name = swEdit.name || e.data.workflow.name; } return draw(); }
   if (e.data.kind === "swarm") { const j = JSON.stringify(e.data); if (j === swJson) return; swJson = j; sw = e.data; if (tab !== "swarm") return; }
   else if (e.data.kind === "catalog") catalog = e.data;
+  else if (e.data.kind === "mcp-reload") { mcpCat = null; draw(); }
+  else if (e.data.kind === "mcp-catalog") { mcpCat = e.data.items; mcpSources = e.data.sources || []; }
   else if (e.data.kind === "load-error") loadError = e.data.message;
   else { data = e.data; loadError = ""; }
   draw();
@@ -1526,9 +1559,10 @@ function open(context, deps) {
     if (fresh.length) { try { cardmeta.touch(cwd, fresh); columns = make(); } catch (_) {} }
     return { columns, error };
   };
+  const mcpNames = () => { try { return mcp.definitions(home, cwd).map((d) => ({ name: d.name, approved: mcp.isApproved(home, d.def) })); } catch (_) { return []; } };
   const tlAsked = new Map();
   const postBoard = () => {
-    const m = { kind: "board", skills: skillNames(), snippets: snippets.list(home), folder: !!cwd, installed: beads.installed(), beads: beads.enabled(cwd), error: "", columns: [], settings: settings(), spentToday: cwd ? swarm.spentToday(cwd) : 0, buildCost: cwd ? swarm.buildCost(cwd) : { perCall: null, runs: 0 } };
+    const m = { kind: "board", skills: skillNames(), snippets: snippets.list(home), folder: !!cwd, installed: beads.installed(), beads: beads.enabled(cwd), error: "", columns: [], settings: settings(), spentToday: cwd ? swarm.spentToday(cwd) : 0, buildCost: cwd ? swarm.buildCost(cwd) : { perCall: null, runs: 0 }, mcpServers: cwd ? mcpNames() : [] };
     if (cwd) {
       try { swarm.settle(cwd); } catch (_) {}
       const now = columnsNow();
@@ -1708,8 +1742,74 @@ function open(context, deps) {
         postBoard();
         return await load("");
       }
+      if (m.type === "mcp-catalog") {
+        const repos = mcp.sources(home), items = mcp.catalog();
+        panel.webview.postMessage({ kind: "mcp-catalog", items, sources: repos });
+        for (const repo of repos) {
+          try { for (const s of await mcp.listSource(repo)) items.push({ id: s.name, about: mcp.describe(s.def).slice(0, 140), repo, ready: true }); }
+          catch (e) { items.push({ id: repo, about: "Could not read this source (" + String(e.message).slice(0, 80) + ").", repo: "", ready: true }); }
+        }
+        return panel.webview.postMessage({ kind: "mcp-catalog", items, sources: repos });
+      }
+      if (m.type === "mcp-source" && ["add", "remove"].includes(m.do)) {
+        try {
+          if (m.do === "add") {
+            const link = await vscode.window.showInputBox({ prompt: "A GitHub page that lists MCP servers: paste its link or write owner/repo", ignoreFocusOut: true });
+            if (!link) return;
+            const repo = mcp.addSource(home, link);
+            vscode.window.showInformationMessage("ZingZao: added the source " + repo + ". Its servers are listed in the MCP tab.");
+          } else mcp.removeSource(home, String(m.repo));
+        } catch (e) { return vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return panel.webview.postMessage({ kind: "mcp-catalog", items: mcp.catalog(), sources: mcp.sources(home) }), panel.webview.postMessage({ kind: "mcp-reload" });
+      }
+      if (m.type === "mcp-add" && cwd && ["catalog", "github", "text", "source"].includes(m.how)) {
+        let name, def, source = "";
+        try {
+          if (m.how === "source") {
+            if (!mcp.sources(home).includes(String(m.repo))) throw new Error("That source is not in your list.");
+            const hit = (await mcp.listSource(String(m.repo))).find((s) => s.name === String(m.id));
+            if (!hit) throw new Error("That server is no longer listed in " + String(m.repo).slice(0, 60) + ".");
+            name = hit.name; def = hit.def; source = m.repo + ", a source you added";
+          } else if (m.how === "catalog") { def = mcp.catalogDef(String(m.id)); name = mcp.cleanName(String(m.id)); source = "ZingZao's own short list"; }
+          else if (m.how === "github") {
+            const link = await vscode.window.showInputBox({ prompt: "Paste the GitHub link of the MCP server (or owner/repo)", ignoreFocusOut: true });
+            if (!link) return;
+            const f = await mcp.fromGithub(link); name = f.name; def = f.def; source = f.repo + ", from " + f.source;
+          } else {
+            const line = await vscode.window.showInputBox({ prompt: "The command that starts the server, or its https:// web address", placeHolder: "npx -y some-mcp-server   or   https://example.com/mcp", ignoreFocusOut: true });
+            if (!line) return;
+            const nm = await vscode.window.showInputBox({ prompt: "A short name for it (letters, numbers, - and _)", ignoreFocusOut: true, validateInput: (v) => (mcp.NAME.test(v) ? null : "Use letters, numbers, - and _ (up to 40).") });
+            if (!nm) return;
+            def = mcp.fromText(line); name = nm; source = "what you typed";
+          }
+        } catch (e) { return vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        const keys = Object.keys(def.env || {});
+        if (!(await confirm("Add the MCP server " + name + " to this project?", "It will run this on your computer, with your own rights, whenever an agent task that uses it starts:\n\n" + mcp.describe(def) + "\n\nFrom: " + source + (keys.length ? "\n\nIt asks for these settings, which you fill in yourself in .mcp.json: " + keys.join(", ") : "") + "\n\nAdd it only if you trust where it comes from. It is saved in this project's .mcp.json, and no agent can use it until you tick it on a task.", "Add it"))) return;
+        try { mcp.add(cwd, name, def); mcp.approve(home, def); } catch (e) { return vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        vscode.window.showInformationMessage("ZingZao: added " + name + ". Tick it in a task's Details to let the agents use it.");
+        return await load("");
+      }
+      if (m.type === "mcp-remove" && cwd && typeof m.name === "string") {
+        if (!(await confirm("Remove the MCP server " + m.name.slice(0, 40) + "?", "It is taken out of this project's .mcp.json. Tasks that used it will ask you to choose another before they run.", "Remove"))) return;
+        try { mcp.remove(cwd, m.name); } catch (e) { return vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return await load("");
+      }
+      if (m.type === "c-mcp" && cwd && typeof m.id === "string" && typeof m.name === "string") {
+        try {
+          const cur = (cardmeta.get(cwd, m.id).mcp || []).filter((n) => n !== m.name);
+          if (m.on) {
+            const d = mcp.definitions(home, cwd).find((x) => x.name === m.name);
+            if (!d) throw new Error("That server is not installed any more.");
+            if (!mcp.isApproved(home, d.def) && !(await confirm("Let agents use " + m.name + " on this task?", "It runs this on your computer, with your own rights:\n\n" + mcp.describe(d.def) + "\n\nFrom: " + d.where + "\n\nOnly the agents of this task get it, only while the task runs, and they may use no other tool because of it.", "Allow"))) return postBoard();
+            mcp.approve(home, d.def);
+            cur.push(m.name);
+          }
+          cardmeta.set(cwd, m.id, { mcp: cur });
+        } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return postBoard();
+      }
       if (m.type === "c-set" && cwd && typeof m.id === "string") {
-        try { cardmeta.set(cwd, m.id, { ...(typeof m.priority === "string" ? { priority: m.priority } : {}), ...(typeof m.due === "string" ? { due: m.due } : {}), ...(typeof m.doneWhen === "string" ? { doneWhen: m.doneWhen } : {}), ...(typeof m.onlyFiles === "string" ? { onlyFiles: m.onlyFiles } : {}), ...(typeof m.mustNot === "string" ? { mustNot: m.mustNot } : {}), ...(typeof m.stopWhen === "string" ? { stopWhen: m.stopWhen } : {}), ...(typeof m.model === "string" ? { model: m.model } : {}), ...(typeof m.rounds === "string" ? { rounds: m.rounds } : {}), ...(typeof m.builders === "string" ? { builders: m.builders } : {}), ...(typeof m.repeatEvery === "string" ? { repeatEvery: m.repeatEvery } : {}), ...(typeof m.repeatAgent === "string" ? { repeatAgent: m.repeatAgent } : {}), ...(typeof m.repeatAuto === "boolean" ? { repeatAuto: m.repeatAuto } : {}), ...(typeof m.debate === "boolean" ? { debate: m.debate } : {}), ...(typeof m.skill === "string" ? { skill: m.skill } : {}) }); }
+        try { cardmeta.set(cwd, m.id, { ...(typeof m.priority === "string" ? { priority: m.priority } : {}), ...(typeof m.due === "string" ? { due: m.due } : {}), ...(typeof m.doneWhen === "string" ? { doneWhen: m.doneWhen } : {}), ...(typeof m.onlyFiles === "string" ? { onlyFiles: m.onlyFiles } : {}), ...(typeof m.mustNot === "string" ? { mustNot: m.mustNot } : {}), ...(typeof m.stopWhen === "string" ? { stopWhen: m.stopWhen } : {}), ...(typeof m.model === "string" ? { model: m.model } : {}), ...(typeof m.rounds === "string" ? { rounds: m.rounds } : {}), ...(typeof m.builders === "string" ? { builders: m.builders } : {}), ...(Array.isArray(m.mcp) ? { mcp: m.mcp } : {}), ...(typeof m.repeatEvery === "string" ? { repeatEvery: m.repeatEvery } : {}), ...(typeof m.repeatAgent === "string" ? { repeatAgent: m.repeatAgent } : {}), ...(typeof m.repeatAuto === "boolean" ? { repeatAuto: m.repeatAuto } : {}), ...(typeof m.debate === "boolean" ? { debate: m.debate } : {}), ...(typeof m.skill === "string" ? { skill: m.skill } : {}) }); }
         catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
         return postBoard();
       }
@@ -1879,6 +1979,15 @@ function open(context, deps) {
         try { swarm.agentControl(cwd, m.id, m.agent, m.action); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
         return postSwarm();
       }
+      if (m.type === "s-draft" && cwd && typeof m.id === "string" && ["save", "chat"].includes(m.then)) {
+        let d; try { d = swarm.draftFile(cwd, m.id); } catch (e) { return vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        const word = { ideas: "ideas", plan: "plan", spec: "spec" }[d.kind];
+        if (!(await confirm("Save the " + word + " as a file?", "It will be saved as " + d.rel + " in your project" + (m.then === "chat" ? ", and your assistant (" + agentLabel() + ") will be told to read it so you can talk it through." : ".") + (d.ticket ? " It is also attached to the task, so the agents read it first when they work on it." : "") + " Nothing else in your files changes.", "Save"))) return;
+        try { d = swarm.saveDraft(cwd, m.id); } catch (e) { return vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        if (d.ticket) { try { cardmeta.attach(cwd, d.ticket, d.rel); } catch (e) { vscode.window.showInformationMessage("ZingZao: saved, but it could not be attached to the task: " + e.message); } }
+        if (m.then === "chat") return await sendToAgent(agentId(), { text: "Please read " + d.rel + ". It is a " + word + " the ZingZao agents drafted for: " + d.goal.slice(0, 300) + ". Let's go through it together and decide what to do next." });
+        return vscode.window.showInformationMessage("ZingZao: saved as " + d.rel + ".");
+      }
       if (m.type === "s-undo-file" && cwd && typeof m.id === "string") {
         const list = swarm.changedFiles(cwd, m.id);
         if (!list.length) return vscode.window.showInformationMessage("ZingZao: this run has no files to put back.");
@@ -2035,6 +2144,7 @@ function open(context, deps) {
         if (stop) return vscode.window.showInformationMessage("ZingZao: " + e.id + (stop === "hold" ? " is on hold. Let it go on the Board first." : stop === "snoozed" ? " is snoozed. Bring it back on the Board first, or wait for its day." : " failed " + kanban.FAIL_LIMIT + " times in a row. Press Let it try again on the Board once you have changed something."));
         const how = m.how && typeof m.how === "object" ? m.how : {}, opts = { home, maxParallel: settings().parallel === 2 ? 2 : 1 };
         if (how.mode === "quick") opts.quick = true;
+        else if (["ideas", "plan", "spec"].includes(how.mode)) opts.stopAfter = how.mode;
         else if (how.mode === "agent" && typeof how.agent === "string" && how.agent) opts.solo = how.agent;
         else if (how.mode === "workflow" && typeof how.workflow === "string" && how.workflow) opts.workflow = how.workflow;
         if (typeof how.note === "string") opts.note = how.note;
