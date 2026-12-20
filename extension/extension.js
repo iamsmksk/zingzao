@@ -89,7 +89,7 @@ async function render(name, context) {
 <meta http-equiv="Content-Security-Policy" content="${csp}"><style>${fonts}</style>
 ${["themes.css", "style.css", "hud.css"].map((f) => `<link rel="stylesheet" href="${uri(practice, f)}">`).join("")}
 <link rel="stylesheet" href="${uri(media, "panel.css")}"></head><body data-view="${name}" data-mermaid="${uri(media, "vendor/mermaid.min.js")}">${body}
-<script src="${uri(media, "shim.js")}"></script><script src="${uri(practice, "app.js")}"></script><script src="${uri(media, "sync.js")}"></script><script src="${uri(media, "practice.js")}"></script><script src="${uri(media, "guide.js")}"></script><script src="${uri(media, "layout.js")}"></script><script src="${uri(media, "help.js")}"></script><script src="${uri(media, "projects.js")}"></script>
+<script src="${uri(media, "shim.js")}"></script><script src="${uri(practice, "app.js")}"></script><script src="${uri(media, "sync.js")}"></script><script src="${uri(media, "practice.js")}"></script><script src="${uri(media, "guide.js")}"></script><script src="${uri(media, "layout.js")}"></script><script src="${uri(media, "help.js")}"></script><script src="${uri(media, "projects.js")}"></script><script src="${uri(media, "usagebar.js")}"></script>
 </body></html>`;
 }
 
@@ -941,6 +941,13 @@ async function projectMessage(msg) {
 }
 
 async function onMessage(name, context, msg) {
+  if (msg.type === "usage-get" || msg.type === "usage-refresh") {
+    const usage = require("./usage"), swarm = require("./swarm"), send = (error) => post(name, { type: "usage", ...usage.snapshot(require("os").homedir()), error: error || "" });
+    if (msg.type === "usage-get") return send();
+    if (!swarm.ready()) return send("Open the ZingZao agent hub, Agent swarm tab, and press Set up LangGraph first, so Claude can be asked.");
+    try { await swarm.probe(); send(); } catch (e) { send("Could not read Claude's limits: " + e.message); }
+    return;
+  }
   if (msg.type === "api") {
     try {
       if (msg.path === "/api/hint" && solo === msg.body.id) throw new Error("Hints are locked in a solo round.");

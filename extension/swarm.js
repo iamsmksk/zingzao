@@ -342,7 +342,7 @@ function snapshotDiff(root, id, file) {
 function launch(root, id, args, env) {
   const dir = path.join(root, ".zing", "swarm", id);
   const out = fs.openSync(path.join(dir, "process.log"), "a");
-  const child = cp.spawn(venvPython(), ["-I", SCRIPT, "--root", root, "--run", id, ...args], { cwd: dir, stdio: ["ignore", out, out], windowsHide: true, detached: process.platform !== "win32", env: { ...process.env, ...(roleModelsEnv() ? { ZING_SWARM_ROLE_MODELS: roleModelsEnv() } : {}), ...(budgetEnv() ? { ZING_SWARM_BUDGET: budgetEnv() } : {}), ...env } });
+  const child = cp.spawn(venvPython(), ["-I", SCRIPT, "--root", root, "--run", id, ...args], { cwd: dir, stdio: ["ignore", out, out], windowsHide: true, detached: process.platform !== "win32", env: { ...process.env, ...(roleModelsEnv() ? { ZING_SWARM_ROLE_MODELS: roleModelsEnv() } : {}), ...(budgetEnv() ? { ZING_SWARM_BUDGET: budgetEnv() } : {}), ZING_USAGE_FILE: require("./usage").file(), ...env } });
   fs.closeSync(out);
   children.set(id, child);
   child.on("exit", () => children.delete(id));
@@ -372,6 +372,16 @@ function ask(prompt, env = {}) {
       resolve(out);
     });
     child.stdin.end(JSON.stringify({ prompt }));
+  });
+}
+
+// One tiny Claude call, only to read how much of the 5-hour and weekly limits is used. Costs a few cents of the plan's usage.
+function probe() {
+  return new Promise((resolve, reject) => {
+    cp.execFile(venvPython(), ["-I", SCRIPT, "--probe"], { timeout: 120000, windowsHide: true, encoding: "utf8", env: { ...process.env, ZING_USAGE_FILE: require("./usage").file() } }, (e, out, err) => {
+      if (e) return reject(new Error((err || e.message).trim().slice(-300)));
+      resolve(out.trim());
+    });
   });
 }
 
@@ -536,4 +546,4 @@ function stop(id) {
 
 function stopAll() { for (const id of [...children.keys()]) { try { stop(id); } catch (_) {} } }
 
-module.exports = { timeline, snapshotDiff, limits, budgetEnv, spentToday, rebase, rebaseText, roleModelsEnv, ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };
+module.exports = { probe, timeline, snapshotDiff, limits, budgetEnv, spentToday, rebase, rebaseText, roleModelsEnv, ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };

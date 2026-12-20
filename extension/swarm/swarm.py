@@ -40,6 +40,7 @@ import guards
 import debate
 import toolcalls
 import budget
+import limits
 import look
 import rolemodel
 import sandbox
@@ -688,6 +689,8 @@ class ClaudeRunner:
                             inp = block.get("input", {})
                             what = inp.get("file_path") or inp.get("pattern") or ""
                             ctx.log(agent, block.get("name", "tool") + " " + os.path.basename(str(what)))
+                elif ev.get("type") == "rate_limit_event":
+                    limits.record(ev)  # the plan's 5-hour and weekly usage, for the meter in the editor
                 elif ev.get("type") == "result":
                     result = ev
             p.wait()
@@ -1642,6 +1645,30 @@ def draft():
     return 0
 
 
+def probe():
+    """--probe: one tiny Claude Code call, only to learn how much of the 5-hour and weekly limits is used. Prints the saved numbers."""
+    exe = shutil.which("claude")
+    if not exe:
+        sys.exit("Claude Code was not found on your PATH. Install it and sign in first.")
+    folder = tempfile.mkdtemp(prefix="zingzao-probe-")
+    try:
+        r = subprocess.run([exe, "-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--setting-sources", "", "--tools", "", "--max-budget-usd", "0.05"], cwd=folder, input="reply with the single word ok", capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+        got = False
+        for line in r.stdout.splitlines():
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if ev.get("type") == "rate_limit_event":
+                got = limits.record(ev) or got
+        if not got:
+            sys.exit("Claude Code did not report any limits. This can happen on an API key or a plan without usage windows.")
+        print("ok")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return 0
+
+
 def ask_one():
     """--ask: reads {"prompt"} on stdin and prints Claude's reply. No tools, no settings and no project files."""
     ask = json.loads(sys.stdin.buffer.read().decode("utf-8"))
@@ -1727,6 +1754,8 @@ def main(argv=None):
         return grill()
     if argv == ["--ask"]:
         return ask_one()
+    if argv == ["--probe"]:
+        return probe()
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True)
     ap.add_argument("--run", required=True)

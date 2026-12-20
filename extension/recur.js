@@ -12,6 +12,7 @@ function tick(root, deps, now = Date.now()) {
     const c = all[id];
     if (!c.repeatEvery) continue;
     if (c.repeatPending) {                                    // it came back earlier and is waiting for its turn to start
+      if (c.repeatAuto && deps.limitHigh && deps.limitHigh()) continue;   // near the plan's limit: wait, it starts after the window resets
       if (!c.repeatAuto || deps.busy(root) || deps.isClosed(root, id)) { if (!c.repeatAuto || deps.isClosed(root, id)) cardmeta.edit(root, id, (x) => { x.repeatPending = ""; }); continue; }
       cardmeta.edit(root, id, (x) => { x.repeatPending = ""; });
       // The brake: a task whose last few runs all failed, gave up or were turned down is not started again by itself. It stays a repeating task.
@@ -49,6 +50,7 @@ function deps(home) {
       }
       return n;
     },
+    limitHigh: () => require("./usage").warning(home),
     busy: (root) => { swarm.settle(root); return swarm.list(root).some((r) => ["starting", "running", "waiting"].includes(r.status)); },
     give: (root, id, agent) => {
       const t = isBead(root, id) ? beads.list(root).find((b) => b.id === id) : trail.get(root, id);

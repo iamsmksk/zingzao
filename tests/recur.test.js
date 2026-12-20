@@ -96,3 +96,18 @@ test("the brake does not hold when the streak is short", () => {
   assert.ok(log.some((l) => l.startsWith("give T-1")));
   assert.strictEqual(cm.get(d, "T-1").repeatAuto, true);
 });
+
+test("plan limit: a repeat that starts by itself waits while Claude's limit is nearly used, then starts after it resets", () => {
+  const d = tmp(), log = [];
+  cm.set(d, "T-1", { repeatEvery: 1, repeatAuto: true }, day("2026-12-01"));
+  let high = true;
+  const deps = { ...fake(new Set(["T-1"]), log), limitHigh: () => high };
+  recur.tick(d, deps, day("2026-12-02"));                     // comes back, waits to start
+  recur.tick(d, deps, day("2026-12-02")); recur.tick(d, deps, day("2026-12-02"));
+  assert.ok(!log.some((l) => l.startsWith("give")), "it must not start near the limit");
+  assert.strictEqual(cm.get(d, "T-1").repeatPending !== "", true, "it keeps waiting, it is not forgotten");
+  assert.strictEqual(cm.get(d, "T-1").notes.length, 1, "and it does not fill the card with notes");
+  high = false;
+  recur.tick(d, deps, day("2026-12-02"));
+  assert.ok(log.some((l) => l.startsWith("give T-1")));
+});

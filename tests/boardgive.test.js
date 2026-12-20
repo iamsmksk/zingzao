@@ -456,3 +456,15 @@ test("with the debate switched on the brainstormers answer each other, and the p
   swarm.decide(d, two.id, "reject", "", env);
   await waitFor(d, two.id, ["rejected"]);
 });
+
+test("plan limit: near the limit the queue waits for you instead of starting a Claude run, and says when it resets", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "queue-")), given = [];
+  queue.set(root, ["a"], "claude");
+  queue.tick(root, { list: () => [], settle() {}, ready: () => true, limitHigh: (r) => (r === "claude" ? "Your weekly Claude limit is 96% used and resets at 4:30 pm." : ""), give: (r, id) => { given.push(id); return { id: "run-a" }; } });
+  assert.deepStrictEqual(given, []);
+  assert.match(queue.get(root).paused, /I stopped before the next one\. Your weekly Claude limit is 96% used/);
+  const root2 = fs.mkdtempSync(path.join(os.tmpdir(), "queue-"));
+  queue.set(root2, ["a"], "practice");     // practice agents do not use the plan, so the limit does not matter
+  queue.tick(root2, { list: () => [], settle() {}, ready: () => true, limitHigh: (r) => (r === "claude" ? "high" : ""), give: (r, id) => { given.push(id); return { id: "run-a" }; } });
+  assert.deepStrictEqual(given, ["a"]);
+});

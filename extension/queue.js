@@ -42,6 +42,9 @@ function tick(root, deps) {
     if (q.paused || !q.items.length) return;
   }
   if (runs.some((r) => ["starting", "running", "waiting"].includes(r.status))) return;
+  // Near the plan's limit the queue waits for you instead of starting a run that may stop part-way.
+  const near = deps.limitHigh ? deps.limitHigh(q.runner) : "";
+  if (near) return save(root, { ...q, paused: "I stopped before the next one. " + near });
   const next = q.items.find((id) => deps.ready(root, id));
   if (!next) return save(root, { ...q, paused: "The tasks left are waiting for other tasks, or are no longer open." });
   try { const run = deps.give(root, next, q.runner); save(root, { ...q, current: run.id, ticket: next }); }
@@ -57,6 +60,7 @@ function deps(home) {
     return e && ["open", ""].includes(trail.states(root)[id] || "") ? e : null;
   };
   return {
+    limitHigh: (runner) => (runner === "claude" ? require("./usage").warning(home) : ""),
     list: swarm.list, settle: swarm.settle, busy: require("./improve").busy,
     ready: (root, id) => {
       if (!find(root, id)) return false;
