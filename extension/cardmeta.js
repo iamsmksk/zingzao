@@ -21,9 +21,9 @@ function writeAll(root, d) {
   require("./safewrite").writeFile(fileOf(root), JSON.stringify(d, null, 1));
 }
 const check = (id) => { if (typeof id !== "string" || !ID.test(id) || id === "__proto__") throw new Error("That is not a task id."); return id; };
-const blank = () => ({ priority: "", due: "", seen: 0, notes: [], hold: false, resetAt: 0, doneWhen: [], onlyFiles: [], model: "", rounds: 0, debate: false, repeatEvery: 0, repeatNext: "", repeatAuto: false, repeatAgent: "", repeatPending: "", skill: "", mustNot: [], stopWhen: [], snooze: "" });
+const blank = () => ({ priority: "", due: "", seen: 0, notes: [], hold: false, resetAt: 0, doneWhen: [], onlyFiles: [], attached: [], model: "", rounds: 0, debate: false, repeatEvery: 0, repeatNext: "", repeatAuto: false, repeatAgent: "", repeatPending: "", skill: "", mustNot: [], stopWhen: [], snooze: "" });
 const own = (d, id) => (Object.prototype.hasOwnProperty.call(d.cards, id) ? d.cards[id] : null);
-const shape = (c) => ({ ...blank(), ...(c || {}), notes: Array.isArray(c && c.notes) ? c.notes : [], doneWhen: Array.isArray(c && c.doneWhen) ? c.doneWhen : [], onlyFiles: Array.isArray(c && c.onlyFiles) ? c.onlyFiles : [] });
+const shape = (c) => ({ ...blank(), ...(c || {}), notes: Array.isArray(c && c.notes) ? c.notes : [], doneWhen: Array.isArray(c && c.doneWhen) ? c.doneWhen : [], onlyFiles: Array.isArray(c && c.onlyFiles) ? c.onlyFiles : [], attached: Array.isArray(c && c.attached) ? c.attached : [] });
 
 // "Done when" lines and the files an agent may change. Written by the person; the agents are told both, and the review warns about the second.
 const toLines = (v) => (Array.isArray(v) ? v : String(v == null ? "" : v).split(/\r?\n/)).map((x) => String(x).trim()).filter(Boolean);
@@ -36,6 +36,27 @@ function cleanFiles(v) {
   for (const f of parts) if (!FILE.test(f) || f.startsWith("/") || f.split("/").includes("..")) throw new Error("That is not a file path I can use: " + f.slice(0, 40) + ". Use paths inside the project, like todo.js or tests/*.js.");
   return parts.slice(0, 10);
 }
+
+// Files the person attached to a card: project paths, one file each. The agents are told to look at them first. Nothing is copied.
+const MAX_ATTACHED = 8;
+const SECRET = /(^|\/)(\.env[^\/]*|id_rsa[^\/]*|id_ed25519[^\/]*|[^\/]*\.(pem|key|pfx|p12)|credentials(\.json)?|\.npmrc|\.netrc)$/i;
+const ATTACH = /^[A-Za-z0-9._\-\/ ()]{1,160}$/;
+function cleanAttach(p) {
+  const f = String(p == null ? "" : p).trim().replace(/\\/g, "/");
+  if (!ATTACH.test(f) || f.startsWith("/") || /^[A-Za-z]:/.test(f) || f.split("/").includes("..") || f.endsWith("/")) throw new Error("That is not a file inside the project: " + f.slice(0, 40));
+  if (f.split("/").includes(".git") || SECRET.test(f)) throw new Error("I will not attach " + f.slice(0, 40) + ": it looks like it holds passwords or keys.");
+  return f;
+}
+function attach(root, id, paths) {
+  const add = (Array.isArray(paths) ? paths : [paths]).map(cleanAttach);
+  return edit(root, id, (c) => {
+    const all = [...c.attached];
+    for (const f of add) if (!all.includes(f)) all.push(f);
+    if (all.length > MAX_ATTACHED) throw new Error("A task can have up to " + MAX_ATTACHED + " files attached. Remove one first.");
+    c.attached = all;
+  });
+}
+function detach(root, id, file) { return edit(root, id, (c) => { c.attached = c.attached.filter((f) => f !== file); }); }
 
 function get(root, id) { return shape(own(readAll(root), check(id))); }
 // Everything at once, for drawing the Board.
@@ -126,7 +147,8 @@ function notesText(root, id) {
 // What the agents are told the task needs to satisfy.
 function specText(root, id) {
   let c; try { c = get(root, id); } catch (_) { return ""; }
-  return [c.doneWhen.length ? "It is done when:\n" + c.doneWhen.map((x) => "- " + x).join("\n") : "", c.onlyFiles.length ? "Only change these files: " + c.onlyFiles.join(", ") : "",
+  const files = c.attached.length ? "The person attached these files. Open and read them first (an image is a picture to look at, for example a screenshot or a sketch of what they want):\n" + c.attached.map((x) => "- " + x).join("\n") : "";
+  return [files, c.doneWhen.length ? "It is done when:\n" + c.doneWhen.map((x) => "- " + x).join("\n") : "", c.onlyFiles.length ? "Only change these files: " + c.onlyFiles.join(", ") : "",
     c.mustNot.length ? "Do not change or break:\n" + c.mustNot.map((x) => "- " + x).join("\n") : "",
     c.stopWhen.length ? "Stop and put your question in \"blocked\", instead of guessing, if:\n" + c.stopWhen.map((x) => "- " + x).join("\n") : ""].filter(Boolean).join("\n");
 }
@@ -144,4 +166,4 @@ function snooze(root, id, date, now = Date.now()) {
   return edit(root, id, (c) => { c.snooze = day; });
 }
 
-module.exports = { dayStr, plusDays, edit, PRIORITIES, validate, get, all, set, touch, addNote, notesText, specText, hold, release, snooze };
+module.exports = { attach, detach, MAX_ATTACHED, dayStr, plusDays, edit, PRIORITIES, validate, get, all, set, touch, addNote, notesText, specText, hold, release, snooze };

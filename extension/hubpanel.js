@@ -7,6 +7,8 @@ const suggest = require("./whereto");
 const beads = require("./beads");
 const queue = require("./queue");
 const recur = require("./recur");
+const dupes = require("./dupes");
+const bulk = require("./bulk");
 const VERSION = (() => { try { return require("./package.json").version; } catch (_) { return "?"; } })();
 const lessons = require("./lessons");
 const improve = require("./improve");
@@ -361,6 +363,7 @@ function swTryPanel(run) {
   return box;
 }
 // What happened in a run, step by step, with the change after each round and what the tools did. Loaded only when opened.
+let bdSelMode = false, bdSel = [];
 const swTl = {}, swTlOpen = {}, swTlDiff = {}, swTlAll = {}, swTlAsked = {};
 function swTimeline(run) {
   const box = el("details", {}, el("summary", { textContent: "Run timeline: what happened, step by step" }));
@@ -539,6 +542,11 @@ function bdCard(c, x) {
     ...(x.note ? [el("small", { className: "tnote", textContent: x.note })] : []));
   const see = (label, on) => el("button", { className: on ? "on" : "", textContent: label, onclick: () => { tab = "swarm"; swNew = false; swRun = x.run; draw(); } });
   t.querySelector(".ttl").onclick = () => { bdDetail = x.id; draw(); };
+  if (bdSelMode) {
+    const pick = el("input", { type: "checkbox", checked: bdSel.includes(x.id), title: "Pick this card" });
+    pick.onchange = () => { bdSel = bdSel.filter((i) => i !== x.id); if (pick.checked) bdSel.push(x.id); draw(); };
+    t.prepend(el("label", { className: "tick" }, pick, el("span", { textContent: bdSel.includes(x.id) ? "picked" : "pick" })));
+  }
   if (c.id !== "waiting") { t.draggable = true; t.ondragstart = (ev) => { ev.dataTransfer.setData("text/plain", x.id); ev.dataTransfer.effectAllowed = "move"; }; }
   if (x.held) t.append(el("button", { className: "on", textContent: "Let it go", onclick: () => send({ type: "c-unblock", id: x.id }) }));
   if (x.snoozed) t.append(el("button", { className: "on", textContent: "Bring it back now", onclick: () => send({ type: "c-unblock", id: x.id }) }));
@@ -643,6 +651,10 @@ function bdDrawer() {
     ...(x.failed ? [el("small", { className: "why", textContent: x.failed })] : []),
     el("div", { className: "row2" }, el("label", {}, el("small", { textContent: "Priority" }), prio), el("label", {}, el("small", { textContent: "Due" }), due)),
     el("b", { textContent: "Done when" }), done,
+    el("b", { textContent: "Files for the agents to look at first" }),
+    ...(x.attached || []).map((f) => el("div", { className: "bar" }, el("span", { textContent: f }), el("button", { textContent: "Remove", onclick: () => send({ type: "c-detach", id: x.id, file: f }) }))),
+    el("div", { className: "bar" }, el("button", { textContent: "Attach a file...", title: "Pick a file from this project, for example a screenshot or a document", onclick: () => send({ type: "c-attach", id: x.id }) })),
+    el("small", { textContent: "Up to 8. The files stay where they are, and the agents are told to read them first. Files that look like passwords or keys are refused." }),
     el("b", { textContent: "Only change these files" }), only,
     ...(x.fromPlan ? [el("small", { textContent: "These come from the plan item, so they are changed in the plan." })] : [el("small", { textContent: "The agents are told both. If they change other files, the review warns you. Your tests still decide if it works." })]),
     el("b", { textContent: "Must not change or break" }), mustNot,
@@ -677,6 +689,22 @@ function bdDrawer() {
   return d;
 }
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && bdDetail) { bdDetail = null; draw(); } });
+function bdBulk() {
+  const bar = el("div", { className: "bar" });
+  const mode = el("button", { className: bdSelMode ? "on" : "", textContent: bdSelMode ? "Done picking" : "Pick several cards", title: "Tick cards, then change them all at once", onclick: () => { bdSelMode = !bdSelMode; if (!bdSelMode) bdSel = []; draw(); } });
+  bar.append(mode);
+  if (!bdSelMode) return bar;
+  bar.append(el("small", { textContent: bdSel.length ? bdSel.length + " picked." : "Tick the cards you want to change." }));
+  if (!bdSel.length) return bar;
+  const go = (action, value) => send({ type: "c-bulk", ids: bdSel.slice(), action, value });
+  const pr = el("select", { title: "Set the priority of every picked card" }, el("option", { value: "", textContent: "Set priority..." }), ...["critical", "high", "medium", "low"].map((p) => el("option", { value: p, textContent: p.charAt(0).toUpperCase() + p.slice(1) })));
+  pr.onchange = () => { if (pr.value) go("priority", pr.value); };
+  const day = el("input", { type: "date", title: "Snooze every picked card until this day" });
+  bar.append(pr, day, el("button", { textContent: "Snooze", onclick: () => { if (day.value) go("snooze", day.value); } }),
+    el("button", { textContent: "Put on hold", onclick: () => go("hold", "") }), el("button", { textContent: "Let go", title: "Take them off hold or snooze", onclick: () => go("release", "") }),
+    el("button", { textContent: "Pick none", onclick: () => { bdSel = []; draw(); } }));
+  return bar;
+}
 function bdFilters() {
   const names = [...new Set(bdata.columns.flatMap((c) => c.cards.map((x) => x.who)).filter(Boolean))].sort();
   const who = el("select", {}, el("option", { value: "", textContent: "Everyone" }), el("option", { value: "__none", textContent: "Nobody yet" }), ...names.map((n) => el("option", { value: n, textContent: n })));
@@ -788,6 +816,7 @@ function drawBoard(rows) {
   rows.push(bdQueue());
   const q = $("q").value.trim().toLowerCase();
   rows.push(bdFilters());
+  rows.push(bdBulk());
   if (bdMsg) rows.push(el("div", { className: "hstat warn", textContent: bdMsg }));
   const shown = (x) => (!q || (x.id + " " + x.title + " " + x.kind).toLowerCase().includes(q)) && (!bdFilter.who || (bdFilter.who === "__none" ? !x.who : x.who === bdFilter.who)) && (!bdFilter.prio || x.priority === bdFilter.prio);
   rows.push(el("div", { className: "kan" }, ...bdata.columns.map((c) => {
@@ -1341,6 +1370,7 @@ window.addEventListener("message", (e) => {
   if (e.data.kind === "board") { const j = JSON.stringify(e.data); if (j === bdJson) return; bdJson = j; bdata = e.data; if (tab !== "board") return; const a = document.activeElement; if (a && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && a.type !== "checkbox" && a.type !== "radio")) && $("list").contains(a)) return; return draw(); }
   if (e.data.kind === "improve-ideas") { if (swImp && swImp.name === e.data.name) { swImp.tasks = e.data.tasks.map((t) => ({ text: t, on: false })); swImp.tasks.slice(0, 2).forEach((t) => { t.on = true; }); if (tab === "swarm") draw(); } return; }
   if (e.data.kind === "board-given") { bdPick = null; bdTicks = []; if (tab === "board") draw(); return; }
+  if (e.data.kind === "bulk-done") { bdSel = []; return; }
   if (e.data.kind === "board-added") { bdForm = { title: "", text: "", after: "", priority: "", due: "" }; return; }
   if (e.data.kind === "grill") {
     const d = e.data;
@@ -1566,6 +1596,8 @@ function open(context, deps) {
         if (typeof m.priority === "string" && m.priority) extra.priority = m.priority;
         if (typeof m.due === "string" && m.due) extra.due = m.due;
         try { cardmeta.validate(extra); } catch (e) { return vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        const same = dupes.findOpen(columnsNow().columns, m.title);
+        if (same) { vscode.window.showInformationMessage("ZingZao: that task is already on the Board: " + same.title + " (" + same.id + "). I did not add a second one."); panel.webview.postMessage({ kind: "board-added" }); return postBoard(); }
         let made = "";
         if (beads.enabled(cwd)) made = beads.create(cwd, { title: m.title, text, after: typeof m.after === "string" && m.after ? [m.after] : [] });
         else if (trail.config(cwd)) made = (trail.add(cwd, { kind: "bug", title: m.title, text, by: "you" }) || {}).id;
@@ -1579,6 +1611,8 @@ function open(context, deps) {
         if (!beads.enabled(cwd) && !trail.config(cwd)) return vscode.window.showInformationMessage("ZingZao: set up beads here, or set up the harness in the Harness tab first. One of them keeps the list.");
         const title = await vscode.window.showInputBox({ title: "Make a task from this", prompt: "Name the task. The saved words go into its details as background that may be out of date.", value: m.title.slice(0, 140) });
         if (!title || !title.trim()) return;
+        const same = dupes.findOpen(columnsNow().columns, title);
+        if (same) return vscode.window.showInformationMessage("ZingZao: that task is already on the Board: " + same.title + " (" + same.id + "). I did not add a second one. You can add the note to it instead.");
         const text = "From a saved note (background only, it may be out of date, so check it first):\n" + m.text.slice(0, 1500);
         try {
           const made = beads.enabled(cwd) ? beads.create(cwd, { title: title.trim().slice(0, 140), text, after: [] }) : (trail.add(cwd, { kind: "bug", title: title.trim().slice(0, 140), text, by: "you" }) || {}).id;
@@ -1637,6 +1671,29 @@ function open(context, deps) {
         try { cardmeta.snooze(cwd, m.id, m.date); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
         return postBoard();
       }
+      if (m.type === "c-bulk" && cwd && Array.isArray(m.ids)) {
+        const cols = columnsNow().columns, find = (id) => { for (const c of cols) for (const x of c.cards) if (x.id === id) return { x, col: c.id }; return null; };
+        if (m.action === "hold" && !(await confirm("Put " + m.ids.length + " card(s) on hold?", "They move to Blocked. The agents, and the queue, will not pick them up until you let them go.", "Put on hold"))) return;
+        try {
+          const r = bulk.apply(cwd, { find }, m.ids, String(m.action), typeof m.value === "string" ? m.value : "");
+          vscode.window.showInformationMessage("ZingZao: changed " + r.done.length + " card(s)." + (r.skipped.length ? " Skipped " + r.skipped.length + ": " + r.skipped.slice(0, 3).map((s) => s.id + " (" + s.why + ")").join("; ") + (r.skipped.length > 3 ? "; and more." : "") : ""));
+          panel.webview.postMessage({ kind: "bulk-done" });
+        } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return postBoard();
+      }
+      if (m.type === "c-attach" && cwd && typeof m.id === "string") {
+        const picked = await vscode.window.showOpenDialog({ canSelectMany: true, canSelectFiles: true, canSelectFolders: false, defaultUri: vscode.Uri.file(cwd), openLabel: "Attach", title: "Attach files from this project" });
+        if (!picked || !picked.length) return;
+        const rels = [];
+        for (const u of picked) {
+          const rel = path.relative(cwd, u.fsPath);
+          if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) { vscode.window.showWarningMessage("ZingZao: " + path.basename(u.fsPath) + " is outside this project, so I did not attach it."); continue; }
+          rels.push(rel.split(path.sep).join("/"));
+        }
+        for (const rel of rels) { try { cardmeta.attach(cwd, m.id, rel); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); } }
+        return postBoard();
+      }
+      if (m.type === "c-detach" && cwd && typeof m.id === "string" && typeof m.file === "string") { try { cardmeta.detach(cwd, m.id, m.file); } catch (_) {} return postBoard(); }
       if (m.type === "c-unblock" && cwd && typeof m.id === "string") { try { cardmeta.release(cwd, m.id); } catch (_) {} return postBoard(); }
       if (m.type === "c-move" && cwd && typeof m.id === "string" && ["done", "blocked", "todo"].includes(m.to)) {
         const at = columnsNow().columns.flatMap((c) => c.cards.map((x) => ({ x, col: c.id }))).find((e) => e.x.id === m.id);

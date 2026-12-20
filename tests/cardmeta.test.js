@@ -155,3 +155,19 @@ test("a card can ask for more rounds of fixing, from 1 to 6", () => {
   assert.strictEqual(cm.get(d, "T-1").rounds, 0);
   for (const bad of [7, -1, 1.5, "lots"]) assert.throws(() => cm.set(d, "T-1", { rounds: bad }), /1 and 6/);
 });
+
+test("files can be attached to a card: project paths only, no secrets, up to 8, and the agents are told", () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "attach-"));
+  cm.attach(d, "T-1", ["docs/sketch.png", "src/app.js"]);
+  cm.attach(d, "T-1", "src/app.js");                                   // again: no repeat
+  assert.deepStrictEqual(cm.get(d, "T-1").attached, ["docs/sketch.png", "src/app.js"]);
+  assert.match(cm.specText(d, "T-1"), /Open and read them first[\s\S]*- docs\/sketch\.png[\s\S]*- src\/app\.js/);
+  for (const bad of ["../outside.txt", "/etc/passwd", "C:/Windows/x.txt", ".env", "config/.env.local", "keys/id_rsa", "cert/site.pem", ".git/config", "dir/"]) assert.throws(() => cm.attach(d, "T-2", bad), /not a file inside|will not attach/, bad);
+  assert.deepStrictEqual(cm.get(d, "T-2").attached, []);
+  cm.detach(d, "T-1", "src/app.js");
+  assert.deepStrictEqual(cm.get(d, "T-1").attached, ["docs/sketch.png"]);
+  for (let i = 0; i < 7; i++) cm.attach(d, "T-3", "f" + i + ".txt");
+  cm.attach(d, "T-3", "f7.txt");
+  assert.throws(() => cm.attach(d, "T-3", "f8.txt"), /up to 8/);
+  assert.strictEqual(cm.get(d, "T-3").attached.length, 8);
+});
