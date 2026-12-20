@@ -509,6 +509,41 @@ function undo(root, id) {
   fs.appendFileSync(path.join(dir, "events.jsonl"), JSON.stringify({ t: Date.now() / 1000, type: "run-end", status: "undone" }) + "\n");
 }
 
+// The files an approved run changed, and where each one stands now: "agents" (still the agents' version), "back" (already as it was before),
+// or "edited" (changed by the person since, so putting the old one back would lose that work). Read from the run's own backup list.
+function changedFiles(root, id) {
+  const r = read(root, id);
+  const dir = path.join(root, ".zing", "swarm", id), mf = path.join(dir, "backup", "manifest.json");
+  if (r.active || r.status === "undone" || !fs.existsSync(mf)) return [];
+  const manifest = JSON.parse(fs.readFileSync(mf, "utf8"));
+  return manifest.map((m) => {
+    const now = sha(path.resolve(root, m.file));
+    return { file: m.file, isNew: !m.before, removed: m.after === null, state: now === m.before ? "back" : now === m.after ? "agents" : "edited" };
+  });
+}
+
+// Puts ONE file back as it was before the agents' change, and leaves the run's other files as they are.
+// A file the person has edited since is refused unless force is true, because that would throw their work away.
+function undoFile(root, id, file, opts = {}) {
+  const r = read(root, id);
+  if (r.active || r.status === "undone") throw new Error("That run can not give a single file back now.");
+  const dir = path.join(root, ".zing", "swarm", id), backup = path.join(dir, "backup"), mf = path.join(backup, "manifest.json");
+  if (!fs.existsSync(mf)) throw new Error("There is no backup for that run.");
+  const m = JSON.parse(fs.readFileSync(mf, "utf8")).find((x) => x.file === String(file));
+  if (!m) throw new Error("That run did not change " + String(file).slice(0, 80) + ".");
+  const target = path.resolve(root, m.file);
+  if (!target.startsWith(path.resolve(root) + path.sep)) throw new Error("The backup names a file outside this folder.");
+  const now = sha(target);
+  if (now === m.before) throw new Error(m.file + " is already as it was before this run.");
+  if (now !== m.after && opts.force !== true) { const e = new Error(m.file + " has changed since the agents' work was added. Putting the old one back would lose your newer work."); e.code = "edited"; throw e; }
+  if (m.before) {
+    if (sha(path.join(backup, "files", m.file)) !== m.before) throw new Error("The backup copy of " + m.file + " is damaged, so nothing was changed.");
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(backup, "files", m.file), target);
+  } else if (now !== null) fs.unlinkSync(target);
+  fs.appendFileSync(path.join(dir, "events.jsonl"), JSON.stringify({ t: Date.now() / 1000, type: "file-restored", file: m.file }) + "\n");
+}
+
 function decide(root, id, action, note = "", env = {}, pick = null) {
   if (!["approve", "reject", "revise"].includes(action)) throw new Error("Unknown answer: " + action);
   note = String(note).trim().slice(0, 4000);
@@ -546,4 +581,4 @@ function stop(id) {
 
 function stopAll() { for (const id of [...children.keys()]) { try { stop(id); } catch (_) {} } }
 
-module.exports = { probe, timeline, snapshotDiff, limits, budgetEnv, spentToday, rebase, rebaseText, roleModelsEnv, ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };
+module.exports = { changedFiles, undoFile, probe, timeline, snapshotDiff, limits, budgetEnv, spentToday, rebase, rebaseText, roleModelsEnv, ready, install, ask, grill, draft, whatif, told, withNote, give, settle, start, read, list, decide, retry, undo, stop, stopAll, venvPython };

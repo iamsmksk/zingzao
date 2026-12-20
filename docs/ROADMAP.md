@@ -13,7 +13,7 @@ Agents work on a copy of the project and nothing changes in the real project unt
 | 1 | Plan limits meter in the hub and the Coach, warning before a run, team size line | **Done** (0.71.0) |
 | 2 | This roadmap file | **Done** |
 | 3 | Checks with no AI, with job history and a failure notice | **Done** (0.72.0) |
-| 4 | Per-file restore | Planned |
+| 4 | Per-file restore | **Done** (0.73.0) |
 | 5 | Per-agent pause, resume, kill; tokens and cost per agent | Planned |
 | 6 | Skill curator: success rates, stale and archived skills, improvements the person approves | Planned |
 | 7 | Parallel builders (planner splits, each piece in its own copy, merge, test; default 3; cost preview) | Planned |
@@ -34,7 +34,7 @@ Agents work on a copy of the project and nothing changes in the real project unt
 | Task execution attempt history | Done | every run kept, timeline, compare versions |
 | Separate task and run lifecycle | Done | a task (card) has many runs |
 | Per-agent cost, tokens, duration, errors | Partly | cost is recorded per call and times are on the timeline; no per-agent rollup, no token counts (#5) |
-| Per-file restore, file history, checkpoints | Partly | whole-run Undo and the change after every round exist; per file is Planned (#4) |
+| Per-file restore, file history, checkpoints | Done for approved runs (0.73.0) | "Put one file back" on a run, from the run's own backup; the change after every round is kept too. A general file history outside runs is not built |
 | Skill usage tracking | Done | Harness shows used and idle |
 | Skill success rate, staleness, versions, suggestions, approval | Planned (#6) | |
 | Deterministic recurring checks, script-only jobs, job history, failure notices | Done (0.72.0) | `checks.js`, `recur.runCheck`; a command the person approved runs when the task comes due; a pass keeps it done, a failure brings it back and the agents start only if asked |

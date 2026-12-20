@@ -1304,6 +1304,7 @@ function drawSwarm(rows) {
     if (run.active) rows.push(el("div", { className: "bar" }, el("button", { textContent: "Stop the agents", onclick: () => send({ type: "s-stop", id: run.id }) })));
     if (!run.active && (run.canUndo || run.hasResult)) rows.push(el("div", { className: "bar" },
       run.canUndo ? el("button", { textContent: "Undo this run", title: "Puts your files back as they were before these changes were added", onclick: () => send({ type: "s-undo", id: run.id }) }) : "",
+      run.canUndo ? el("button", { textContent: "Put one file back", title: "Pick one file the agents changed and put only that one back as it was", onclick: () => send({ type: "s-undo-file", id: run.id }) }) : "",
       run.hasResult ? el("button", { textContent: "See what the agents made", title: "Their files are kept, whether you approved them or not", onclick: () => send({ type: "s-results", id: run.id }) }) : ""));
     if (run.status === "waiting" && run.approval && run.approval.kind === "step") rows.push(swStepCard(run));
     if (run.status === "waiting" && run.approval && run.approval.kind === "question") rows.push(swQuestionCard(run));
@@ -1871,6 +1872,21 @@ function open(context, deps) {
       if (m.type === "s-undo" && cwd && typeof m.id === "string") {
         if (!(await confirm("Undo this run?", "The files these agents changed go back to how they were before you approved. If you have edited any of them since, nothing is touched. The agents' version stays saved.", "Undo"))) return;
         swarm.undo(cwd, m.id);
+        return postSwarm();
+      }
+      if (m.type === "s-undo-file" && cwd && typeof m.id === "string") {
+        const list = swarm.changedFiles(cwd, m.id);
+        if (!list.length) return vscode.window.showInformationMessage("ZingZao: this run has no files to put back.");
+        const words = { agents: "the agents' version is in your project", back: "already as it was before", edited: "you have edited it since" };
+        const pick = await vscode.window.showQuickPick(list.map((f) => ({ label: f.file, description: (f.isNew ? "new file, " : "") + words[f.state], f })), { placeHolder: "Which file should go back as it was before this run?" });
+        if (!pick) return;
+        if (pick.f.state === "back") return vscode.window.showInformationMessage("ZingZao: " + pick.f.file + " is already as it was before this run.");
+        const lose = pick.f.state === "edited";
+        const go = await confirm(lose ? "Throw away your own edits?" : "Put this file back?", lose
+          ? pick.f.file + " has your own changes in it that came after the agents' work. Putting the old version back deletes those changes, and this can not be undone."
+          : pick.f.file + (pick.f.isNew ? " was made by the agents, so it will be deleted." : " goes back to how it was before this run.") + " The other files stay as they are. The agents' version stays saved.", lose ? "Throw away my edits" : "Put it back");
+        if (!go) return;
+        try { swarm.undoFile(cwd, m.id, pick.f.file, { force: lose }); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
         return postSwarm();
       }
       if (m.type === "s-results" && cwd && typeof m.id === "string") return await vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(swarm.read(cwd, m.id).resultDir));

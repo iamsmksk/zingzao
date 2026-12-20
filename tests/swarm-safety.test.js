@@ -162,3 +162,39 @@ test("real agents are never given pre-approved file tools, which would let them 
   assert.ok(cmd.includes('"--tools"'));
   assert.ok(!/allowedTools|allowed-tools|dangerously|bypassPermissions/.test(cmd), cmd);
 });
+
+test("one file can be put back while the run's other files stay", { skip, timeout: 120000 }, async () => {
+  const d = await make();
+  const before = get(d, "todo.js");
+  const run = await toApproval(d);
+  const r = await answer(d, run, "approve");
+  assert.strictEqual(r.status, "deployed", r.error);
+  const list = swarm.changedFiles(d, run.id);
+  assert.ok(list.length >= 2, "the run changed more than one file");
+  assert.ok(list.every((f) => f.state === "agents"));
+  const made = list.find((f) => f.isNew);
+  assert.ok(made, "one of the files is new");
+  swarm.undoFile(d, run.id, "todo.js");
+  assert.strictEqual(get(d, "todo.js"), before, "that file is as it was");
+  assert.ok(fs.existsSync(path.join(d, made.file)), "the new file is still there");
+  assert.strictEqual(swarm.changedFiles(d, run.id).find((f) => f.file === "todo.js").state, "back");
+  assert.throws(() => swarm.undoFile(d, run.id, "todo.js"), /already as it was/);
+  swarm.undoFile(d, run.id, made.file);
+  assert.ok(!fs.existsSync(path.join(d, made.file)), "a file the agents made is removed");
+  assert.ok(swarm.changedFiles(d, run.id).every((f) => f.state === "back"));
+});
+
+test("a file you edited since is refused unless you say so, and the rest is never touched", { skip, timeout: 120000 }, async () => {
+  const d = await make();
+  const before = get(d, "todo.js");
+  const run = await toApproval(d);
+  await answer(d, run, "approve");
+  fs.appendFileSync(path.join(d, "todo.js"), "\n// my later work\n");
+  assert.strictEqual(swarm.changedFiles(d, run.id).find((f) => f.file === "todo.js").state, "edited");
+  assert.throws(() => swarm.undoFile(d, run.id, "todo.js"), (e) => e.code === "edited" && /lose your newer work/.test(e.message));
+  assert.match(get(d, "todo.js"), /my later work/);
+  assert.throws(() => swarm.undoFile(d, run.id, "../outside.txt"), /did not change/);
+  assert.throws(() => swarm.undoFile(d, run.id, "nope.js"), /did not change/);
+  swarm.undoFile(d, run.id, "todo.js", { force: true });
+  assert.strictEqual(get(d, "todo.js"), before);
+});
