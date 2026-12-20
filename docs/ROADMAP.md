@@ -19,6 +19,8 @@ Agents work on a copy of the project and nothing changes in the real project unt
 | 7 | Parallel builders (planner splits, each piece in its own copy, merge, test; default 3; cost preview) | **Done** (0.76.0) |
 | 9 | Draft only: brainstorm, plan or spec with part of the team, then save or carry on in chat | **Done** (0.77.0) |
 | 10 | MCP from the hub: find (short list, GitHub link, added sources), add, remove, and use per task | **Done** (0.77.0) |
+| 11 | Choose which agents work on a task; several skills per task; Use in chat on MCP rows | **Done** (0.78.0) |
+| 12 | Project map for agents (compact file tree and function names, built with no AI, so agents skip exploring) | Planned |
 | 8 | Worker adapter for Codex and Gemini, provider fallback, multiple boards, URL attachments | Not now (the person chose to build only #7 for now; later as needed) |
 
 ## Phase 1: foundation

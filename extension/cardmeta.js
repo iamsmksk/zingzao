@@ -21,7 +21,16 @@ function writeAll(root, d) {
   require("./safewrite").writeFile(fileOf(root), JSON.stringify(d, null, 1));
 }
 const check = (id) => { if (typeof id !== "string" || !ID.test(id) || id === "__proto__") throw new Error("That is not a task id."); return id; };
-const blank = () => ({ priority: "", due: "", seen: 0, notes: [], hold: false, resetAt: 0, doneWhen: [], onlyFiles: [], attached: [], checkCmd: "", checks: [], model: "", rounds: 0, builders: 0, mcp: [], debate: false, repeatEvery: 0, repeatNext: "", repeatAuto: false, repeatAgent: "", repeatPending: "", skill: "", mustNot: [], stopWhen: [], snooze: "" });
+// The agents a task can choose, in the order the pipeline runs them. An empty list means the usual team.
+const AGENT_IDS = ["brainstorm", "debate", "planner", "spec", "builder", "tester", "fixer", "reviewer"];
+function checkAgents(list) {
+  if (!Array.isArray(list) || list.some((a) => !AGENT_IDS.includes(a))) throw new Error("Pick agents from the list.");
+  const has = (a) => list.includes(a);
+  if (has("debate") && !has("brainstorm")) throw new Error("The debate needs the brainstormers: they are the ones who debate.");
+  if (has("fixer") && !has("tester")) throw new Error("The bug fixer works on what the tester finds, so tick the tester too.");
+  if (has("reviewer") && !has("builder") && !has("fixer")) throw new Error("The reviewer checks changes, so tick the builder or the bug fixer too.");
+}
+const blank = () => ({ priority: "", due: "", seen: 0, notes: [], hold: false, resetAt: 0, doneWhen: [], onlyFiles: [], attached: [], checkCmd: "", checks: [], model: "", rounds: 0, builders: 0, mcp: [], skills: [], agents: [], debate: false, repeatEvery: 0, repeatNext: "", repeatAuto: false, repeatAgent: "", repeatPending: "", skill: "", mustNot: [], stopWhen: [], snooze: "" });
 const own = (d, id) => (Object.prototype.hasOwnProperty.call(d.cards, id) ? d.cards[id] : null);
 const shape = (c) => ({ ...blank(), ...(c || {}), notes: Array.isArray(c && c.notes) ? c.notes : [], doneWhen: Array.isArray(c && c.doneWhen) ? c.doneWhen : [], onlyFiles: Array.isArray(c && c.onlyFiles) ? c.onlyFiles : [], attached: Array.isArray(c && c.attached) ? c.attached : [], checks: Array.isArray(c && c.checks) ? c.checks : [] });
 
@@ -89,6 +98,8 @@ function validate(fields) {
   if (fields.due !== undefined && fields.due !== "" && !validDate(String(fields.due))) throw new Error("The due date must be a real date, like 2026-12-24.");
   if (fields.onlyFiles !== undefined) cleanFiles(fields.onlyFiles);
   if (fields.model !== undefined && !["", "haiku", "sonnet", "opus"].includes(fields.model)) throw new Error("The model must be one of: haiku, sonnet, opus (or empty for the usual one).");
+  if (fields.skills !== undefined && (!Array.isArray(fields.skills) || fields.skills.length > 4 || fields.skills.some((n) => !/^[A-Za-z0-9._:\- ]{1,80}$/.test(String(n))))) throw new Error("A task can use up to 4 skills.");
+  if (fields.agents !== undefined) checkAgents(fields.agents);
   if (fields.mcp !== undefined && (!Array.isArray(fields.mcp) || fields.mcp.length > 4 || fields.mcp.some((n) => !/^[A-Za-z0-9_-]{1,40}$/.test(String(n))))) throw new Error("A task can use up to 4 MCP servers, named with letters, numbers, - and _.");
   if (fields.builders !== undefined && fields.builders !== "" && fields.builders !== 0 && !(Number.isInteger(Number(fields.builders)) && Number(fields.builders) >= 2 && Number(fields.builders) <= 6)) throw new Error("Builders must be from 2 to 6, or empty for one builder.");
   if (fields.rounds !== undefined && fields.rounds !== "" && fields.rounds !== 0 && !(Number.isInteger(Number(fields.rounds)) && Number(fields.rounds) >= 1 && Number(fields.rounds) <= 6)) throw new Error("The rounds must be a whole number between 1 and 6 (or empty for the usual two).");
@@ -127,6 +138,8 @@ function set(root, id, fields, now = Date.now()) {
       if (fields.repeatAgent !== undefined) c.repeatAgent = String(fields.repeatAgent).trim();
     }
     if (fields.rounds !== undefined) c.rounds = fields.rounds === "" ? 0 : Number(fields.rounds);
+    if (fields.skills !== undefined) { c.skills = [...new Set(fields.skills.map((n) => String(n).trim()))]; c.skill = ""; }
+    if (fields.agents !== undefined) c.agents = AGENT_IDS.filter((a) => fields.agents.includes(a));
     if (fields.mcp !== undefined) c.mcp = [...new Set(fields.mcp.map(String))];
     if (fields.builders !== undefined) c.builders = fields.builders === "" ? 0 : Number(fields.builders);
     if (fields.skill !== undefined) c.skill = String(fields.skill).trim();
@@ -181,4 +194,4 @@ function snooze(root, id, date, now = Date.now()) {
   return edit(root, id, (c) => { c.snooze = day; });
 }
 
-module.exports = { addCheck, attach, detach, MAX_ATTACHED, dayStr, plusDays, edit, PRIORITIES, validate, get, all, set, touch, addNote, notesText, specText, hold, release, snooze };
+module.exports = { AGENT_IDS, checkAgents, addCheck, attach, detach, MAX_ATTACHED, dayStr, plusDays, edit, PRIORITIES, validate, get, all, set, touch, addNote, notesText, specText, hold, release, snooze };

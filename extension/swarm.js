@@ -76,10 +76,11 @@ function start(root, goal, runner, env = {}, opts = {}) {
   }
   if (["haiku", "sonnet", "opus"].includes(opts.cardModel)) fs.writeFileSync(path.join(dir, "card-model.txt"), opts.cardModel);
   if (opts.cardDebate === true && !flow && !opts.solo && !opts.quick) fs.writeFileSync(path.join(dir, "debate"), "");
-  if (["ideas", "plan", "spec"].includes(opts.stopAfter) && !flow && !opts.solo && !opts.quick) fs.writeFileSync(path.join(dir, "stop-after.txt"), opts.stopAfter);
+  if (Array.isArray(opts.cardAgents) && opts.cardAgents.length && !flow && !opts.solo && !opts.quick) fs.writeFileSync(path.join(dir, "agents.txt"), opts.cardAgents.filter((a) => require("./cardmeta").AGENT_IDS.includes(a)).join(","));
   if (Number.isInteger(opts.cardBuilders) && opts.cardBuilders >= 2 && opts.cardBuilders <= 6 && !flow && !opts.solo) fs.writeFileSync(path.join(dir, "builders.txt"), String(opts.cardBuilders));
   if (Number.isInteger(opts.cardRounds) && opts.cardRounds >= 1 && opts.cardRounds <= 6) fs.writeFileSync(path.join(dir, "fix-rounds.txt"), String(opts.cardRounds));
-  if (opts.cardSkill) fs.writeFileSync(path.join(dir, "card-skill.json"), JSON.stringify({ name: String(opts.cardSkill.name).slice(0, 80), path: String(opts.cardSkill.path) }));
+  const skillList = (opts.cardSkills || (opts.cardSkill ? [opts.cardSkill] : [])).slice(0, 4);
+  if (skillList.length) fs.writeFileSync(path.join(dir, "card-skill.json"), JSON.stringify(skillList.map((k) => ({ name: String(k.name).slice(0, 80), path: String(k.path) }))));
   if (opts.quick && !flow && !opts.solo) fs.writeFileSync(path.join(dir, "quick"), "");
   if (opts.ticket) fs.writeFileSync(path.join(dir, "ticket.json"), JSON.stringify({ id: opts.ticket, settled: "" }));
   return { id, child: launch(root, id, ["--runner", runner, "--goal=" + goal], env) };
@@ -144,7 +145,7 @@ function withNote(goal, opts) {
   const cardNotes = String(opts.cardNotes || "").trim().slice(0, 1500);
   const earlier = String(opts.earlier || "").trim().slice(0, 1500);
   const rebase = String(opts.rebase || "").trim().slice(0, 2200);
-  const useSkill = opts.cardSkill ? "Use the skill " + String(opts.cardSkill.name).slice(0, 80) + " for this task. Its instructions are in .claude/skills/" + String(opts.cardSkill.name).replace(/[^A-Za-z0-9_-]/g, "-") + "/SKILL.md in your working folder." : "";
+  const useSkill = (opts.cardSkills || (opts.cardSkill ? [opts.cardSkill] : [])).slice(0, 4).map((k) => "Use the skill " + String(k.name).slice(0, 80) + " for this task. Its instructions are in .claude/skills/" + String(k.name).replace(/[^A-Za-z0-9_-]/g, "-") + "/SKILL.md in your working folder.").join(" ");
   const tail = (cardSpec ? "\n\n" + cardSpec : "") + (useSkill ? "\n\n" + useSkill : "") + (cardNotes ? "\n\n" + cardNotes : "") + (earlier ? "\n\n" + earlier : "") + (rebase ? "\n\n" + rebase : "") + (note ? "\n\nThe person added this when they gave you the task:\n" + note : "");
   return goal.slice(0, Math.max(600, 4000 - tail.length)) + tail;
 }
@@ -192,10 +193,15 @@ function give(root, ticket, runner, env = {}, opts = {}) {
   if (pinned.builders) opts.cardBuilders = pinned.builders;
   if ((pinned.mcp || []).length) opts.cardMcp = pinned.mcp;
   if (pinned.debate) opts.cardDebate = true;
-  if (pinned.skill) {
-    const found = require("./hub").listSkills(opts.home || os.homedir(), root).find((x) => x.name === pinned.skill);
-    if (!found || !found.file) throw new Error("The skill " + pinned.skill + " pinned to this task is not installed on this computer. Pick another one in the task's details, or clear it.");
-    opts.cardSkill = { name: found.name, path: found.file };
+  if ((pinned.agents || []).length && !opts.cardAgents) opts.cardAgents = pinned.agents;
+  const names = [...new Set([pinned.skill, ...(pinned.skills || [])].filter(Boolean))];
+  if (names.length) {
+    const have = require("./hub").listSkills(opts.home || os.homedir(), root);
+    opts.cardSkills = names.map((n) => {
+      const found = have.find((x) => x.name === n);
+      if (!found || !found.file) throw new Error("The skill " + n + " pinned to this task is not installed on this computer. Pick others in the task's details, or clear it.");
+      return { name: found.name, path: found.file };
+    });
   }
   if (/^\s*remember\s*[:\-–]/i.test(String(opts.note || ""))) { try { require("./lessons").note(root, opts.note); } catch (_) {} }
   letGo(root, ticket);
@@ -226,7 +232,7 @@ function giveBead(root, id, runner, env, opts) {
   catch (err) { try { beads.unclaim(root, id, "swarm"); } catch (_) {} throw err; }
 }
 
-const DRAFT_WORD = { ideas: "list of ideas", plan: "plan", spec: "spec" };
+const DRAFT_WORD = { ideas: "list of ideas", plan: "plan", spec: "spec", tests: "test run" };
 // A card whose agents only drafted something gets a note saying so, once, so the next person or the next full run knows it exists.
 function draftNote(root, id, r, run) {
   try { require("./cardmeta").addNote(root, id, "The agents drafted a " + DRAFT_WORD[r.draft] + " for this task (run " + run + "). Open the Agent swarm tab to read it, save it as a file, or carry on in chat. Nothing in your files was changed.", "swarm"); } catch (_) {}
@@ -444,7 +450,12 @@ function read(root, id) {
   const r = { id, quick: fs.existsSync(path.join(dir, "quick")), trial: fs.existsSync(path.join(dir, "trial")), goal: "", runner: "", status: "starting", error: "", errorKind: "", retryable: false, memory: "", ticket: "", spent: 0, whatif: null, points: [], stats: null, agents: [], approval: null, diff: "", pid: null, started: 0, workDir: "", solo: "", answer: "", workflow: null, parked: false, resultDir: path.join(dir, "result"), canUndo: false };
   let raw = "";
   try { raw = fs.readFileSync(path.join(dir, "events.jsonl"), "utf8"); } catch (_) {}
-  try { const d = fs.readFileSync(path.join(dir, "stop-after.txt"), "utf8").trim(); if (["ideas", "plan", "spec"].includes(d)) r.draft = d; } catch (_) {}
+  try {
+    // A run whose ticked agents cannot change files only gives an answer. What it is called follows the last agent that worked.
+    const a = fs.readFileSync(path.join(dir, "agents.txt"), "utf8").trim().split(",");
+    if (!a.includes("builder") && !a.includes("fixer")) r.draft = a.includes("tester") ? "tests" : a.includes("spec") ? "spec" : a.includes("planner") ? "plan" : a.includes("brainstorm") ? "ideas" : "";
+    if (a[0]) r.agentsPicked = a;
+  } catch (_) {}
   const open = {}, live = {};
   r.usage = {};
   for (const line of raw.split("\n")) {

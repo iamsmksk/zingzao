@@ -22,6 +22,7 @@ const fs = require("fs");
 const path = require("path");
 const swarm = require("./swarm");
 const mcp = require("./mcpservers");
+const DRAFT_PRESETS = { ideas: ["brainstorm"], plan: ["brainstorm", "planner"], spec: ["brainstorm", "planner", "spec"] };
 const myagents = require("./myagents");
 const workflows = require("./workflows");
 let board = null; // the local REST server and board, started by the Open the board button
@@ -503,6 +504,49 @@ function bdLessons() {
   return box;
 }
 // What parallel builders mean for one task, in plain words, with a cost preview from the person's own runs.
+// The agents a task can choose from, in the order they run. Presets fill the ticks in one click.
+const BD_AGENTS = [["brainstorm", "Brainstormers", "3 agents suggest different approaches"], ["debate", "Debate", "the brainstormers answer each other"], ["planner", "Planner", "turns the ideas into a plan"], ["spec", "Spec writer", "writes a short spec: goal, rules, how we know it is done"], ["builder", "Builder", "changes files, in a copy of your project"], ["tester", "Tester", "runs your test command in a sandbox, no AI"], ["fixer", "Bug fixer", "fixes what the tester or reviewer finds"], ["reviewer", "Reviewer", "checks the change against the goal"]];
+const BD_PRESETS = [["Everyone (the usual team)", []], ["Brainstorm only", ["brainstorm"]], ["Brainstorm and plan", ["brainstorm", "planner"]], ["Draft a spec", ["brainstorm", "planner", "spec"]], ["Test and fix", ["tester", "fixer"]], ["Plan, build, test", ["planner", "builder", "tester"]]];
+function bdAgentCalls(list, x) {
+  const has = (a) => list.includes(a), r = (x && x.rounds) || 2;
+  let n = (has("brainstorm") ? 3 : 0) + (has("debate") ? 3 : 0) + (has("planner") ? 1 : 0) + (has("spec") ? 1 : 0) + (has("builder") ? (x && x.builders > 1 ? x.builders + 1 : 1) : 0) + (has("reviewer") ? 1 : 0);
+  const more = has("fixer") ? " and up to " + r + " more if the tester or reviewer finds something" : "";
+  return n + " Claude " + (n === 1 ? "call" : "calls") + more + (has("tester") ? ". The tester runs your own test command and costs nothing" : "");
+}
+function agentsBox(x) {
+  const list = x.agents || [];
+  const sets = (next) => send({ type: "c-set", id: x.id, agents: next });
+  const preset = el("select", {}, el("option", { value: "-", textContent: "Quick choice…" }), ...BD_PRESETS.map(([t], i) => el("option", { value: String(i), textContent: t })));
+  preset.onchange = () => { if (preset.value !== "-") sets(BD_PRESETS[Number(preset.value)][1]); };
+  const boxes = BD_AGENTS.map(([id, name, about]) => {
+    const on = !list.length || list.includes(id);
+    const b = el("input", { type: "checkbox", checked: list.length ? list.includes(id) : id !== "debate" && id !== "spec" });
+    b.onchange = () => {
+      const now = BD_AGENTS.map(([k]) => k).filter((k) => (k === id ? b.checked : (list.length ? list.includes(k) : k !== "debate" && k !== "spec")));
+      sets(now.length === BD_AGENTS.length - 2 && !now.includes("debate") && !now.includes("spec") ? [] : now);
+    };
+    return el("label", { className: "bdck", title: about }, b, el("span", { textContent: " " + name + " " }), el("small", { textContent: about }));
+  });
+  const full = !list.length;
+  const writes = full || list.includes("builder") || list.includes("fixer");
+  return el("div", { className: "bdmcp" }, preset, ...boxes,
+    el("small", { className: "why", textContent: (full ? "The usual team: brainstormers, planner, builder, tester, bug fixer and reviewer, then you approve. Tick or untick to choose your own. " : "Your choice: " + bdAgentCalls(list, x) + ". ") + (writes ? "Anything that changes files works in a copy and waits for your approval." : "Nothing here can change your files: the answer shows in the Agent swarm tab, where you can save it or carry on in chat.") + " Used by the full team only, not by one agent, a short team or a workflow." }));
+}
+function skillsBox(x) {
+  const have = ((bdata && bdata.skills) || []).slice(0, 300);
+  const cur = [...new Set([...(x.skills || []), ...(x.skill ? [x.skill] : [])])];
+  if (!have.length && !cur.length) return el("small", { className: "why", textContent: "No skills are installed yet. Find some in the Skills tab." });
+  const names = [...new Set([...cur, ...have])];
+  const search = el("input", { type: "text", placeholder: "Search skills…" });
+  const list = el("div", { className: "bdmcp" });
+  const draw = () => list.replaceChildren(...names.filter((n) => !search.value || n.toLowerCase().includes(search.value.toLowerCase()) || cur.includes(n)).slice(0, 60).map((n) => {
+    const b = el("input", { type: "checkbox", checked: cur.includes(n) });
+    b.onchange = () => send({ type: "c-set", id: x.id, skills: b.checked ? [...cur, n] : cur.filter((k) => k !== n) });
+    return el("label", { className: "bdck" }, b, el("span", { textContent: " " + n }));
+  }));
+  search.oninput = draw; draw();
+  return el("div", {}, names.length > 8 ? search : "", list, el("small", { className: "why", textContent: "Up to 4. Each one is copied into the agents' working copy, and they are told to use it." }));
+}
 function mcpBox(x) {
   const have = (bdata && bdata.mcpServers) || [];
   if (!have.length) return el("small", { className: "why", textContent: "No MCP servers are installed for this project yet." });
@@ -707,6 +751,7 @@ function bdDrawer() {
     el("b", { textContent: "Claude model for this task" }), modelSel,
     el("b", { textContent: "Builders" }), buildSel,
     el("small", { textContent: x.builders ? bdBuildersNote(x.builders) : "One builder does the whole job. For a big job that touches several separate parts, several builders can each take a piece. Real Claude agents only, in the full or short team (not one agent or a workflow, which has its own Team build step)." }),
+    el("b", { textContent: "Which agents work on this task" }), agentsBox(x),
     el("b", { textContent: "MCP servers for this task" }), mcpBox(x),
     el("small", { textContent: "Extra tools the agents may use on this task only. Add servers in the MCP tab. The first time you tick one, ZingZao shows its command and asks. Real Claude agents only." }),
     el("b", { textContent: "How many rounds to keep trying" }), roundsSel,
@@ -719,7 +764,7 @@ function bdDrawer() {
       el("label", {}, repAuto, el("span", { textContent: " Start it by itself when it comes back" })),
       el("small", { textContent: "Off by default. When on, the agents start it without you, only while ZingZao is open, with real Claude usage (the spending limits still stop it). What they make still waits for your approval." })] : [el("small", { textContent: "Off. When you pick a time, the task goes back to To do by itself after it is done." })]),
     ...(x.repeatEvery ? bdCheck(x) : []),
-    el("b", { textContent: "Skill to use for this task" }), skillSel,
+    el("b", { textContent: "Skills for this task" }), skillsBox(x),
     el("small", { textContent: "Use these for a task that needs more thinking, or special know-how. Real agents only. This model beats the settings for each job." }),
     el("b", { textContent: "What happened so far" }),
     (x.history || []).length ? el("ul", {}, ...x.history.map((h) => el("li", { textContent: (h.at ? new Date(h.at * 1000).toLocaleString() + ": " : "") + h.text }))) : el("small", { textContent: "The agents have not worked on this yet." }),
@@ -1426,7 +1471,7 @@ function draw() {
     mcpCat.filter((c) => keep(c.id, c.about)).forEach((c) => rows.push(row(c.id, c.about + (c.ready ? "" : " (needs " + (c.needs === "uv" ? "uv" : "Node.js") + " installed first)"), c.repo || "ready to add", "Add", () => send(c.repo ? { type: "mcp-add", how: "source", repo: c.repo, id: c.id } : { type: "mcp-add", how: "catalog", id: c.id }))));
     mcpSources.forEach((r) => rows.push(row(r, "A source you added. Its servers are in the list above.", "source", "Remove source", () => send({ type: "mcp-source", do: "remove", repo: r }))));
   }
-  if (tab === "mcp") data.mcp.filter((m) => keep(m.name, m.where, m.runs)).forEach((m) => rows.push(row(m.name, m.runs ? "runs: " + m.runs : "", m.where, "Open config", () => send({ type: "file", file: m.file }))));
+  if (tab === "mcp") data.mcp.filter((m) => keep(m.name, m.where, m.runs)).forEach((m) => { const r = row(m.name, m.runs ? "runs: " + m.runs : "", m.where, "Open config", () => send({ type: "file", file: m.file })); r.append(el("button", { textContent: "Use in chat", title: "Tells your assistant to use this server for what you ask next", onclick: () => send({ type: "send", text: "Use the MCP server called " + m.name + " for this chat, where it helps. First tell me what it can do here, then ask me what I want to do with it." }) })); rows.push(r); });
   if (tab === "mcp") data.mcp.filter((m) => m.where === "this project (.mcp.json)" && keep(m.name)).forEach((m) => rows.push(row(m.name, "added in this project", "remove", "Remove", () => send({ type: "mcp-remove", name: m.name }))));
   if (tab === "beads") {
     if (data.beads === null) rows.push(el("div", { className: "empty", textContent: "Beads is a task list where one task can wait for another. It is not switched on in this folder yet." }), el("div", { className: "bar" }, el("button", { className: "on", textContent: "Set up beads in this folder", onclick: () => send({ type: "b-setup" }) })));
@@ -1809,7 +1854,7 @@ function open(context, deps) {
         return postBoard();
       }
       if (m.type === "c-set" && cwd && typeof m.id === "string") {
-        try { cardmeta.set(cwd, m.id, { ...(typeof m.priority === "string" ? { priority: m.priority } : {}), ...(typeof m.due === "string" ? { due: m.due } : {}), ...(typeof m.doneWhen === "string" ? { doneWhen: m.doneWhen } : {}), ...(typeof m.onlyFiles === "string" ? { onlyFiles: m.onlyFiles } : {}), ...(typeof m.mustNot === "string" ? { mustNot: m.mustNot } : {}), ...(typeof m.stopWhen === "string" ? { stopWhen: m.stopWhen } : {}), ...(typeof m.model === "string" ? { model: m.model } : {}), ...(typeof m.rounds === "string" ? { rounds: m.rounds } : {}), ...(typeof m.builders === "string" ? { builders: m.builders } : {}), ...(Array.isArray(m.mcp) ? { mcp: m.mcp } : {}), ...(typeof m.repeatEvery === "string" ? { repeatEvery: m.repeatEvery } : {}), ...(typeof m.repeatAgent === "string" ? { repeatAgent: m.repeatAgent } : {}), ...(typeof m.repeatAuto === "boolean" ? { repeatAuto: m.repeatAuto } : {}), ...(typeof m.debate === "boolean" ? { debate: m.debate } : {}), ...(typeof m.skill === "string" ? { skill: m.skill } : {}) }); }
+        try { cardmeta.set(cwd, m.id, { ...(typeof m.priority === "string" ? { priority: m.priority } : {}), ...(typeof m.due === "string" ? { due: m.due } : {}), ...(typeof m.doneWhen === "string" ? { doneWhen: m.doneWhen } : {}), ...(typeof m.onlyFiles === "string" ? { onlyFiles: m.onlyFiles } : {}), ...(typeof m.mustNot === "string" ? { mustNot: m.mustNot } : {}), ...(typeof m.stopWhen === "string" ? { stopWhen: m.stopWhen } : {}), ...(typeof m.model === "string" ? { model: m.model } : {}), ...(typeof m.rounds === "string" ? { rounds: m.rounds } : {}), ...(typeof m.builders === "string" ? { builders: m.builders } : {}), ...(Array.isArray(m.mcp) ? { mcp: m.mcp } : {}), ...(Array.isArray(m.skills) ? { skills: m.skills } : {}), ...(Array.isArray(m.agents) ? { agents: m.agents } : {}), ...(typeof m.repeatEvery === "string" ? { repeatEvery: m.repeatEvery } : {}), ...(typeof m.repeatAgent === "string" ? { repeatAgent: m.repeatAgent } : {}), ...(typeof m.repeatAuto === "boolean" ? { repeatAuto: m.repeatAuto } : {}), ...(typeof m.debate === "boolean" ? { debate: m.debate } : {}), ...(typeof m.skill === "string" ? { skill: m.skill } : {}) }); }
         catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
         return postBoard();
       }
@@ -2144,7 +2189,7 @@ function open(context, deps) {
         if (stop) return vscode.window.showInformationMessage("ZingZao: " + e.id + (stop === "hold" ? " is on hold. Let it go on the Board first." : stop === "snoozed" ? " is snoozed. Bring it back on the Board first, or wait for its day." : " failed " + kanban.FAIL_LIMIT + " times in a row. Press Let it try again on the Board once you have changed something."));
         const how = m.how && typeof m.how === "object" ? m.how : {}, opts = { home, maxParallel: settings().parallel === 2 ? 2 : 1 };
         if (how.mode === "quick") opts.quick = true;
-        else if (["ideas", "plan", "spec"].includes(how.mode)) opts.stopAfter = how.mode;
+        else if (DRAFT_PRESETS[how.mode]) opts.cardAgents = DRAFT_PRESETS[how.mode];
         else if (how.mode === "agent" && typeof how.agent === "string" && how.agent) opts.solo = how.agent;
         else if (how.mode === "workflow" && typeof how.workflow === "string" && how.workflow) opts.workflow = how.workflow;
         if (typeof how.note === "string") opts.note = how.note;

@@ -284,6 +284,10 @@ def merge(a: dict, b: dict) -> dict:
     return {**(a or {}), **(b or {})}
 
 
+# The agents a task can choose from, in the order the pipeline runs them.
+AGENT_IDS = ["brainstorm", "debate", "planner", "spec", "builder", "tester", "fixer", "reviewer"]
+
+
 class State(TypedDict, total=False):
     results: Annotated[dict, merge]
     chosen: int
@@ -307,6 +311,7 @@ class State(TypedDict, total=False):
     stalled: bool
     debate: str
     review: dict
+    spec: str
     outcome: str
 
 
@@ -375,12 +380,13 @@ class Ctx:
                 self.mcp = {"path": str(cfg), "allow": ",".join("mcp__" + k for k in names)}
         except (OSError, ValueError, AttributeError):
             pass
+        # Which agents the person ticked for this task (in Details). Empty means the usual full team. Not used by one agent, a workflow, the short team or a "what if".
         try:
-            stop = (self.dir / "stop-after.txt").read_text(encoding="utf-8").strip()
+            raw = (self.dir / "agents.txt").read_text(encoding="utf-8").strip().split(",")
         except OSError:
-            stop = ""
-        # A draft run: only part of the team works (ideas, a plan, or a spec), nothing is built, and the answer is shown to the person.
-        self.stop_after = stop if stop in ("ideas", "plan", "spec") and not self.workflow and not self.solo and not (self.dir / "quick").is_file() else ""
+            raw = []
+        picked = [a for a in AGENT_IDS if a in raw]
+        self.agents = picked if picked and not self.workflow and not self.solo and not self.whatif and not (self.dir / "quick").is_file() else []
         self.budget = budget.cap(os.environ)
         events = self.dir / "events.jsonl"
         self.spent = budget.spent_in(events.read_text(encoding="utf-8").splitlines()) if events.is_file() else 0.0
@@ -1132,6 +1138,11 @@ def team_build(ctx: Ctx, runner, ask_typed, agent_step, *, ledger, agent, names,
 
 
 def build_graph(ctx: Ctx, runner):
+    custom = bool(ctx.agents)
+    # The usual team has no spec writer, and the debate only when it is switched on.
+    S = set(ctx.agents) if custom else set(AGENT_IDS) - {"spec"} - (set() if ctx.debate else {"debate"})
+    writes = "builder" in S or "fixer" in S
+
     def agent_step(agent, title, fn):
         ctx.emit("agent-start", agent=agent, title=title)
         try:
@@ -1352,7 +1363,7 @@ def build_graph(ctx: Ctx, runner):
                 trail("add", "impl", ("Swarm: " + state["goal"])[:140], "--text", state["plan"]["summary"], "--by", "swarm-builder", "--ref", "run:" + ctx.run, *refs)
                 t = state["tests"]
                 trail("add", "note", "Swarm tests passed in the sandbox" if t["ran"] else "Swarm work was deployed without running tests", "--text", t["command"] or "No test command is set up.", "--by", "swarm-tester")
-                if not ctx.solo:
+                if not ctx.solo and "reviewer" in S:
                   trail("add", "review", ("Swarm review: " + state["goal"])[:140], "--text", state["review"]["summary"], "--verdict", "pass", "--by", "swarm-reviewer")
             return "%d file(s) copied into your project and logged in the trail. You can undo this." % len(found), {"outcome": "deployed"}
         return agent_step("deployer", "Deployer", go)
@@ -1373,23 +1384,47 @@ def build_graph(ctx: Ctx, runner):
             return said, {"outcome": "answered"}
         return agent_step(agent, a["name"], go)
 
+    PIPE = ["brainstorm", "debate", "planner", "spec", "builder", "tester", "reviewer"]
+    NODE = {"spec": "specnode"}
+
+    def next_after(stage):
+        """The next ticked agent after this one, in the usual order. After the last one: the person's approval, or the answer if nothing can change files."""
+        for x in PIPE[PIPE.index(stage) + 1:]:
+            if x in S:
+                return NODE.get(x, x)
+        return "freeze" if writes else "draft_end"
+
     def after_solo(state):
         if state.get("blocked"):
             return "help"
         return END if state.get("outcome") == "answered" else "tester"
 
     def or_help(state):
+        return "help" if state.get("blocked") else next_after("builder")
+
+    def or_help_fix(state):
         return "help" if state.get("blocked") else "tester"
+
+    def fix_or_stop(state):
+        step = rounds.next_step(state.get("fixes", 0), ctx.max_fixes, state.get("stalled", False))
+        return step if step != "bugfixer" or "fixer" in S else "give_up"
 
     def after_tests(state):
         if state["tests_ok"]:
-            return "freeze" if ctx.solo else "reviewer"
-        return rounds.next_step(state.get("fixes", 0), ctx.max_fixes, state.get("stalled", False))
+            return "freeze" if ctx.solo else next_after("tester")
+        return fix_or_stop(state) if writes else "draft_end"
 
     def after_review(state):
         if state["review"]["passed"]:
             return "freeze"
-        return rounds.next_step(state.get("fixes", 0), ctx.max_fixes, state.get("stalled", False))
+        return fix_or_stop(state)
+
+    def after_approval(state):
+        if state["action"] == "approve":
+            return "deployer"
+        if state["action"] == "revise":
+            return "bugfixer" if "fixer" in S else "builder" if "builder" in S else "rejected"
+        return "rejected"
 
     if ctx.workflow:
         return workflow_graph(ctx, runner, agent_step, ask_typed, freeze, approval, deployer)
@@ -1408,6 +1443,7 @@ def build_graph(ctx: Ctx, runner):
     g.add_node("rejected", lambda s: {"outcome": "rejected"})
     g.add_node("help", help_node)
     g.add_conditional_edges("help", after_help, ["builder", "bugfixer", "rejected"] + (["solo"] if ctx.solo else []))
+    use_debate = "debate" in S
     if ctx.solo:
         g.add_node("solo", solo)
         g.add_edge(START, "solo")
@@ -1419,52 +1455,68 @@ def build_graph(ctx: Ctx, runner):
         g.add_node("quickstart", lambda s: {"plan": {"summary": s["goal"][:600], "tasks": []}})
         g.add_edge(START, "quickstart")
         g.add_edge("quickstart", "builder")
+    elif custom:
+        # Only the ticked agents work. What the skipped ones would have produced gets a plain default, so the next one has what it needs.
+        g.add_node("seed", lambda s: {"plan": {"summary": s["goal"][:600], "tasks": []}, "tests": {"ran": False, "command": "", "output": ""}, "tests_ok": True,
+                                      "review": {"passed": True, "summary": "No reviewer was chosen for this task.", "decisions": []}})
+        g.add_edge(START, "seed")
+        first = next((NODE.get(x, x) for x in PIPE if x in S), "draft_end")
+        if first == "brainstorm":
+            g.add_conditional_edges("seed", fan_out, ["brainstorm"])
+        else:
+            g.add_edge("seed", first)
     else:
         g.add_conditional_edges(START, fan_out, ["brainstorm"])
-    after_ideas = "ideas_end" if ctx.stop_after == "ideas" else "planner"
-    if ctx.debate:
+
+    def say_answer(text):
+        ctx.emit("answer", text=text[:20000])
+        return {"outcome": "answered"}
+
+    def plan_text(plan):
+        return plan["summary"] + "\n\n" + "\n".join("- " + t["title"] + (" (" + ", ".join(t.get("files") or []) + ")" if t.get("files") else "") for t in plan.get("tasks") or [])
+
+    def draft_end(state):
+        """Nothing in the ticked list can change files: what the agents found is the answer."""
+        out = []
+        if "brainstorm" in S:
+            out.append("Ideas:\n\n" + "\n\n".join(state.get("ideas") or []) + (("\n\n" + state["debate"]) if state.get("debate") else ""))
+        if "planner" in S and state.get("plan"):
+            out.append("Plan:\n\n" + plan_text(state["plan"]))
+        if "spec" in S and state.get("spec"):
+            out.append("Spec:\n\n" + state["spec"])
+        if "tester" in S and (state.get("tests") or {}).get("command"):
+            t = state["tests"]
+            out.append("Tests (" + t["command"] + "): " + ("pass" if state.get("tests_ok") else "FAIL") + "\n" + (t.get("output") or "")[-2500:])
+        elif "tester" in S:
+            out.append("Tests: nothing was run (no test command is set up).")
+        return say_answer("For: " + state["goal"] + "\n\n" + "\n\n---\n\n".join(out))
+
+    def specnode(state):
+        def go():
+            text = ctx.ask(runner, "planner:spec", "You are the spec-writing agent. Goal:\n" + state["goal"] + "\n\nIdeas from the brainstormers:\n\n" + "\n\n".join(state.get("ideas") or []) + "\n\nThe plan:\n" + plan_text(state["plan"]) + "\n\nLook at the project in the current folder as needed. You cannot change anything. Write a short spec in Markdown, in plain words, with these headings: Goal, What it must do, What it must not do, How we will know it is done (checks someone can run or look at), Files likely involved, Open questions. Reply with the Markdown only.", False)
+            return text[:600], {"spec": text}
+        ctx.where = ctx.work
+        return agent_step("planner:spec", "Spec writer", go)
+
+    g.add_node("draft_end", draft_end)
+    g.add_node("specnode", specnode)
+    g.add_edge("draft_end", END)
+    if use_debate:
         g.add_node("debate", debater)
         g.add_edge("brainstorm", "debate")
+    after_ideas = next_after("debate") if use_debate else next_after("brainstorm")
+    if use_debate:
         g.add_edge("debate", after_ideas)
     else:
         g.add_edge("brainstorm", after_ideas)
-    drafts = {"ideas": "ideas_end", "plan": "plan_end", "spec": "spec_end"}
-    if ctx.stop_after:
-        def say_answer(text):
-            ctx.emit("answer", text=text[:20000])
-            return {"outcome": "answered"}
-
-        def ideas_end(state):
-            text = "\n\n".join(state.get("ideas") or [])
-            if state.get("debate"):
-                text += "\n\n" + state["debate"]
-            return say_answer("Ideas for: " + state["goal"] + "\n\n" + text)
-
-        def plan_text(plan):
-            return plan["summary"] + "\n\n" + "\n".join("- " + t["title"] + (" (" + ", ".join(t.get("files") or []) + ")" if t.get("files") else "") for t in plan.get("tasks") or [])
-
-        def plan_end(state):
-            return say_answer("Plan for: " + state["goal"] + "\n\n" + plan_text(state["plan"]))
-
-        def spec_end(state):
-            def go():
-                text = ctx.ask(runner, "planner:spec", "You are the spec-writing agent. Goal:\n" + state["goal"] + "\n\nIdeas from the brainstormers:\n\n" + "\n\n".join(state.get("ideas") or []) + "\n\nThe plan:\n" + plan_text(state["plan"]) + "\n\nLook at the project in the current folder as needed. You cannot change anything. Write a short spec in Markdown, in plain words, with these headings: Goal, What it must do, What it must not do, How we will know it is done (checks someone can run or look at), Files likely involved, Open questions. Reply with the Markdown only.", False)
-                return text[:600], {"spec": text}
-            ctx.where = ctx.work
-            out = agent_step("planner:spec", "Spec writer", go)
-            return say_answer("Spec for: " + state["goal"] + "\n\n" + out["spec"])
-        g.add_node(drafts[ctx.stop_after], {"ideas": ideas_end, "plan": plan_end, "spec": spec_end}[ctx.stop_after])
-        g.add_edge(drafts[ctx.stop_after], END)
-        if ctx.stop_after != "ideas":
-            g.add_edge("planner", drafts[ctx.stop_after])
-    else:
-        g.add_edge("planner", "builder")
-    g.add_conditional_edges("builder", or_help, ["tester", "help"])
-    g.add_conditional_edges("bugfixer", or_help, ["tester", "help"])
-    g.add_conditional_edges("tester", after_tests, ["reviewer", "freeze", "bugfixer", "give_up"])
+    g.add_edge("planner", next_after("planner"))
+    g.add_edge("specnode", next_after("spec"))
+    g.add_conditional_edges("builder", or_help, ["tester", "reviewer", "freeze", "draft_end", "help"])
+    g.add_conditional_edges("bugfixer", or_help_fix, ["tester", "help"])
+    g.add_conditional_edges("tester", after_tests, ["reviewer", "freeze", "bugfixer", "give_up", "draft_end"])
     g.add_conditional_edges("reviewer", after_review, ["freeze", "bugfixer", "give_up"])
     g.add_edge("freeze", "approval")
-    g.add_conditional_edges("approval", lambda s: {"approve": "deployer", "revise": "bugfixer"}.get(s["action"], "rejected"), ["deployer", "bugfixer", "rejected"])
+    g.add_conditional_edges("approval", after_approval, ["deployer", "bugfixer", "builder", "rejected"])
     for last in ("deployer", "give_up", "rejected"):
         g.add_edge(last, END)
     return g
@@ -1993,12 +2045,13 @@ def main(argv=None):
             copy_skills(ctx)
             pinned_skill = ctx.dir / "card-skill.json"
             if pinned_skill.is_file():
-                picked = json.loads(pinned_skill.read_text(encoding="utf-8"))
-                if Path(picked["path"]).is_file() and Path(picked["path"]).name == "SKILL.md":
-                    picked["path"] = str(Path(picked["path"]).parent)
-                ctx.team.append({"skills": [picked], "role": "none", "name": "", "job": ""})
-                copy_skills(ctx)
-                ctx.team.pop()
+                data = json.loads(pinned_skill.read_text(encoding="utf-8"))
+                for picked in (data if isinstance(data, list) else [data])[:4]:
+                    if Path(picked["path"]).is_file() and Path(picked["path"]).name == "SKILL.md":
+                        picked["path"] = str(Path(picked["path"]).parent)
+                    ctx.team.append({"skills": [picked], "role": "none", "name": "", "job": ""})
+                    copy_skills(ctx)
+                    ctx.team.pop()
             (ctx.dir / "base.json").write_text(json.dumps(ctx.base), encoding="utf-8")
             ctx.keep_point("brainstorm", None)
         import sqlite3
