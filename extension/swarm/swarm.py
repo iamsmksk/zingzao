@@ -43,6 +43,7 @@ import toolcalls
 import budget
 import limits
 import look
+import projectmap
 import rolemodel
 import sandbox
 from watchdog import Watchdog, kill_tree
@@ -380,6 +381,13 @@ class Ctx:
                 self.mcp = {"path": str(cfg), "allow": ",".join("mcp__" + k for k in names)}
         except (OSError, ValueError, AttributeError):
             pass
+        # A short map of the project (file: function and class names), put in front of every real agent's job so none of them has to explore first.
+        self.map = ""
+        if runner == "claude" and os.environ.get("ZING_SWARM_MAP", "1") != "0" and not (self.dir / "no-map").is_file():
+            try:
+                self.map = projectmap.prefix(projectmap.build(root))
+            except Exception:  # noqa: BLE001  a map is a help, never a reason to stop
+                self.map = ""
         # Which agents the person ticked for this task (in Details). Empty means the usual full team. Not used by one agent, a workflow, the short team or a "what if".
         try:
             raw = (self.dir / "agents.txt").read_text(encoding="utf-8").strip().split(",")
@@ -733,7 +741,7 @@ class ClaudeRunner:
         threading.Thread(target=watch, daemon=True).start()
         result, other, names = None, [], {}
         try:
-            p.stdin.write(prompt)
+            p.stdin.write(getattr(ctx, "map", "") + prompt)
             p.stdin.close()
             for line in p.stdout:
                 dog.saw(time.monotonic())
