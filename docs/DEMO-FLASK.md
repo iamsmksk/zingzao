@@ -29,3 +29,16 @@ agents' disposable copy, with `PYTHONPATH=src` so the copy's code is what gets t
 
 Several builders on a bigger task, the debate step, workflows, recurring tasks, and clicking through the Agent hub in the
 real editor with these runs (the hub was click-tested against stub data earlier).
+
+## Round 2: a real project, test first (request ids for Flask)
+
+Harness set up in the folder (trail, rules, tests gate, loop goal). Tests written first by the person; cards filled in like the Board form (priority, model, done-when, must-not, only-these-files, agents, skills, builders, rounds).
+
+| Card | What ran | Result |
+|---|---|---|
+| SPC-0001 spec | brainstorm x3, debate, planner, spec writer (draft only) | Spec in 70 s, $0.47, saved and attached to the card |
+| SPC-0001 build | default team, 3 parallel builders, tests-first contract | Built, tested, reviewed, approved in 90 s, $0.68; 528 tests pass; trail logged it |
+| BUG-0001 harden | planner, builder, tester, bug fixer, reviewer; 5 of 8 stricter tests failing at the start | Builder failed tests, bug fixer fixed, reviewer passed; 536 tests pass, $0.18 |
+| Workflow | custom think step then test step, haiku | Answered, $0.004 |
+
+Found: the saved draft was cut at 20,000 letters, losing the end of the spec (fixed: 150,000). A brainstormer skipped the pinned skill on its own judgment, so pinned skills are advice, not a guarantee. The planner split the build into 3 parts although 4 builders were asked for.

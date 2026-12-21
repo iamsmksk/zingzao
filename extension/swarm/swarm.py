@@ -1485,7 +1485,8 @@ def build_graph(ctx: Ctx, runner):
         g.add_conditional_edges(START, fan_out, ["brainstorm"])
 
     def say_answer(text):
-        ctx.emit("answer", text=text[:20000])
+        # A draft run's answer ends with the spec, the part the person came for, so it must not be cut: 20000 letters lost the end of a real spec.
+        ctx.emit("answer", text=text[:150000])
         return {"outcome": "answered"}
 
     def plan_text(plan):
