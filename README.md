@@ -30,11 +30,19 @@ agents' disposable copy, with `PYTHONPATH=src` so the copy's code is what gets t
 Several builders on a bigger task, the debate step, workflows, recurring tasks, and clicking through the Agent hub in the
 real editor with these runs (the hub was click-tested against stub data earlier).
 
-## Re-running this
+## Round 2: a real project, test first (request ids for Flask)
 
-1. Clone Flask (or use `flask/` here), make a venv next to it, `pip install -e flask pytest asgiref`.
-2. Put your venv python path in `flask/.zing/harness.json` (the tests gate).
-3. `set ZINGZAO_REPO=<this repo>` and `set BIGDEMO_DIR=<folder with flask/, venv/, work/>`, then
-   `node scripts/bigdemo.js <name> <agents,comma|-> <haiku|sonnet|-> <0|1> "<goal>" ['{"cardBuilders":3}']`.
-   Set `APPROVE=1` to approve the run when it waits. `scripts/mcp-motto.js` is the tiny MCP server used in test E.
-Real Claude runs spend your Claude usage. `flask/` carries the changes the agents made (`Config.get_bool`) and a saved draft in `flask/docs/drafts/`.
+Harness set up in the folder (trail, rules, tests gate, loop goal). Tests written first by the person; cards filled in like the Board form (priority, model, done-when, must-not, only-these-files, agents, skills, builders, rounds).
+
+| Card | What ran | Result |
+|---|---|---|
+| SPC-0001 spec | brainstorm x3, debate, planner, spec writer (draft only) | Spec in 70 s, $0.47, saved and attached to the card |
+| SPC-0001 build | default team, 3 parallel builders, tests-first contract | Built, tested, reviewed, approved in 90 s, $0.68; 528 tests pass; trail logged it |
+| BUG-0001 harden | planner, builder, tester, bug fixer, reviewer; 5 of 8 stricter tests failing at the start | Builder failed tests, bug fixer fixed, reviewer passed; 536 tests pass, $0.18 |
+| Workflow | custom think step then test step, haiku | Answered, $0.004 |
+
+Found: the saved draft was cut at 20,000 letters, losing the end of the spec (fixed: 150,000). A brainstormer skipped the pinned skill on its own judgment, so pinned skills are advice, not a guarantee. The planner split the build into 3 parts although 4 builders were asked for.
+
+## Re-running
+
+Needs `ZINGZAO_REPO` (the zingzao repo folder) and `BIGDEMO_DIR` (folder holding `flask/`, `venv/`, `work/`). Round 1: `node scripts/bigdemo.js <name> <agents|-> <haiku|sonnet|-> 0 "<goal>"` (`APPROVE=1` approves). Round 2: `node scripts/cards.js spec`, `node scripts/cards.js build SPC-0001`, `node scripts/cards.js harden BUG-0001`, `node scripts/wf.js`. Put your venv python path in `flask/.zing/harness.json`. Real runs spend Claude usage. `flask/` is the folder as the agents left it, branch `request-id` work included (module `src/flask/request_id.py`, tests, docs).

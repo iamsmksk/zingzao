@@ -4,6 +4,10 @@ Version 3.2.0
 Unreleased
 
 -   Drop support for Python 3.9 and 3.10. :pr:`5730` :pr:`6168`
+-   Request id fixes: the id is set before any other ``before_request``
+    function, ``RequestID.init_app`` can be called twice safely, ids made only
+    of dots are replaced, and ``RequestIDFilter`` keeps a ``request_id``
+    already on the log record.
 -   Remove previously deprecated code: ``__version__``. :pr:`5648`
 -   ``RequestContext`` has merged with ``AppContext``. ``RequestContext`` is now
     a deprecated alias. If an app context is already pushed, it is not reused
@@ -31,6 +35,10 @@ Unreleased
 -   Fix parsing IPv6 with port in ``run`` and the test client. :pr:`6096`
 -   Add ``app.query`` route decorator for the HTTP QUERY method.
 -   Add ``Config.get_bool`` to read a config value as a boolean.
+-   Add the ``flask.request_id`` module with ``RequestID``,
+    ``RequestIDFilter``, and ``get_request_id``. It adds a request id header
+    to every response, configured with ``REQUEST_ID_HEADER``, and adds the id
+    to log records. See :doc:`/patterns/requestid`.
 
 
 Version 3.1.3

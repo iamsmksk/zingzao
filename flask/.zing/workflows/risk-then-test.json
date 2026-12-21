@@ -1,0 +1,15 @@
+{
+  "name": "risk-then-test",
+  "steps": [
+    {
+      "type": "think",
+      "do": "Read src/flask/request_id.py and tests/test_request_id*.py. List the three most likely ways request ids could still go wrong in production.",
+      "agent": ""
+    },
+    {
+      "type": "test",
+      "do": "",
+      "agent": ""
+    }
+  ]
+}

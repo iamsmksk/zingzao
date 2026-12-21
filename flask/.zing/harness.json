@@ -1,1 +1,0 @@
-{"version":1,"gates":[{"id":"tests","name":"Tests","command":"<path to your venv>/Scripts/python.exe -m pytest -q -p no:cacheprovider"}]}
