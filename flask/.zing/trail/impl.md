@@ -2,6 +2,33 @@
 
 Newest first. Full details; the index is in TRAIL.md.
 
+### IMP-0027 · 2026-12-22T20:29:11+05:30 · swarm-builder
+**Swarm: Fix this bug from the project's trail (BUG-0006): Add flask.slug.slugify  Make tests/test_slug.py pass with a new module src/flask/sl**
+
+Create src/flask/slug.py with slugify(text, max_length=80) so tests/test_slug.py passes. Normalize to ASCII (NFKD, drop non-ASCII), lowercase, collapse non-alphanumeric runs to single dashes, and trim edge dashes. When truncating, cut at the last dash that fits so no word is split; if there is no dash, hard-cut at max_length. The file follows zz-style: first line '# zz-style' and every function docstring first line ends with ' [zz]'. Only src/flask/slug.py changes; nothing under tests/ is edited.
+
+Refs: run:run-mxytwfa3-7nyu, file:src/flask/slug.py
+
+hash: `57ba754052b6`
+
+### IMP-0026 · 2026-12-22T20:26:48+05:30 · swarm
+**Agents finished task flask-72j: Keep the Flask suite green (daily check)**
+
+agent run run-mxytsyuu-yel7, approved by you
+
+Refs: bead:flask-72j, run:run-mxytsyuu-yel7
+
+hash: `2895cafcd98b`
+
+### IMP-0025 · 2026-12-22T20:26:45+05:30 · swarm-builder
+**Swarm: Do this task from the project's task list (flask-72j): Keep the Flask suite green (daily check)  Every day the whole test suite is ru**
+
+`src/flask/request_id.py` makes ids with `str(uuid.uuid4())`, which is 36 characters with dashes. The tests expect 32. Use `uuid.uuid4().hex` in both places, then run the whole suite without `-x`, because `-x` stops at the first failure and can hide others. Earlier runs reported 8 failures; reading the code suggests this one cause, but nothing has been run to confirm it.
+
+Refs: run:run-mxytsyuu-yel7, file:src/flask/request_id.py
+
+hash: `df18a952c847`
+
 ### IMP-0024 · 2026-12-22T16:53:42+05:30 · swarm
 **Agents finished task flask-lcp: Docs and changelog for the observability pack**
 
@@ -138,7 +165,7 @@ Refs: run:run-mxylql1b-e7j5, file:src/flask/timing.py
 hash: `a9da7246c6a6`
 
 ### IMP-0009 · 2026-12-22T16:39:45+05:30 · swarm-builder
-**Swarm: Fix this bug from the project's trail (BUG-0005): Gate types fails after jsonlog  Run: <demo>/venv/**
+**Swarm: Fix this bug from the project's trail (BUG-0005): Gate types fails after jsonlog  Run: <path>
 
 Blocked by the file limit: mypy reports an unused ignore at src/flask/request_id.py:42, but only jsonlog.py may change. I found nothing in jsonlog.py that declares LogRecord.request_id, and I see no clean fix there. The likely fix is removing that '# type: ignore[attr-defined]' in request_id.py, which needs your approval. I couldn't run mypy, so this comes from reading the code; why it appeared after jsonlog is unknown.
 
@@ -147,7 +174,7 @@ Refs: run:run-mxylo7md-dwvw, file:src/flask/request_id.py
 hash: `a358507e5ea0`
 
 ### IMP-0008 · 2026-12-22T16:37:50+05:30 · swarm-builder
-**Swarm: Fix this bug from the project's trail (BUG-0004): Gate lint fails after jsonlog  Run: <demo>/venv/S**
+**Swarm: Fix this bug from the project's trail (BUG-0004): Gate lint fails after jsonlog  Run: <path>
 
 The lint gate fails on one UP017 error at src/flask/jsonlog.py:42, where `dt.timezone.utc` should be `dt.UTC`. The project requires Python 3.11 or later (pyproject.toml), so `dt.UTC` is available. The change is a one-line alias swap with no behaviour change. I haven't run lint or tests.
 

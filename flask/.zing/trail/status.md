@@ -2,6 +2,32 @@
 
 Newest first. Full details; the index is in TRAIL.md.
 
+### STA-0013 · 2026-12-22T20:29:12+05:30 · swarm
+**BUG-0006 is now fixed**
+
+agent run run-mxytwfa3-7nyu, approved by you
+
+hash: `b3157927ef4a`
+
+### STA-0012 · 2026-12-22T20:28:19+05:30 · swarm
+**CLM-0009 is now released**
+
+agent run run-mxytwfa3-7nyu: stopped
+
+hash: `a43585dfe437`
+
+### STA-0011 · 2026-12-22T20:18:34+05:30 · me
+**CLM-0008 is now released**
+
+hash: `263552a74390`
+
+### STA-0010 · 2026-12-22T20:17:56+05:30 · swarm
+**CLM-0005 is now released**
+
+the run was stopped by hand
+
+hash: `ec48cec72e4c`
+
 ### STA-0009 · 2026-12-22T16:39:46+05:30 · swarm
 **CLM-0007 is now released**
 

@@ -2,10 +2,17 @@
 
 Newest first. Full details; the index is in TRAIL.md.
 
+### BUG-0006 · 2026-12-22T20:28:18+05:30 · you
+**Add flask.slug.slugify**
+
+Make tests/test_slug.py pass with a new module src/flask/slug.py. Follow the pinned skill.
+
+hash: `305789a90088`
+
 ### BUG-0005 · 2026-12-22T16:37:58+05:30 · harness
 **Gate types fails after jsonlog**
 
-Run: <demo>/venv/Scripts/python.exe -m mypy src/flask/request_id.py src/flask/jsonlog.py
+Run: <path> -m mypy src/flask/request_id.py src/flask/jsonlog.py
 Output:
 src\flask\request_id.py:42: error: Unused "type: ignore" comment 
 [unused-ignore]
@@ -18,7 +25,7 @@ hash: `9efaca93feab`
 ### BUG-0004 · 2026-12-22T16:37:11+05:30 · harness
 **Gate lint fails after jsonlog**
 
-Run: <demo>/venv/Scripts/python.exe -m ruff check --no-fix src/flask examples/observability
+Run: <path> -m ruff check --no-fix src/flask examples/observability
 Output:
 UP017 [*] Use `datetime.UTC` alias
   --> src\flask\jsonlog.py:42:64
@@ -45,7 +52,7 @@ hash: `a6abaae5c5dc`
 ### BUG-0003 · 2026-12-22T16:33:52+05:30 · harness
 **Gate types fails after types**
 
-Run: <demo>/venv/Scripts/python.exe -m mypy src/flask/request_id.py
+Run: <path> -m mypy src/flask/request_id.py
 Output:
 src\flask\request_id.py:42: error: Unused "type: ignore" comment 
 [unused-ignore]
@@ -58,7 +65,7 @@ hash: `e5dd44bdb262`
 ### BUG-0002 · 2026-12-22T16:22:51+05:30 · harness
 **Gate lint fails after types**
 
-Run: <demo>/venv/Scripts/python.exe -m ruff check src tests examples
+Run: <path> -m ruff check src tests examples
 Output:
   assert r.headers.getlist("X-Request-ID") == [r.headers["X-Request-ID"]]
 36 |     assert len(app.before_request_funcs[None]) == 1 and len(app.after_request_funcs[None]) == 1

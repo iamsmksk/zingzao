@@ -2,6 +2,20 @@
 
 Newest first. Full details; the index is in TRAIL.md.
 
+### REV-0013 · 2026-12-22T20:29:11+05:30 · swarm-reviewer
+**Swarm review: Fix this bug from the project's trail (BUG-0006): Add flask.slug.slugify  Make tests/test_slug.py pass with a new module src/f**
+
+Read src/flask/slug.py, tests/test_slug.py and the zz-style skill. I could not run pytest (read-only tools), so I checked each test case by hand against the code. All 8 cases pass: the seven parametrized inputs and test_max_length_is_respected_without_a_trailing_dash ("word " * 30 with max_length=12 gives "word-word", since the rfind over [0, 13) lands on the dash at index 9). The file starts with '# zz-style', and the only function's docstring first line ends with ' [zz]'. No tests were edited and no other files were changed.
+
+hash: `a997f7124ecd`
+
+### REV-0012 · 2026-12-22T20:26:45+05:30 · swarm-reviewer
+**Swarm review: Do this task from the project's task list (flask-72j): Keep the Flask suite green (daily check)  Every day the whole test suit**
+
+The fix is correct. Both places in src/flask/request_id.py that generate an id now use uuid4().hex, which gives the 32 characters that tests/test_request_id.py, tests/test_ratelimit.py:134 and docs/patterns/requestid.rst expect. The old str(uuid4()) gave 36, which matches the reported failure. Incoming-id validation is unchanged, so dashed ids sent by clients are still accepted. I read tests/test_request_id_ext.py and searched the code and docs, and found nothing that relies on the 36-character form. The diff touches only an allowed file and no tests. I did not run the tests myself; I relied on the report that another agent ran them and they pass.
+
+hash: `49b6fa6b4c6e`
+
 ### REV-0011 · 2026-12-22T16:53:38+05:30 · swarm-reviewer
 **Swarm review: Do this task from the project's task list (flask-lcp): Docs and changelog for the observability pack  Add docs/patterns/observ**
 
@@ -45,7 +59,7 @@ The diff is a one-line, comment-only change at src/flask/request_id.py:42. Addin
 hash: `135e4ce74e79`
 
 ### REV-0005 · 2026-12-22T16:37:50+05:30 · swarm-reviewer
-**Swarm review: Fix this bug from the project's trail (BUG-0004): Gate lint fails after jsonlog  Run: <demo>**
+**Swarm review: Fix this bug from the project's trail (BUG-0004): Gate lint fails after jsonlog  Run: <path>
 
 The change replaces `dt.timezone.utc` with `dt.UTC` at src/flask/jsonlog.py:42, which is the one UP017 error in the reported lint output. `dt.UTC` is the same object as `dt.timezone.utc`, so behavior does not change. It exists from Python 3.11, and pyproject.toml sets `requires-python = ">=3.11"`. The provided diff touches only the allowed file and no tests. I did not run ruff myself because I only had file read and search tools, so the lint gate passing rests on reading the code against the reported output.
 

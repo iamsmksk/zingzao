@@ -4,22 +4,28 @@
     {
       "id": "tests",
       "name": "Tests",
-      "command": "<demo>/venv/Scripts/python.exe -m pytest -q -p no:cacheprovider"
+      "command": "<path> -m pytest -q -p no:cacheprovider",
+      "env": {
+        "PYTHONPATH": "src"
+      }
     },
     {
       "id": "lint",
       "name": "Lint",
-      "command": "<demo>/venv/Scripts/python.exe -m ruff check --no-fix src/flask examples/observability"
+      "command": "<path> -m ruff check --no-fix src/flask examples/observability"
     },
     {
       "id": "types",
       "name": "Types",
-      "command": "<demo>/venv/Scripts/python.exe -m mypy src/flask/request_id.py src/flask/jsonlog.py src/flask/timing.py src/flask/health.py src/flask/ratelimit.py"
+      "command": "<path> -m mypy src/flask/request_id.py src/flask/jsonlog.py src/flask/timing.py src/flask/health.py src/flask/ratelimit.py"
     }
   ],
   "loop": {
     "goal": "Flask observability pack, test first, in order",
     "stopWhen": "tests, lint and types gates pass and an independent review passes",
     "maxRounds": 3
+  },
+  "enforce": {
+    "claims": true
   }
 }
