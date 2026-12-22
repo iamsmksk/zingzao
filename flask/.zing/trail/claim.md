@@ -2,6 +2,34 @@
 
 Newest first. Full details; the index is in TRAIL.md.
 
+### CLM-0007 · 2026-12-22T16:37:58+05:30 · swarm
+**swarm takes BUG-0005 (build)**
+
+Refs: BUG-0005
+
+hash: `64c595011abd`
+
+### CLM-0006 · 2026-12-22T16:37:11+05:30 · swarm
+**swarm takes BUG-0004 (build)**
+
+Refs: BUG-0004
+
+hash: `ccd4a31fd5a5`
+
+### CLM-0005 · 2026-12-22T16:33:53+05:30 · swarm
+**swarm takes BUG-0003 (build)**
+
+Refs: BUG-0003
+
+hash: `e045e2a998bc`
+
+### CLM-0004 · 2026-12-22T16:22:51+05:30 · swarm
+**swarm takes BUG-0002 (build)**
+
+Refs: BUG-0002
+
+hash: `fa144e78601e`
+
 ### CLM-0003 · 2026-12-21T07:00:43+05:30 · swarm
 **swarm takes BUG-0001 (build)**
 

@@ -4,7 +4,9 @@ import logging
 import pytest
 
 import flask
-from flask.request_id import RequestID, RequestIDFilter, get_request_id
+from flask.request_id import get_request_id
+from flask.request_id import RequestID
+from flask.request_id import RequestIDFilter
 
 
 @pytest.fixture

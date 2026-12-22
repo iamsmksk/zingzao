@@ -39,6 +39,20 @@ Unreleased
     ``RequestIDFilter``, and ``get_request_id``. It adds a request id header
     to every response, configured with ``REQUEST_ID_HEADER``, and adds the id
     to log records. See :doc:`/patterns/requestid`.
+-   Add the ``flask.jsonlog`` module with ``JSONFormatter``, which writes one
+    JSON object per log line. See :doc:`/patterns/observability`.
+-   Add the ``flask.timing`` module with ``RequestTiming``, which adds a
+    ``Server-Timing`` header to every response and logs a warning for slow
+    requests, configured with ``SLOW_REQUEST_MS``. See
+    :doc:`/patterns/observability`.
+-   Add the ``flask.health`` module with ``Health``, which adds ``/healthz``
+    and ``/readyz`` endpoints. Readiness checks run at the same time and are
+    limited by ``READY_CHECK_TIMEOUT``. See :doc:`/patterns/observability`.
+-   Add the ``flask.ratelimit`` module with ``RateLimiter``, which limits how
+    often each client can call a view using a fixed window. Responses carry
+    ``Retry-After`` and ``X-RateLimit-*`` headers. Counts are kept in memory
+    per process and are bounded by ``max_keys``. See
+    :doc:`/patterns/observability`.
 
 
 Version 3.1.3

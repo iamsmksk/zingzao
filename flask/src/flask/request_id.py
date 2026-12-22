@@ -18,7 +18,7 @@ _VALID_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 
 def _header_name() -> str:
-    return current_app.config.get("REQUEST_ID_HEADER", "X-Request-ID")
+    return t.cast(str, current_app.config.get("REQUEST_ID_HEADER", "X-Request-ID"))
 
 
 def get_request_id() -> str | None:
@@ -26,7 +26,10 @@ def get_request_id() -> str | None:
     if has_request_context():
         # A copied request context gets a fresh ``g`` but shares the request,
         # so the environ is the reliable place to look.
-        return request.environ.get("flask.request_id") or g.get("request_id")
+        return t.cast(
+            "str | None",
+            request.environ.get("flask.request_id") or g.get("request_id"),
+        )
 
     return None
 
@@ -36,7 +39,7 @@ class RequestIDFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         if getattr(record, "request_id", None) is None:
-            record.request_id = get_request_id() or "-"
+            record.request_id = get_request_id() or "-"  # type: ignore[attr-defined,unused-ignore]
 
         return True
 

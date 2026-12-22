@@ -5,7 +5,9 @@ import threading
 import pytest
 
 import flask
-from flask.request_id import RequestID, RequestIDFilter, get_request_id
+from flask.request_id import get_request_id
+from flask.request_id import RequestID
+from flask.request_id import RequestIDFilter
 
 
 def test_id_is_there_even_in_a_before_request_registered_first():

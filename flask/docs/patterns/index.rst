@@ -36,6 +36,7 @@ collected in the following pages.
    methodoverrides
    requestchecksum
    requestid
+   observability
    celery
    subclassing
    singlepageapplications
