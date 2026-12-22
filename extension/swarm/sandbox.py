@@ -24,8 +24,22 @@ class Unavailable(RuntimeError):
     pass
 
 
+# Settings a harness gate asks for (for example PYTHONPATH=src, so Python tests load the agents' copy and not an editable install of the original).
+EXTRA = {}
+ENV_NAME = re.compile(r"[A-Z_][A-Z0-9_]{0,59}")
+
+
+def gate_env(gate):
+    """The `env` of a harness gate as plain text settings. Anything odd, or named like a secret, is left out."""
+    raw = gate.get("env") if isinstance(gate, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in list(raw.items())[:20] if isinstance(k, str) and ENV_NAME.fullmatch(k) and not SECRET_NAME.search(k) and isinstance(v, str) and len(v) <= 300 and "\n" not in v}
+
+
 def clean_env(tmp: Path):
     env = {k: v for k, v in os.environ.items() if not SECRET_NAME.search(k) and k != "NODE_TEST_CONTEXT"}
+    env.update(EXTRA)
     env["TEMP"] = env["TMP"] = env["TMPDIR"] = str(tmp)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     return env

@@ -65,3 +65,14 @@ What the test found in ZingZao and our setup:
 - The suite-wide tester fails every early card when later cards' red tests exist, so gates have to be scoped per card (done by the orchestrator).
 - A run can ask for approval more than once (a question, then the final approval); a script or UI must handle both.
 - Failing gates become bug cards automatically (the harness loop) and were fixed by the agents.
+
+## Round 4: the parts not tried before
+
+| Part | What we did | Result |
+|---|---|---|
+| Harness hooks | Installed session, edit-guard, observe and push-gate hooks in the Flask folder | Start/end hooks logged checkpoints in a real Claude chat; the guard refused an edit with no claim (the model explained why) and allowed it once an item was claimed; the push gate ran tests, lint and types before a push |
+| Recurring task | Card repeats daily with a check command; day 1 passed and closed; the code was broken on purpose; day 3 the check failed, the card came back with the failure output and the agents started by themselves | The agents found the cause from the failure text alone, fixed it, the check passed again |
+| Pinned skill | `zz-style` (a house-style rule) pinned to a build card | planner and builder followed both rules ($0.008). Read-only brainstormers sometimes skip a skill |
+| Hub on the real folder | Loaded the real hub page against the Flask folder | 14 cards in the right columns, harness loop/gates/hooks, swarm run with per-agent costs and the pinned skill text, Details form with the card's real settings |
+
+Found and fixed: the tests the agents run in their copy imported the original files when the project is installed in editable mode (so a correct fix looked broken and the agents gave up). A harness gate can now carry `env` settings such as `PYTHONPATH=src` (0.79.4). Also seen: two ZingZao windows (or my script and the editor) both tick recurring cards and can start duplicate runs; a plan item stays in To do after its build is deployed (an "impl" entry is logged and the person closes it).

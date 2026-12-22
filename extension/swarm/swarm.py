@@ -380,6 +380,11 @@ class Ctx:
                 self.mcp = {"path": str(cfg), "allow": ",".join("mcp__" + k for k in names)}
         except (OSError, ValueError, AttributeError):
             pass
+        # What the harness's tests gate asks to be set while the tests run (its "env"), for example PYTHONPATH=src.
+        try:
+            sandbox.EXTRA = sandbox.gate_env(gate_command(root))
+        except Exception:  # noqa: BLE001
+            sandbox.EXTRA = {}
         # Which agents the person ticked for this task (in Details). Empty means the usual full team. Not used by one agent, a workflow, the short team or a "what if".
         try:
             raw = (self.dir / "agents.txt").read_text(encoding="utf-8").strip().split(",")
