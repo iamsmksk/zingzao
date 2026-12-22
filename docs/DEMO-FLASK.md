@@ -42,3 +42,26 @@ Harness set up in the folder (trail, rules, tests gate, loop goal). Tests writte
 | Workflow | custom think step then test step, haiku | Answered, $0.004 |
 
 Found: the saved draft was cut at 20,000 letters, losing the end of the spec (fixed: 150,000). A brainstormer skipped the pinned skill on its own judgment, so pinned skills are advice, not a guarantee. The planner split the build into 3 parts although 4 builders were asked for.
+
+## Round 3: a seven-card epic in dependency order (observability pack)
+
+Order: Beads graph (7 tasks, with "after" links) -> harness gates (tests, lint, types) -> written spec attached to every card -> person's tests first for every module -> each card run in order with its own model and settings.
+
+| Bead | Model | Settings | Cost | Notes |
+|---|---|---|---|---|
+| Types fix for `request_id.py` | haiku | 5 agents | $0.02 | |
+| JSON log formatter | haiku | 5 agents | $0.01 | 2 repair bugs from the types gate ($0.43) |
+| Request timing | sonnet | 5 agents | $0.23 | |
+| Health endpoints | sonnet | debate, 3 builders, 4 rounds | $1.10 | concurrent time-limited checks |
+| Rate limiter | opus | debate, 4 rounds | $1.42 | thread safe, bounded memory |
+| Example app | sonnet | 3 builders | $0.49 | all four pieces together |
+| Docs + changelog | haiku | planner, builder, reviewer | $0.03 | |
+
+Total about $3.7 (including repairs). Result: 595 tests pass (up from 491), `ruff` clean, `mypy` clean on all five new modules, all seven beads closed, tests written by the person untouched in behavior.
+
+What the test found in ZingZao and our setup:
+- A gate that fixes files is dangerous: Flask's ruff config has `fix = true`, so the first lint gate re-sorted imports in the person's tests. Gates must run with `--no-fix`.
+- A repair agent asked to touch `pyproject.toml` (outside the card's allowed files) and had to be rejected by the person at approval. The approval screen showed it clearly.
+- The suite-wide tester fails every early card when later cards' red tests exist, so gates have to be scoped per card (done by the orchestrator).
+- A run can ask for approval more than once (a question, then the final approval); a script or UI must handle both.
+- Failing gates become bug cards automatically (the harness loop) and were fixed by the agents.
