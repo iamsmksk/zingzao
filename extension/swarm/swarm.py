@@ -657,6 +657,25 @@ def diff_text(ctx: Ctx, new: Path, found) -> str:
     return "\n".join(out)
 
 
+def harness_config(root):
+    try:
+        return json.loads((Path(root) / ".zing" / "harness.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def allow_untested(root):
+    """True when the folder has no harness at all (nothing there asks for proof), or the person wrote
+    "allowUntested": true in .zing/harness.json on purpose."""
+    if not (Path(root) / ".zing" / "harness.json").is_file():
+        return True
+    return harness_config(root).get("allowUntested") is True
+
+
+def gate_ids(root):
+    return [g["id"] for g in harness_config(root).get("gates", []) if isinstance(g, dict) and isinstance(g.get("id"), str)]
+
+
 def gate_command(root: Path):
     try:
         gates = json.loads((root / ".zing" / "harness.json").read_text(encoding="utf-8")).get("gates") or []
@@ -1353,6 +1372,8 @@ def build_graph(ctx: Ctx, runner):
                 have = digest(target) if target.is_file() else None
                 if have != ctx.base.get(c["file"]):
                     raise NotRetryable(c["file"] + " was changed in your folder while the swarm was working, so nothing was copied. Run the swarm again.")
+            if not state["tests"]["ran"] and not allow_untested(ctx.root):
+                raise NotRetryable("Nothing was copied: no tests were run on this work. " + ("The test command could not run here: " + state["tests"]["output"][:200] if state["tests"]["command"] else "No test command is set up in .zing/harness.json (add a tests gate in the Harness tab).") + " If this project really has no tests, write \"allowUntested\": true in .zing/harness.json on purpose.")
             backup = ctx.dir / "backup"
             manifest = []
             for c in found:
@@ -1384,8 +1405,16 @@ def build_graph(ctx: Ctx, runner):
                 trail("add", "impl", ("Swarm: " + state["goal"])[:140], "--text", state["plan"]["summary"], "--by", "swarm-builder", "--ref", "run:" + ctx.run, *refs)
                 t = state["tests"]
                 trail("add", "note", "Swarm tests passed in the sandbox" if t["ran"] else "Swarm work was deployed without running tests", "--text", t["command"] or "No test command is set up.", "--by", "swarm-tester")
+                gates_ok = True
+                for gate in gate_ids(ctx.root):
+                    r = subprocess.run([node, str(cli), "gate", gate, "--by", "swarm-tester"], cwd=ctx.root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=400)
+                    ctx.log("deployer", ((r.stdout or r.stderr).strip().splitlines() or ["(no output)"])[0])
+                    gates_ok = gates_ok and r.returncode == 0
                 if not ctx.solo and "reviewer" in S:
-                  trail("add", "review", ("Swarm review: " + state["goal"])[:140], "--text", state["review"]["summary"], "--verdict", "pass", "--by", "swarm-reviewer")
+                    if gates_ok or allow_untested(ctx.root):
+                        trail("add", "review", ("Swarm review: " + state["goal"])[:140], "--text", state["review"]["summary"], "--verdict", "pass", "--by", "swarm-reviewer")
+                    else:
+                        trail("add", "note", "Review not recorded as a pass: a gate failed after the files were copied", "--text", "The reviewer agent read the change and passed it, but a review only counts with a passing gate run on the same files. " + state["review"]["summary"][:600], "--by", "swarm-reviewer")
             return "%d file(s) copied into your project and logged in the trail. You can undo this." % len(found), {"outcome": "deployed"}
         return agent_step("deployer", "Deployer", go)
 

@@ -7,7 +7,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 // Raised whenever a fix here has to reach the copies of this file that already sit in people's projects.
-const SCRIPT_VERSION = 3;
+const SCRIPT_VERSION = 4;
 
 const KINDS = { bug: "BUG", research: "RES", idea: "IDEA", impl: "IMP", memory: "MEM", decision: "DEC", gate: "GATE", review: "REV", knowledge: "KNOW", spec: "SPC", followup: "FUP", claim: "CLM", question: "QST", lookup: "LKP", session: "SES", status: "STA", run: "RUN", loop: "LOOP", note: "NOTE" };
 const KIND_NAMES = { bug: "Bugs", research: "Research", idea: "Brainstorm ideas", impl: "Implementation", memory: "Memory and chats referred", decision: "Decisions", gate: "Gate results", review: "Independent reviews", knowledge: "Project knowledge updates", spec: "Spec parts", followup: "Follow-ups", claim: "Claims (who is working on what)", question: "Questions for you", lookup: "Code lookups", session: "Session checkpoints", status: "Status changes", run: "Scheduled checks", loop: "Loop steps", note: "Notes" };
@@ -25,6 +25,19 @@ const dirs = (root) => ({ zing: path.join(root, ".zing"), trail: path.join(root,
 const clean = (s, n) => String(s == null ? "" : s).replace(/\r/g, "").slice(0, n);
 const gitRev = (root) => { try { return require("child_process").execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root, timeout: 2000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true }).toString().trim().slice(0, 12); } catch (_) { return ""; } };
 const urls = (a) => (Array.isArray(a) ? a : []).slice(0, 20).map((u) => clean(u, 300).trim()).filter((u) => /^https?:\/\/\S+$/.test(u));
+// A short fingerprint of the folder's tracked and new files (the trail and ignored files left out), so a gate run and a
+// review can be tied to the same state of the work. "" when the folder is not a git repository.
+function treeState(root) {
+  try {
+    const cp = require("child_process"), run = (a) => cp.execFileSync("git", a, { cwd: root, timeout: 20000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+    let head = "nohead"; try { head = run(["rev-parse", "HEAD"]).toString(); } catch (_) {}  // a fresh repo has no commit yet
+    const h = crypto.createHash("sha1").update(head);
+    const files = run(["status", "--porcelain", "-z", "--untracked-files=all"]).toString().split("\0").filter((l) => l.length > 3).map((l) => l.slice(3))
+      .filter((f) => !f.startsWith(".zing/") && !f.startsWith(".beads/")).sort();
+    for (const f of files) { h.update("\0" + f + "\0"); try { h.update(fs.readFileSync(path.join(root, f))); } catch (_) { h.update("gone"); } }
+    return h.digest("hex").slice(0, 16);
+  } catch (_) { return ""; }
+}
 const hashOf = (e) => { const { hash, ...rest } = e; return crypto.createHash("sha256").update(JSON.stringify(rest)).digest("hex"); };
 
 // Local time with its offset, for example 2026-12-13T10:21:45+05:30.
@@ -94,6 +107,8 @@ function add(root, input, first) {
     };
     if (input.stage && STAGES.includes(input.stage)) entry.stage = input.stage;
     if (["pass", "fail"].includes(input.verdict)) entry.verdict = input.verdict;
+    if (input.tree && /^[0-9a-f]{8,40}$/.test(input.tree)) entry.tree = input.tree;
+    if (kind === "review" && entry.verdict === "pass") needGateProof(root, all, input);
     if (["high", "medium", "low"].includes(input.confidence)) entry.confidence = input.confidence;
     if (input.from) { if (!exists(input.from)) throw new Error("from must be an existing trail ID, not " + clean(input.from, 40)); entry.from = input.from; }
     if (kind === "followup" && !entry.from) throw new Error("A follow-up needs from=<trail id> (--from) so it is never orphaned.");
@@ -112,6 +127,26 @@ function add(root, input, first) {
     try { emitSpan(root, entry); } catch (_) {}
     return entry;
   });
+}
+
+// A review cannot pass on reading alone: every gate in harness.json must have a passing run, logged after the last
+// implementation entry and on the same state of the files. No gates at all counts as no proof, unless the person
+// wrote "allowUntested": true in harness.json on purpose.
+function needGateProof(root, all, input) {
+  const cfg = config(root);
+  if (!cfg || cfg.allowUntested === true) return;  // no harness here, so nothing asks for proof
+  const gates = cfg.gates || [];
+  if (!gates.length) throw new Error("This review cannot pass: .zing/harness.json has no gate (a test command), so nothing was proved by running it. Add a tests gate, or set \"allowUntested\": true there on purpose.");
+  let lastImpl = -1; all.forEach((e, i) => { if (e.kind === "impl") lastImpl = i; });
+  const now = treeState(input.cwd || root), missing = [];
+  for (const g of gates) {
+    const name = g.name || g.id;
+    let last = -1; all.forEach((e, i) => { if (e.kind === "gate" && e.title.startsWith(name + ":")) last = i; });
+    const e = all[last];
+    if (!e || last < lastImpl || !e.title.includes("passed")) missing.push(name + (e && e.title.includes("FAILED") ? " (last run failed)" : " (no passing run since the last change)"));
+    else if (now && e.tree && e.tree !== now) missing.push(name + " (the files changed since it ran)");
+  }
+  if (missing.length) throw new Error("This review cannot pass yet: " + missing.join("; ") + ". Run `node .zing/trail.js gate <id>` for each, then log the review again.");
 }
 
 // Status changes are new entries (STA-...) that point at the original; nothing is rewritten.
@@ -323,6 +358,7 @@ function setup(root) {
       if (next !== text) { fs.writeFileSync(p, next); done.push(f + " (updated)"); }
     } else { fs.writeFileSync(p, text + (text && !text.endsWith("\n") ? "\n" : "") + (text ? "\n" : "") + rulesBlock()); done.push(f); }
   }
+  try { installCommitLog(root); } catch (_) {}
   if (!readAll(root).length) add(root, { kind: "note", title: "Harness set up for this folder", text: "Trail, gates and agent rules created.", by: "zingzao" });
   else render(root);
   return done;
@@ -569,6 +605,34 @@ function installPushGate(root) {
   fs.writeFileSync(hookFile(root), "#!/bin/sh\n# " + PUSH_MARK + ": runs the gates in .zing/harness.json before every push. Skip once: ZING_SKIP_PUSHGATE=1 git push\n[ -n \"$ZING_SKIP_PUSHGATE\" ] && exit 0\ncd \"$(git rev-parse --show-toplevel)\" && node .zing/trail.js prepush\n", { mode: 0o755 });
   return true;
 }
+// Commit log: a git post-commit hook that writes one note for every commit, so work done outside the board (by hand, or by
+// an agent in a terminal) shows up in the trail too. It only logs; it never blocks a commit.
+const COMMIT_MARK = "zingzao-commitlog";
+const commitHookFile = (root) => path.join(root, ".git", "hooks", "post-commit");
+function commitLogState(root) {
+  if (!fs.existsSync(path.join(root, ".git"))) return "no-git";
+  try { return fs.readFileSync(commitHookFile(root), "utf8").includes(COMMIT_MARK) ? "on" : "other"; } catch (_) { return "off"; }
+}
+function installCommitLog(root) {
+  const st = commitLogState(root);
+  if (st === "no-git") throw new Error("This folder is not a git repository, so there are no commits to log.");
+  if (st === "other") throw new Error("A post-commit hook that is not ZingZao's already exists, so it was left alone.");
+  if (st === "on") return false;
+  fs.mkdirSync(path.dirname(commitHookFile(root)), { recursive: true });
+  fs.writeFileSync(commitHookFile(root), "#!/bin/sh\n# " + COMMIT_MARK + ": writes a note in .zing/trail for every commit. It never blocks a commit.\ncd \"$(git rev-parse --show-toplevel)\" && node .zing/trail.js commitlog >/dev/null 2>&1\nexit 0\n", { mode: 0o755 });
+  return true;
+}
+function logCommit(root, by) {
+  const sha = git(root, ["rev-parse", "HEAD"]).trim();
+  if (readAll(root).some((e) => !e._bad && (e.refs || []).includes("commit:" + sha.slice(0, 12)))) return null;
+  const subject = git(root, ["log", "-1", "--format=%s"]).trim();
+  const files = git(root, ["show", "--name-only", "--format=", "-m", "--first-parent", "HEAD"]).split("\n").filter(Boolean);
+  const real = files.filter((f) => !f.startsWith(".zing/") && !f.startsWith(".beads/"));
+  if (!real.length) return null;
+  return add(root, { kind: "note", node: "log", by: by || "git-hook", title: ("Commit " + sha.slice(0, 7) + ": " + subject).slice(0, 140),
+    text: real.length + " file(s) changed: " + real.slice(0, 12).join(", ") + (real.length > 12 ? ", and more" : ""), refs: ["commit:" + sha.slice(0, 12), ...real.slice(0, 5).map((f) => "file:" + f)] });
+}
+
 async function prePush(root, by, run, cwd) {
   const gates = (config(root) || {}).gates || [], results = [];
   for (const g of gates) { const r = await runGate(root, g.id, by || "push-gate", run, cwd); results.push({ id: g.id, ok: r.ok, title: r.entry.title, entry: r.entry.id }); }
@@ -579,9 +643,11 @@ async function prePush(root, by, run, cwd) {
 async function runGate(root, id, by, run = defaultRun, cwd) {
   const gate = ((config(root) || {}).gates || []).find((g) => g.id === id);
   if (!gate || typeof gate.command !== "string") throw new Error("No gate named " + id + " in .zing/harness.json.");
-  const r = await run(gate.command, cwd || root, 180000);
+  // A gate may say how long it needs ("timeout": seconds, at most an hour); the default is 3 minutes.
+  const limit = Number.isFinite(Number(gate.timeout)) && Number(gate.timeout) > 0 ? Math.min(Number(gate.timeout), 3600) * 1000 : 180000;
+  const r = await run(gate.command, cwd || root, limit);
   const tail = r.out.trim().split("\n").slice(-12).join("\n").slice(-900);
-  const entry = add(root, { kind: "gate", node: "verify", by, cwd, title: (gate.name || gate.id) + ": " + (r.code === 0 ? "passed" : "FAILED (exit " + r.code + ")"), text: "Command: " + gate.command + (tail ? "\n\n" + tail : "") });
+  const entry = add(root, { kind: "gate", node: "verify", by, cwd, tree: treeState(cwd || root), title: (gate.name || gate.id) + ": " + (r.code === 0 ? "passed" : "FAILED (exit " + r.code + ")"), text: "Command: " + gate.command + (tail ? "\n\n" + tail : "") });
   return { ok: r.code === 0, entry };
 }
 
@@ -1153,6 +1219,7 @@ async function cli(argv) {
   if (cmd === "checkpoint") { const e = checkpoint(root, pos[0] || "manual", opt.by); return console.log(e ? "logged " + e.id : "nothing new"); }
   if (cmd === "repeats") { const r = repeats(root); return console.log(r.length ? r.map((x) => x.what + " x" + x.count + " (" + x.ids.join(", ") + ")").join(NL) : "no repeats"); }
   if (cmd === "stage") { const e = setStage(root, pos[0], opt.by); return console.log("logged " + e.id); }
+  if (cmd === "commitlog") { const e = logCommit(root, opt.by); if (e) console.log("logged " + e.id); return; }
   if (cmd === "prepush") { const r = await prePush(root, opt.by, undefined, base); r.results.forEach((x) => console.log((x.ok ? "ok    " : "FAIL  ") + x.title + " (" + x.entry + ")")); if (!r.ok) console.error("Push blocked by a failing gate. Fix it, or skip once with ZING_SKIP_PUSHGATE=1 git push."); process.exitCode = r.ok ? 0 : 1; return; }
   if (cmd === "guard") {
     // Claude Code runs this before an edit and passes the tool call as JSON on stdin. Exit 2 refuses the edit and shows the reason to the agent.
@@ -1191,6 +1258,6 @@ async function cli(argv) {
     "kinds: " + Object.keys(KINDS).join(", ")].join(NL));
 }
 
-module.exports = { states, refreshCopy, SCRIPT_VERSION, CONTRACTS, validate, exportSchemas, pydanticSource, writeContracts, plan, addPlanItem, observe, instincts, promoteInstinct, dismissInstinct, installObserveHook, observeHookState, compact, emitSpan, flushTelemetry, telemetryConfig, serve, globRe, agentPrompt, guard, setEnforce, enforcing, installGuardHook, guardHookState, worktreeMerge, claims, claim, release, questions, answer, worktreeAdd, worktreeList, worktreeRemove, pushGateState, installPushGate, prePush, files, timeline, work, cost, activeText, skillUsage, skillSummary, check, checkpoint, setStatus, loopConfig, repeats, knowledge, installHooks, audit, brief, rounds, KINDS, STAGES, add, list, get, verify, render, setup, config, runGate, setStage, snapshot, detectGates };
+module.exports = { installCommitLog, commitLogState, logCommit, treeState, states, refreshCopy, SCRIPT_VERSION, CONTRACTS, validate, exportSchemas, pydanticSource, writeContracts, plan, addPlanItem, observe, instincts, promoteInstinct, dismissInstinct, installObserveHook, observeHookState, compact, emitSpan, flushTelemetry, telemetryConfig, serve, globRe, agentPrompt, guard, setEnforce, enforcing, installGuardHook, guardHookState, worktreeMerge, claims, claim, release, questions, answer, worktreeAdd, worktreeList, worktreeRemove, pushGateState, installPushGate, prePush, files, timeline, work, cost, activeText, skillUsage, skillSummary, check, checkpoint, setStatus, loopConfig, repeats, knowledge, installHooks, audit, brief, rounds, KINDS, STAGES, add, list, get, verify, render, setup, config, runGate, setStage, snapshot, detectGates };
 
 if (require.main === module) cli(process.argv.slice(2)).then(() => flushTelemetry()).catch((e) => { console.error("trail: " + e.message); process.exitCode = 1; });

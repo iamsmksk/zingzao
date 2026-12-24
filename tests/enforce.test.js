@@ -25,8 +25,10 @@ const built = () => {
 test("merge refuses without a passing review from a different agent, then merges once there is one", async () => {
   const { d, impl } = built();
   await assert.rejects(trail.worktreeMerge(d, "builder", "you"), /No passing review/);
+  await trail.runGate(d, "t", "builder");
   trail.add(d, { kind: "review", title: "self check", verdict: "pass", refs: [impl.id], by: "builder" });
   await assert.rejects(trail.worktreeMerge(d, "builder", "you"), /No passing review from a different agent/);
+  await trail.runGate(d, "t", "reviewer");
   trail.add(d, { kind: "review", title: "reviewed", verdict: "pass", refs: [impl.id], by: "reviewer" });
   const r = await trail.worktreeMerge(d, "builder", "you");
   assert.ok(fs.existsSync(path.join(d, "b.txt")));
@@ -39,6 +41,7 @@ test("merge refuses without a passing review from a different agent, then merges
 
 test("merge leaves the main branch alone when a gate fails on the merged result", async () => {
   const { d, impl } = built();
+  await trail.runGate(d, "t", "reviewer");
   trail.add(d, { kind: "review", title: "reviewed", verdict: "pass", refs: [impl.id], by: "reviewer" });
   gates(d, BAD);
   const before = git(d, "rev-parse", "HEAD");
@@ -52,15 +55,18 @@ test("merge refuses an agent that never claimed, and a workspace with uncommitte
   const d = repo(); gates(d, OK);
   const sw = trail.worktreeAdd(d, "sneaky");
   fs.writeFileSync(path.join(sw.dir, "x.txt"), "x"); git(sw.dir, "add", "x.txt"); git(sw.dir, "commit", "-q", "-m", "x");
+  await trail.runGate(d, "t", "reviewer");
   trail.add(d, { kind: "review", title: "ok", verdict: "pass", by: "reviewer" });
   await assert.rejects(trail.worktreeMerge(d, "sneaky", "you"), /never claimed/);
   const { d: d2, w, impl } = built();
+  await trail.runGate(d2, "t", "reviewer");
   trail.add(d2, { kind: "review", title: "ok", verdict: "pass", refs: [impl.id], by: "reviewer" });
   fs.writeFileSync(path.join(w.dir, "b.txt"), "changed"); // tracked change, not committed
   await assert.rejects(trail.worktreeMerge(d2, "builder", "you"), /uncommitted/);
   git(w.dir, "commit", "-q", "-am", "more");
   fs.writeFileSync(path.join(d2, "b.txt"), "other"); git(d2, "add", "b.txt"); git(d2, "commit", "-q", "-m", "main also made b.txt");
   trail.add(d2, { kind: "impl", title: "again", by: "builder" });
+  await trail.runGate(d2, "t", "reviewer");
   trail.add(d2, { kind: "review", title: "ok again", verdict: "pass", by: "reviewer" });
   await assert.rejects(trail.worktreeMerge(d2, "builder", "you"), /conflicts/);
   assert.strictEqual(fs.readFileSync(path.join(d2, "b.txt"), "utf8"), "other");

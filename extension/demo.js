@@ -71,6 +71,8 @@ async function create(dir) {
   log("followup", "Save the todos to localStorage", { by: "builder", text: "A reload empties the list today.", from: "IMP-0003", due: inDays(7), node: "build" });
   ["SPC-0001", "SPC-0002", "SPC-0003", "SPC-0004"].forEach((id) => trail.release(dir, id, "builder", "built and handed over"));
   trail.setStage(dir, "verify", by);
+  const proof = await trail.runGate(dir, "tests", "reviewer");  // a passing review needs a gate run after the last change
+  if (!proof.ok) throw new Error("The demo gate failed before the review.");
   trail.claim(dir, "IMP-0002", "reviewer", "review"); trail.claim(dir, "IMP-0003", "reviewer", "review");
   log("review", "SPC-0001 to SPC-0003 are covered by tests: pass", { text: "Each part has a test that ran and passed in GATE-0002 (add, empty text, toggle both ways, remove).", by: "reviewer", verdict: "pass", refs: ["GATE-0002", "id:SPC-0001", "id:SPC-0002", "id:SPC-0003", "file:tests/todo.test.js"], node: "verify" });
   log("review", "SPC-0004 the page works in a browser: fail", { text: "No test opens index.html. It was checked by reading only, so this part is not proven.", by: "reviewer", verdict: "fail", refs: ["IMP-0003", "file:index.html"], node: "verify" });

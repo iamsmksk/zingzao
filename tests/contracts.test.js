@@ -170,13 +170,14 @@ test("REST server: token and host checks, typed input, and the main actions", as
   } finally { await s.close(); }
 });
 
-test("Pydantic models generated from the contracts validate every entry of a real trail and reject bad data", () => {
+test("Pydantic models generated from the contracts validate every entry of a real trail and reject bad data", async () => {
   const probe = spawnSync("python", ["-c", "import pydantic;print(pydantic.VERSION.split('.')[0])"], { encoding: "utf8" });
   if (probe.status !== 0 || Number(probe.stdout) < 2) return; // pydantic 2 is not installed here
   const d = folder(); setGate(d, OK);
   const s = trail.addPlanItem(d, { title: "Add", contract: contract({ files: ["a/**"] }), by: "p" });
   trail.claim(d, s.id, "alice"); trail.add(d, { kind: "followup", title: "later", from: s.id, due: "2027-01-01", by: "alice" });
   trail.add(d, { kind: "research", title: "r", sources: ["https://example.com/a"], confidence: "high", by: "alice" });
+  await trail.runGate(d, "t", "bob");
   trail.add(d, { kind: "review", title: "rv", verdict: "pass", by: "bob", tokens: 5 });
   trail.setStatus(d, s.id, "done", "x", "alice");
   const w = spawnSync(process.execPath, [".zing/trail.js", "contracts"], { cwd: d, encoding: "utf8" }); assert.strictEqual(w.status, 0, w.stderr);

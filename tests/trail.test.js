@@ -324,3 +324,48 @@ test("the copied script handles the new commands", () => {
   assert.match(run("brief", "--node", "build"), /node build/);
   assert.match(run("check"), /all clear|overdue/);
 });
+
+test("a review cannot pass without a passing gate run after the last change, on the same files", async () => {
+  const r = tmp(); execFileSync("git", ["init", "-q"], { cwd: r }); trail.setup(r);
+  const cfg = trail.config(r); cfg.gates = [{ id: "t", name: "T", command: "node -e \"process.exit(0)\"" }];
+  fs.writeFileSync(path.join(r, ".zing", "harness.json"), JSON.stringify(cfg));
+  trail.add(r, { kind: "impl", title: "built it", refs: ["file:a.txt"], by: "builder" });
+  assert.throws(() => trail.add(r, { kind: "review", title: "looks fine", verdict: "pass", by: "rev" }), /no passing run since the last change/);
+  assert.ok(trail.add(r, { kind: "review", title: "looks wrong", verdict: "fail", by: "rev" }), "a failing review needs no proof");
+  await trail.runGate(r, "t", "rev");
+  assert.ok(trail.add(r, { kind: "review", title: "proved", verdict: "pass", by: "rev" }));
+  fs.writeFileSync(path.join(r, "a.txt"), "changed after the gate ran");
+  assert.throws(() => trail.add(r, { kind: "review", title: "stale", verdict: "pass", by: "rev" }), /files changed since it ran/);
+});
+
+test("a harness with no gate cannot pass a review unless allowUntested is set on purpose", () => {
+  const r = tmp(); trail.setup(r);
+  const cfg = trail.config(r); cfg.gates = [];
+  fs.writeFileSync(path.join(r, ".zing", "harness.json"), JSON.stringify(cfg));
+  assert.throws(() => trail.add(r, { kind: "review", title: "x", verdict: "pass", by: "rev" }), /no gate/);
+  cfg.allowUntested = true;
+  fs.writeFileSync(path.join(r, ".zing", "harness.json"), JSON.stringify(cfg));
+  assert.ok(trail.add(r, { kind: "review", title: "x", verdict: "pass", by: "rev" }));
+});
+
+test("the commit hook writes one note per commit and ignores commits that only touch the trail", () => {
+  const r = tmp(); execFileSync("git", ["init", "-q"], { cwd: r }); trail.setup(r);
+  assert.strictEqual(trail.commitLogState(r), "on");
+  fs.writeFileSync(path.join(r, "a.txt"), "a");
+  const g = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: r });
+  g("add", "a.txt"); g("commit", "-q", "-m", "add a");
+  const notes = trail.list(r, { kind: "note", limit: 20 }).filter((e) => e.by === "git-hook");
+  assert.strictEqual(notes.length, 1);
+  assert.match(notes[0].title, /add a/);
+  assert.ok(notes[0].refs.includes("file:a.txt"));
+  assert.strictEqual(trail.logCommit(r), null, "the same commit is never logged twice");
+});
+
+test("a gate can set its own time limit in seconds, and one that runs past it is logged as failed", async () => {
+  const r = tmp(); trail.setup(r);
+  const cfg = trail.config(r);
+  cfg.gates = [{ id: "slow", name: "Slow", command: "node -e \"setTimeout(() => {}, 5000)\"", timeout: 1 }, { id: "quick", name: "Quick", command: "node -e \"0\"", timeout: 60 }];
+  fs.writeFileSync(path.join(r, ".zing", "harness.json"), JSON.stringify(cfg));
+  assert.strictEqual((await trail.runGate(r, "slow", "t")).ok, false);
+  assert.strictEqual((await trail.runGate(r, "quick", "t")).ok, true);
+});

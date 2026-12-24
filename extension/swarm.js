@@ -262,7 +262,18 @@ function settleBead(root, run, file, t) {
 
 // Brings tickets in line with how their runs ended: closed when the work was approved, back in the queue when it was not.
 // Safe to call as often as you like; each outcome is written once.
+// Only one program settles at a time: the hub window, a second window and scripts all call this, and two of them reading
+// "not settled yet" at once would each log the finished task. A lock left by a crash is taken over after 30 seconds.
 function settle(root) {
+  const lock = path.join(root, ".zing", "swarm", "settle.lock");
+  try { fs.mkdirSync(lock); } catch (e) {
+    if (e.code !== "EEXIST") return false;
+    try { if (Date.now() - fs.statSync(lock).mtimeMs < 30000) return false; fs.rmdirSync(lock); fs.mkdirSync(lock); } catch (_) { return false; }
+  }
+  try { return settleLocked(root); } finally { try { fs.rmdirSync(lock); } catch (_) {} }
+}
+
+function settleLocked(root) {
   const home = path.join(root, ".zing", "swarm");
   let names = [], changed = false;
   try { names = fs.readdirSync(home).filter((n) => RUN_ID.test(n)).sort(); } catch (_) { return false; }
