@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "about": "Edit freely. Nodes are the boxes in the Harness tab, edges are arrows, gates are checks a person can run with one click. The loop needs a goal, a stop rule and a round cap so it cannot run forever.",
+  "loop": {
+    "goal": "Matchmaker built spec first, tests first",
+    "stopWhen": "the tests gate passes and an independent review passes",
+    "maxRounds": 3,
+    "tokenBudget": null
+  },
+  "nodes": [
+    {
+      "id": "plan",
+      "label": "Plan",
+      "type": "skill",
+      "hint": "brainstorming, writing-plans, spec",
+      "skills": [
+        "superpowers:brainstorming",
+        "superpowers:writing-plans"
+      ],
+      "model": "strong",
+      "reads": [
+        "spec",
+        "decision",
+        "idea",
+        "lookup"
+      ]
+    },
+    {
+      "id": "build",
+      "label": "Build",
+      "type": "agent",
+      "hint": "test first, small steps",
+      "skills": [
+        "mattpocock-skills:tdd"
+      ],
+      "model": "cheap",
+      "reads": [
+        "spec",
+        "bug",
+        "lookup",
+        "impl"
+      ]
+    },
+    {
+      "id": "verify",
+      "label": "Verify",
+      "type": "gate",
+      "hint": "tests, lint, review",
+      "skills": [
+        "zing-harness"
+      ],
+      "model": "none: commands decide",
+      "reads": [
+        "gate",
+        "review",
+        "bug"
+      ]
+    },
+    {
+      "id": "log",
+      "label": "Log",
+      "type": "log",
+      "hint": "write to the trail",
+      "skills": [],
+      "model": "none",
+      "reads": [
+        "followup",
+        "knowledge"
+      ]
+    },
+    {
+      "id": "learn",
+      "label": "Learn",
+      "type": "memory",
+      "hint": "save to memory",
+      "skills": [
+        "claude-mem:mem-search"
+      ],
+      "model": "cheap",
+      "reads": [
+        "memory",
+        "research",
+        "decision"
+      ]
+    }
+  ],
+  "edges": [
+    [
+      "plan",
+      "build",
+      "dynamic"
+    ],
+    [
+      "build",
+      "verify",
+      "deterministic"
+    ],
+    [
+      "verify",
+      "log",
+      "deterministic"
+    ],
+    [
+      "log",
+      "learn",
+      "dynamic"
+    ],
+    [
+      "verify",
+      "build",
+      "deterministic"
+    ],
+    [
+      "learn",
+      "plan",
+      "dynamic"
+    ]
+  ],
+  "gates": [
+    {
+      "id": "tests",
+      "label": "Tests",
+      "command": "venv/Scripts/python.exe -m pytest -q -p no:cacheprovider",
+      "env": {
+        "PYTHONPATH": ".",
+        "REDIS_URL": "redis://127.0.0.1:6379/15"
+      },
+      "timeout": 900
+    },
+    {
+      "id": "lint",
+      "label": "Lint",
+      "command": "venv/Scripts/python.exe -m ruff check --no-fix matchmaker tests",
+      "env": {
+        "PYTHONPATH": ".",
+        "REDIS_URL": "redis://127.0.0.1:6379/15"
+      }
+    }
+  ]
+}

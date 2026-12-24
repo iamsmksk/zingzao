@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Matchmaker</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0f1317;
+    --surface: #171d23;
+    --raised: #1f272f;
+    --border: #2e3944;
+    --text: #e7edf2;
+    --muted: #9dabb8;
+    --accent: #52c7b4;
+    --on-accent: #06201c;
+    --ok: #66d391;
+    --bad: #ff8078;
+    --warn: #e9bd5b;
+    --radius: 6px;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header, main { max-width: 75rem; margin: 0 auto; padding: 0 1rem; }
+  header { padding-top: 1rem; }
+  h1 { margin: 0; font-size: 1.375rem; }
+  h2 { margin: 1.5rem 0 0.5rem; font-size: 1.0625rem; }
+  h3 { margin: 0; font-size: 0.9375rem; }
+  p { margin: 0.25rem 0; }
+  .muted { color: var(--muted); }
+  .tabs { display: flex; gap: 0.25rem; margin-top: 0.75rem; border-bottom: 1px solid var(--border); }
+  button { font: inherit; color: var(--text); background: var(--raised); cursor: pointer;
+    border: 1px solid var(--border); border-radius: var(--radius); padding: 0.5rem 1rem; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: 0.5; cursor: progress; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent);
+    font-weight: 600; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .tabs button { background: none; border: 0; border-bottom: 3px solid transparent;
+    border-radius: 0; color: var(--muted); }
+  .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent);
+    font-weight: 600; }
+  main { padding-bottom: 3rem; }
+  .notice { margin-top: 1rem; padding: 0.5rem 0.75rem; border: 1px solid var(--bad);
+    border-radius: var(--radius); color: var(--bad); }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }
+  .counters { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: 0.5rem; margin: 1rem 0 0; }
+  .counter { background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 0.5rem 0.75rem; }
+  .counter dt { color: var(--muted); font-size: 0.8125rem; }
+  .counter dd { margin: 0; font-size: 1.75rem; font-weight: 600;
+    font-variant-numeric: tabular-nums; }
+  .counter.ok { border-color: var(--ok); }
+  .counter.ok dd { color: var(--ok); }
+  .counter.bad { border-color: var(--bad); }
+  .counter.bad dd { color: var(--bad); }
+  .live { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1rem; }
+  .scroll { overflow: auto; background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); }
+  .tall { max-height: 40rem; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 0.375rem 0.75rem; text-align: left; border-bottom: 1px solid var(--border);
+    vertical-align: top; }
+  thead th { position: sticky; top: 0; background: var(--raised); color: var(--muted);
+    font-size: 0.8125rem; font-weight: 600; }
+  .num { text-align: right; }
+  .mono { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 0.8125rem;
+    overflow-wrap: anywhere; }
+  .tag { display: inline-block; padding: 0 0.5rem; border: 1px solid currentColor;
+    border-radius: var(--radius); font-size: 0.75rem; font-weight: 600; white-space: nowrap; }
+  .tag.ok { color: var(--ok); }
+  .tag.bad { color: var(--bad); }
+  .tag.warn { color: var(--warn); }
+  .steps { padding-left: 1.25rem; line-height: 1.5; max-width: 46rem; }
+  .steps li { margin: 0.5rem 0; }
+  #about p { max-width: 46rem; line-height: 1.5; }
+  .empty { padding: 1.5rem 1rem; color: var(--muted); text-align: center; }
+  .match { background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); margin-bottom: 0.75rem; }
+  .match-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem;
+    padding: 0.5rem 0.75rem; }
+  .match table { table-layout: fixed; }
+  .match th, .match td { text-align: center; padding: 0.25rem 0.5rem; }
+  .match thead th { position: static; }
+  .match .role { width: 6rem; color: var(--muted); }
+  .match-foot { padding: 0.5rem 0.75rem; font-size: 0.8125rem; color: var(--muted); }
+  .bar { height: 0.5rem; min-width: 6rem; margin-top: 0.5rem; background: var(--raised);
+    border-radius: var(--radius); overflow: hidden; }
+  .bar span { display: block; height: 100%; background: var(--accent); }
+  .chart { background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 0.75rem; }
+  .chart svg { display: block; width: 100%; height: auto; }
+  .chart text { fill: var(--muted); font-size: 12px; }
+  .chart line { stroke: var(--border); }
+  .chart polyline { fill: none; stroke: var(--accent); stroke-width: 2; }
+  .chart circle { fill: var(--accent); }
+  .rule { background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 0.75rem; margin-bottom: 0.5rem; }
+  .rule.bad { border-color: var(--bad); }
+  .rule.bad h3 { color: var(--bad); }
+  .rule ul { margin: 0.25rem 0 0; padding-left: 1.25rem; }
+  summary { cursor: pointer; color: var(--accent); }
+  @media (max-width: 60rem) { .live { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 30rem) {
+    th, td { padding: 0.25rem 0.375rem; }
+    .tabs button { padding: 0.5rem 0.625rem; }
+    .match .role { width: 4.5rem; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Matchmaker</h1>
+  <p class="muted">Watch players queue, teams form and the bandit learn.</p>
+  <div class="tabs" role="tablist" aria-label="Views">
+    <button type="button" role="tab" id="tab-about" aria-controls="about" aria-selected="false" tabindex="-1">About</button>
+    <button type="button" role="tab" id="tab-live" aria-controls="live" aria-selected="true">Live</button>
+    <button type="button" role="tab" id="tab-bandit" aria-controls="bandit" aria-selected="false" tabindex="-1">Bandit</button>
+    <button type="button" role="tab" id="tab-rules" aria-controls="rules" aria-selected="false" tabindex="-1">Rules</button>
+    <button type="button" role="tab" id="tab-build" aria-controls="build" aria-selected="false" tabindex="-1">Build</button>
+  </div>
+</header>
+<main>
+  <noscript><p class="notice">This page needs JavaScript.</p></noscript>
+  <p class="notice" id="error" role="alert" hidden></p>
+
+  <section id="about" role="tabpanel" aria-labelledby="tab-about" hidden>
+    <h2>What this is</h2>
+    <p>An online game needs to put 10 players into a match, five against five. A bad match is
+      boring: one team is far stronger, someone has a laggy connection, or two players want the
+      same role. This service is the part that decides who plays with whom.</p>
+
+    <h2>What it does, step by step</h2>
+    <ol class="steps">
+      <li><strong>Players join a queue.</strong> Each one has a skill rating (MMR), a ping
+        (connection delay in milliseconds) and the roles they like to play.</li>
+      <li><strong>It picks 10 players who fit together.</strong> Everyone in a match is within 600 skill points of everyone else, so low and high players are never mixed. It scores every possible pairing
+        on skill gap, ping and role fit, then finds the best overall set of choices. A player with
+        a ping over 60 ms is never put in a match. That is a hard rule, not a preference, so those
+        players wait (you see them marked "over ping cap" on the Live tab).</li>
+      <li><strong>It splits the 10 into two fair teams.</strong> Each player ranks the others and
+        the split is checked so that nobody would rather be on the other team's side of the
+        swap. That is what "envy-free" means here.</li>
+      <li><strong>The game is played</strong> (in the demo it is simulated), and the players say
+        how they would rank the match, best to worst.</li>
+      <li><strong>It learns from that.</strong> The result goes back to a learner called a
+        bandit, so the next matches are made a bit better. Games where someone disconnected are
+        skipped, because they say nothing about match quality.</li>
+    </ol>
+
+    <h2>The learning part, in plain words</h2>
+    <p>The matcher has four ways of weighing skill, ping and role (the four "arms" on the Bandit
+      tab). It does not know which works best. A bandit is like trying four slot machines:
+      mostly play the one that has paid best so far, but keep trying the others sometimes in case
+      they are better. Over time it picks the best way more and more often. The scoring it uses
+      for this is called Thompson sampling.</p>
+
+    <h2>Why you can trust it</h2>
+    <p>The project was written spec first. <code>spec.md</code> lists 19 rules, such as "no match
+      ever breaks the ping cap". Tests were written for each rule before any code, and the code was
+      then built until the tests passed. The Rules tab shows every rule and how many tests cover
+      it. The data lives in Redis, a real database, not a fake one.</p>
+
+    <h2>How to use this page</h2>
+    <ul class="steps">
+      <li><strong>Live:</strong> press "Add 10 players", then "Run one tick" or "Play 50 ticks"
+        and watch the queue shrink and matches appear.</li>
+      <li><strong>Bandit:</strong> after a few dozen ticks, watch one arm start to get most of
+        the picks.</li>
+      <li><strong>Rules:</strong> see each promise the system makes and its tests.</li>
+      <li><strong>Build:</strong> see how the project was built, card by card.</li>
+    </ul>
+    <p class="muted">Everything here is demo data from a simulator. No real players are involved.</p>
+  </section>
+
+  <section id="live" role="tabpanel" aria-labelledby="tab-live">
+    <div class="actions">
+      <button type="button" class="primary" data-action="add">Add 10 players</button>
+      <button type="button" data-action="one">Run one tick</button>
+      <button type="button" data-action="fifty">Play 50 ticks</button>
+    </div>
+    <p class="muted">Each tick also brings 6 simulated players, forms every match it can and gives the new matches simulated results.</p>
+    <p id="message" role="status"></p>
+    <dl class="counters" id="counters"></dl>
+    <div class="live">
+      <div>
+        <h2>Queue</h2>
+        <div class="scroll tall" id="queue" tabindex="0" role="region" aria-label="Queue"><p class="empty">Loading the queue...</p></div>
+      </div>
+      <div>
+        <h2>Latest matches</h2>
+        <div id="matches"><p class="empty">Loading matches...</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="bandit" role="tabpanel" aria-labelledby="tab-bandit" hidden>
+    <h2>Arms</h2>
+    <p class="muted">Each arm is one way to weigh skill, ping and role comfort. The bandit picks one per tick.</p>
+    <div class="scroll" id="arms"><p class="empty">Loading...</p></div>
+    <p id="updates"></p>
+    <h2>Share of the best arm</h2>
+    <div id="chart"><p class="empty">Loading...</p></div>
+  </section>
+
+  <section id="rules" role="tabpanel" aria-labelledby="tab-rules" hidden>
+    <h2>Spec rules</h2>
+    <p id="rules-summary" class="muted"></p>
+    <div id="rule-list"><p class="empty">Loading...</p></div>
+  </section>
+
+  <section id="build" role="tabpanel" aria-labelledby="tab-build" hidden>
+    <h2>How it was built</h2>
+    <p class="muted">Cards from the project trail, newest last.</p>
+    <div class="scroll" id="cards" tabindex="0" role="region" aria-label="Build cards"><p class="empty">Loading...</p></div>
+  </section>
+</main>
+<script>
+"use strict";
+
+const ROLES = ["top", "jungle", "mid", "adc", "support"];
+const TABS = ["about", "live", "bandit", "rules", "build"];
+const WINDOW = 20;
+const byId = (id) => document.getElementById(id);
+const latest = {};
+let current = "live";
+let busy = false;
+
+/* Every value from the server goes in as text, never as markup. */
+function el(tag, props, ...children) {
+  const node = Object.assign(document.createElement(tag), props || {});
+  node.append(...children.filter((child) => child !== null));
+  return node;
+}
+
+function svg(tag, attrs, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function empty(words) {
+  return el("p", { className: "empty", textContent: words });
+}
+
+function tag(kind, words) {
+  return el("span", { className: "tag " + kind, textContent: words });
+}
+
+function table(headings, rows) {
+  const head = el("tr", null, ...headings.map(([words, className]) =>
+    el("th", { scope: "col", textContent: words, className: className || "" })));
+  return el("table", null, el("thead", null, head), el("tbody", null, ...rows));
+}
+
+function cell(content, className) {
+  return el("td", { className: className || "" }, content);
+}
+
+const percent = (share) => Math.round(share * 100) + "%";
+const weightWords = (w) =>
+  "skill " + w.skill.toFixed(2) + ", ping " + w.ping.toFixed(2) + ", role comfort " + w.role.toFixed(2);
+
+function renderLive(state) {
+  const c = state.counters;
+  const counters = [
+    ["Queued", c.queued],
+    ["Matches", c.matches],
+    ["Finished", c.finished],
+    ["Disconnected", c.disconnected],
+    ["Expired (waited too long)", c.expired],
+    ["Ping-cap violations", c.ping_cap_violations, c.ping_cap_violations ? "bad" : "ok"],
+  ];
+  byId("counters").replaceChildren(...counters.map(([name, value, kind]) =>
+    el("div", { className: "counter " + (kind || "") },
+      el("dt", { textContent: name }), el("dd", { textContent: value }))));
+
+  const rows = state.queue.map((p) => {
+    let ping = p.ping_ms === null ? tag("warn", "no ping") : p.ping_ms.toFixed(1) + " ms";
+    const mark = p.over_cap ? el("div", null, tag("bad", "over 60 ms")) : null;
+    const pingCell = cell(ping, "num");
+    if (mark) pingCell.append(mark);
+    return el("tr", null, cell(p.id, "mono"), cell(String(Math.round(p.mmr)), "num"), pingCell,
+      cell(Math.round(p.wait_s) + " s", "num"));
+  });
+  byId("queue").replaceChildren(rows.length
+    ? table([["Player"], ["MMR", "num"], ["Ping", "num"], ["Waiting", "num"]], rows)
+    : empty("Nobody is waiting. Use \"Add 10 players\" to fill the queue."));
+
+  byId("matches").replaceChildren(...(state.matches.length
+    ? state.matches.map(matchCard)
+    : [empty("No matches yet. Add players, then run a tick.")]));
+}
+
+function matchCard(match) {
+  const kinds = { finished: "ok", disconnected: "bad", waiting: "warn" };
+  const rows = ROLES.map((role) => el("tr", null,
+    cell(match.teams[0][role], "mono"),
+    el("th", { scope: "row", className: "role", textContent: role }),
+    cell(match.teams[1][role], "mono")));
+  const teams = table([
+    ["Team A, avg " + Math.round(match.avg_mmr[0])],
+    ["Role", "role"],
+    ["Team B, avg " + Math.round(match.avg_mmr[1])],
+  ], rows);
+  return el("article", { className: "match" },
+    el("div", { className: "match-head" },
+      el("h3", null, "Match ", el("span", { className: "mono", textContent: match.id.slice(0, 8) })),
+      el("span", null, "MMR gap " + match.mmr_gap.toFixed(1) + "  ",
+        tag(kinds[match.status] || "warn", match.status))),
+    teams,
+    el("p", { className: "match-foot",
+      textContent: "Arm " + match.arm + " weights: " + weightWords(match.weights) }));
+}
+
+function renderBandit(data) {
+  const rows = data.arms.map((arm) => {
+    const fill = el("span");
+    fill.style.width = percent(arm.share);
+    const share = el("td", null, percent(arm.share),
+      el("div", { className: "bar", ariaHidden: "true" }, fill));
+    return el("tr", null, el("th", { scope: "row", textContent: "Arm " + arm.index }),
+      cell(weightWords(arm.weights)), cell(String(arm.pulls), "num"), share);
+  });
+  byId("arms").replaceChildren(
+    table([["Arm"], ["Weights"], ["Picked", "num"], ["Share of picks"]], rows));
+  byId("updates").textContent = "Learning updates: " + data.updates;
+  byId("chart").replaceChildren(data.history.length
+    ? chart(data)
+    : empty("No ticks with a bandit choice yet. Run a tick on the Live tab."));
+}
+
+/* The best arm is the most picked one; each point is its share of the 20 ticks up to there. */
+function chart(data) {
+  const best = data.arms.reduce((a, b) => (b.pulls > a.pulls ? b : a)).index;
+  const shares = data.history.map((_, i) => {
+    const recent = data.history.slice(Math.max(0, i - WINDOW + 1), i + 1);
+    return recent.filter((arm) => arm === best).length / recent.length;
+  });
+  const x = (i) => 48 + (shares.length > 1 ? (i / (shares.length - 1)) * 536 : 268);
+  const y = (share) => 12 + (1 - share) * 160;
+  const last = shares.length - 1;
+  const words = "Arm " + best + " is the most picked. It had " + percent(shares[last]) +
+    " of the picks in the latest " + Math.min(WINDOW, shares.length) + " ticks.";
+  const picture = svg("svg", { viewBox: "0 0 600 200", role: "img", "aria-label": words });
+  for (const share of [0, 0.5, 1]) {
+    picture.append(
+      svg("line", { x1: 48, x2: 584, y1: y(share), y2: y(share) }),
+      svg("text", { x: 40, y: y(share) + 4, "text-anchor": "end" }, percent(share)));
+  }
+  picture.append(
+    svg("polyline", { points: shares.map((s, i) => x(i) + "," + y(s)).join(" ") }),
+    svg("circle", { cx: x(last), cy: y(shares[last]), r: 4 }),
+    svg("text", { x: 48, y: 194 }, shares.length + " ticks ago"),
+    svg("text", { x: 584, y: 194, "text-anchor": "end" }, "latest"));
+  return el("div", { className: "chart" }, picture, el("p", { className: "muted", textContent: words }));
+}
+
+function renderRules(rules) {
+  const covered = rules.filter((rule) => rule.covered).length;
+  byId("rules-summary").textContent = rules.length
+    ? covered + " of " + rules.length + " rules have a test that mentions them."
+    : "";
+  const plain = (words) => words.replaceAll("`", "");
+  byId("rule-list").replaceChildren(...(rules.length ? rules.map((rule) =>
+    el("article", { className: rule.covered ? "rule" : "rule bad" },
+      el("h3", null, rule.id + " ", rule.covered ? null : tag("bad", "no test")),
+      el("p", { textContent: plain(rule.text) }),
+      el("p", { className: "muted", textContent: "How it is tested: " + plain(rule.how_tested) }),
+      rule.covered
+        ? el("details", null,
+            el("summary", { textContent: rule.tests.length + " tests mention it" }),
+            el("ul", null, ...rule.tests.map((name) =>
+              el("li", { className: "mono", textContent: name }))))
+        : null))
+    : [empty("No rules found. The server reads spec.md from the project folder.")]));
+}
+
+function renderBuild(cards) {
+  const rows = cards.map((card) => el("tr", null,
+    cell(card.id, "mono"), cell(card.kind), cell(card.title), cell(card.status),
+    cell(String(card.ts).replace("T", " ").slice(0, 16))));
+  byId("cards").replaceChildren(rows.length
+    ? table([["Id"], ["Kind"], ["Title"], ["Status"], ["When"]], rows)
+    : empty("No trail found. The server reads .zing/trail/trail.jsonl from the project folder."));
+}
+
+async function request(path, body) {
+  const options = body === undefined ? {} : {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  };
+  const response = await fetch(path, options);
+  if (!response.ok) throw new Error("the server answered " + response.status);
+  return response.json();
+}
+
+const VIEWS = {
+  live: ["/api/state", renderLive],
+  bandit: ["/api/bandit", renderBandit],
+  rules: ["/api/rules", renderRules],
+  build: ["/api/build", renderBuild],
+};
+
+async function refresh(name) {
+  if (!VIEWS[name]) return;
+  const [path, render] = VIEWS[name];
+  const number = (latest[name] || 0) + 1;
+  latest[name] = number;
+  try {
+    const data = await request(path);
+    if (latest[name] !== number) return;
+    render(data);
+    byId("error").hidden = true;
+  } catch (error) {
+    if (latest[name] !== number) return;
+    byId("error").textContent = "Could not load this view: " + error.message +
+      ". Check that the service and Redis are running.";
+    byId("error").hidden = false;
+  }
+}
+
+const ACTIONS = {
+  add: () => request("/api/demo/players", { count: 10 })
+    .then((reply) => "Added " + reply.added.length + " players."),
+  one: () => request("/api/demo/play", { ticks: 1 }).then(playWords),
+  fifty: () => request("/api/demo/play", { ticks: 50 }).then(playWords),
+};
+
+function playWords(reply) {
+  return "Ran " + reply.ticks + (reply.ticks === 1 ? " tick: " : " ticks: ") +
+    reply.matches + " matches, " + reply.finished + " finished, " +
+    reply.disconnected + " disconnected.";
+}
+
+async function act(name) {
+  if (busy) return;
+  busy = true;
+  const buttons = document.querySelectorAll("[data-action]");
+  const pressed = document.activeElement;
+  buttons.forEach((button) => { button.disabled = true; });
+  byId("message").textContent = "Working...";
+  try {
+    byId("message").textContent = await ACTIONS[name]();
+  } catch (error) {
+    byId("message").textContent = "That did not work: " + error.message + ".";
+  }
+  buttons.forEach((button) => { button.disabled = false; });
+  if (document.activeElement === document.body) pressed.focus();
+  busy = false;
+  await refresh("live");
+}
+
+function show(name) {
+  current = name;
+  for (const other of TABS) {
+    const selected = other === name;
+    byId("tab-" + other).setAttribute("aria-selected", String(selected));
+    byId("tab-" + other).tabIndex = selected ? 0 : -1;
+    byId(other).hidden = !selected;
+  }
+  history.replaceState(null, "", "#" + name);
+  refresh(name);
+}
+
+TABS.forEach((name, i) => {
+  const button = byId("tab-" + name);
+  button.addEventListener("click", () => show(name));
+  button.addEventListener("keydown", (event) => {
+    const moves = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 };
+    if (!(event.key in moves)) return;
+    event.preventDefault();
+    const next = TABS[(moves[event.key] + TABS.length) % TABS.length];
+    show(next);
+    byId("tab-" + next).focus();
+  });
+});
+
+document.querySelectorAll("[data-action]").forEach((button) =>
+  button.addEventListener("click", () => act(button.dataset.action)));
+
+show(TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "live");
+
+/* Keeps the two changing views current. Rules and Build load when their tab is opened. */
+setInterval(() => {
+  if (!document.hidden && (current === "live" || current === "bandit")) refresh(current);
+}, 3000);
+</script>
+</body>
+</html>
