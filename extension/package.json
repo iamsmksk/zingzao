@@ -3,7 +3,7 @@
   "publisher": "zing",
   "displayName": "ZingZao",
   "description": "ZingZao: a coding tutor wrapper around VSCodium",
-  "version": "0.79.6",
+  "version": "0.84.0",
   "engines": {
     "vscode": "^1.106.0"
   },
@@ -24,7 +24,17 @@
           "id": "zingResults",
           "title": "ZingZao Coach",
           "icon": "media/icon.svg"
-        }, { "id": "zingTerminal", "title": "Terminal (full size)", "icon": "media/terminal.svg" }
+        },
+        {
+          "id": "zingTerminal",
+          "title": "Terminal (full size)",
+          "icon": "media/terminal.svg"
+        },
+        {
+          "id": "zingHelios",
+          "title": "Helios (voice assistant)",
+          "icon": "media/helios.svg"
+        }
       ],
       "secondarySidebar": [
         {
@@ -34,12 +44,18 @@
         }
       ]
     },
-    "views": { "zingTerminal": [{ "id": "zing.terminal", "name": "Terminal" }],
+    "views": {
+      "zingTerminal": [
+        {
+          "id": "zing.terminal",
+          "name": "Terminal"
+        }
+      ],
       "zingResults": [
         {
           "type": "webview",
           "id": "zing.results",
-          "name": "Learn \u00b7 Check \u00b7 Train",
+          "name": "Learn · Check · Train",
           "when": "zing.lessons"
         },
         {
@@ -55,22 +71,28 @@
           "name": "Problem",
           "when": "zing.lessons"
         }
+      ],
+      "zingHelios": [
+        {
+          "id": "zing.helios",
+          "name": "Helios"
+        }
       ]
     },
     "commands": [
       {
         "command": "zing.run",
-        "title": "ZingZao: Run \u2014 try your code on the examples (Ctrl+Enter)",
+        "title": "ZingZao: Run — try your code on the examples (Ctrl+Enter)",
         "icon": "$(play)"
       },
       {
         "command": "zing.submit",
-        "title": "ZingZao: Submit \u2014 also check hidden cases",
+        "title": "ZingZao: Submit — also check hidden cases",
         "icon": "$(check-all)"
       },
       {
         "command": "zing.visualize",
-        "title": "ZingZao: Visualize \u2014 watch your code run line by line",
+        "title": "ZingZao: Visualize — watch your code run line by line",
         "icon": "$(eye)"
       },
       {
@@ -90,12 +112,12 @@
       },
       {
         "command": "zing.hint",
-        "title": "ZingZao: Hint \u2014 open the next hint",
+        "title": "ZingZao: Hint — open the next hint",
         "icon": "$(lightbulb)"
       },
       {
         "command": "zing.newQuestion",
-        "title": "ZingZao: New question \u2014 paste your own",
+        "title": "ZingZao: New question — paste your own",
         "icon": "$(add)"
       },
       {
@@ -114,7 +136,7 @@
       },
       {
         "command": "zing.review",
-        "title": "ZingZao: Review my code \u2014 short comments beside your lines",
+        "title": "ZingZao: Review my code — short comments beside your lines",
         "icon": "$(comment-discussion)"
       },
       {
@@ -127,7 +149,7 @@
       },
       {
         "command": "zing.help",
-        "title": "ZingZao: Help \u2014 how to use everything",
+        "title": "ZingZao: Help — how to use everything",
         "icon": "$(question)"
       },
       {
@@ -169,6 +191,10 @@
         "title": "ZingZao: Switch coding agent (Claude Code, Codex or Gemini)"
       },
       {
+        "command": "zing.stopAgents",
+        "title": "ZingZao: Stop all agents now"
+      },
+      {
         "command": "zing.showExplorer",
         "title": "ZingZao: Files on / off",
         "icon": "$(files)"
@@ -177,6 +203,10 @@
         "command": "zing.showCoach",
         "title": "ZingZao: Show the Coach",
         "icon": "media/icon.svg"
+      },
+      {
+        "command": "zing.helios",
+        "title": "ZingZao: Open Helios (voice assistant)"
       }
     ],
     "menus": {
@@ -283,6 +313,11 @@
       ]
     },
     "keybindings": [
+      {
+        "command": "zing.stopAgents",
+        "key": "ctrl+shift+alt+x",
+        "mac": "cmd+shift+alt+x"
+      },
       {
         "command": "zing.run",
         "key": "ctrl+enter",

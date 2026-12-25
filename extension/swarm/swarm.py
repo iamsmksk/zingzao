@@ -1960,14 +1960,23 @@ def probe():
 
 
 def ask_one():
-    """--ask: reads {"prompt"} on stdin and prints Claude's reply. No tools, no settings and no project files."""
+    """--ask: reads {"prompt"} on stdin and prints Claude's reply. No tools, no settings and no project files.
+
+    {"web": true} adds web search and nothing else (used by Helios). It is the one tool that cannot touch anything on this computer.
+    {"model": "haiku"|"sonnet"|"opus"} picks the model."""
     ask = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     exe = shutil.which("claude")
     if not exe:
         sys.exit("Claude Code was not found on your PATH. Install it and sign in first.")
     folder = tempfile.mkdtemp(prefix="zingzao-ask-")
     try:
-        r = subprocess.run([exe, "-p", "--output-format", "json", "--strict-mcp-config", "--setting-sources", "", "--tools", ""], cwd=folder, input=str(ask.get("prompt", "")), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
+        web = ask.get("web") is True
+        cmd = [exe, "-p", "--output-format", "json", "--strict-mcp-config", "--setting-sources", "", "--tools", "WebSearch" if web else ""]
+        if web:
+            cmd += ["--allowedTools", "WebSearch", "--max-budget-usd", "0.30"]
+        if ask.get("model") in ("haiku", "sonnet", "opus"):
+            cmd += ["--model", ask["model"]]
+        r = subprocess.run(cmd, cwd=folder, input=str(ask.get("prompt", "")), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240 if web else 180)
         out = json.loads(r.stdout)
         if out.get("is_error"):
             sys.exit("Claude Code did not finish: " + str(out.get("result"))[:400])

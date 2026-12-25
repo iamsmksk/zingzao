@@ -199,3 +199,14 @@ test("if the first idea is longer and nothing was failing, it asks once more and
   assert.strictEqual(out.phase, "done");
   assert.strictEqual(out.hypothesis, "short");
 });
+
+test("the stop key reaches an improvement that is in progress", async () => {
+  const d = rig();
+  const signal = { stopped: false };
+  const f = fakes({ trial: async () => { improve.stopNow(); return { passed: true, diff: "", summary: "" }; } });
+  const s = await improve.run(d, "fixer", f, { tasks: ["one", "two"], signal });
+  assert.strictEqual(s.phase, "error");
+  assert.match(s.error, /You stopped it/);
+  assert.strictEqual(myagents.list(d)[0].job, "Make small fixes. Always add a test.");
+  improve.stopNow(); // nothing is running now: must not throw
+});

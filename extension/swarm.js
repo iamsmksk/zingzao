@@ -9,6 +9,7 @@ const myagents = require("./myagents");
 const workflows = require("./workflows");
 const trail = require("./trail");
 const beads = require("./beads");
+const guard = require("./guard");
 // A ticket is a harness entry (BUG-0001, FUP-0002, SPC-0003) or, in a folder that uses beads, a beads task.
 const isBead = (root, id) => !/^[A-Z]+-\d{4,}$/.test(String(id)) && beads.enabled(root);
 
@@ -46,6 +47,9 @@ const children = new Map(); // run id -> child process started by this window
 function start(root, goal, runner, env = {}, opts = {}) {
   goal = String(goal || "").trim();
   if (!goal) throw new Error("Write what the agents should do first.");
+  // Passwords and keys pasted into a task are hidden before any model sees it. The count goes back so the person can be told.
+  const hid = guard.scrub(goal);
+  goal = hid.text;
   if (goal.length > 4000) throw new Error("That goal is too long (4000 characters at most).");
   if (!["claude", "practice"].includes(runner)) throw new Error("Unknown runner: " + runner);
   // MCP servers chosen on the task: checked before anything starts, so a missing or changed server stops the run with a clear reason.
@@ -83,7 +87,7 @@ function start(root, goal, runner, env = {}, opts = {}) {
   if (skillList.length) fs.writeFileSync(path.join(dir, "card-skill.json"), JSON.stringify(skillList.map((k) => ({ name: String(k.name).slice(0, 80), path: String(k.path) }))));
   if (opts.quick && !flow && !opts.solo) fs.writeFileSync(path.join(dir, "quick"), "");
   if (opts.ticket) fs.writeFileSync(path.join(dir, "ticket.json"), JSON.stringify({ id: opts.ticket, settled: "" }));
-  return { id, child: launch(root, id, ["--runner", runner, "--goal=" + goal], env) };
+  return { id, child: launch(root, id, ["--runner", runner, "--goal=" + goal], env), hidden: hid.count, hiddenNote: guard.note(hid) };
 }
 
 // "Try again differently": a new run that starts at one agent of an earlier run, from what that agent started with then.
@@ -93,7 +97,7 @@ function whatif(root, from, ask, env = {}, home = os.homedir()) {
   const r = read(root, from);
   const agent = String(ask.agent || "");
   if (!Object.prototype.hasOwnProperty.call(AGAIN, agent)) throw new Error("That is not an agent you can try again.");
-  const node = AGAIN[agent], note = String(ask.note || "").trim().slice(0, 4000), model = String(ask.model || "");
+  const node = AGAIN[agent], note = guard.scrub(String(ask.note || "").trim().slice(0, 4000)).text, model = String(ask.model || "");
   if (!MODELS.includes(model)) throw new Error("Pick one of the models in the list.");
   if (r.workflow || r.solo) throw new Error("Trying again from one agent works on normal swarm runs, not on workflows or single agents yet.");
   if (r.status === "deployed") throw new Error("This version is already in your project. Press Undo this run first, then try again.");
@@ -391,7 +395,7 @@ function launch(root, id, args, env) {
 
 // Asks Claude to lay out a workflow from a sentence. Returns a validated workflow for the person to look over; nothing is saved.
 function draft(description, agents) {
-  description = String(description || "").trim().slice(0, 4000);
+  description = guard.scrub(String(description || "").trim().slice(0, 4000)).text;
   if (!description) return Promise.reject(new Error("Describe what you want the workflow to do first."));
   return new Promise((resolve, reject) => {
     const child = cp.execFile(venvPython(), ["-I", SCRIPT, "--draft"], { timeout: 180000, windowsHide: true, encoding: "utf8" }, (e, out, err) => {
@@ -403,14 +407,15 @@ function draft(description, agents) {
 }
 
 // One question to Claude with no tools and no project files. Used by Improve to propose a change and to judge two results.
-function ask(prompt, env = {}) {
-  prompt = String(prompt || "").slice(0, 60000);
+// opts.web turns on web search and nothing else. opts.model is haiku, sonnet or opus.
+function ask(prompt, env = {}, opts = {}) {
+  prompt = guard.scrub(String(prompt || "").slice(0, 60000)).text;
   return new Promise((resolve, reject) => {
-    const child = cp.execFile(venvPython(), ["-I", SCRIPT, "--ask"], { timeout: 190000, windowsHide: true, encoding: "utf8", env: { ...process.env, ...env } }, (e, out, err) => {
+    const child = cp.execFile(venvPython(), ["-I", SCRIPT, "--ask"], { timeout: opts.web ? 250000 : 190000, windowsHide: true, encoding: "utf8", env: { ...process.env, ...env } }, (e, out, err) => {
       if (e) return reject(new Error((err || e.message).trim().slice(-500)));
       resolve(out);
     });
-    child.stdin.end(JSON.stringify({ prompt }));
+    child.stdin.end(JSON.stringify({ prompt, web: opts.web === true, model: ["haiku", "sonnet", "opus"].includes(opts.model) ? opts.model : "" }));
   });
 }
 
@@ -425,9 +430,9 @@ function probe() {
 }
 
 function grill(root, ask, env = {}) {
-  const idea = String(ask.idea || "").trim().slice(0, 4000);
+  const idea = guard.scrub(String(ask.idea || "").trim().slice(0, 4000)).text;
   if (!idea) return Promise.reject(new Error("Write your idea first."));
-  const answers = (Array.isArray(ask.answers) ? ask.answers : []).slice(0, 8).map((x) => ({ q: String((x && x.q) || "").slice(0, 300), a: String((x && x.a) || "").slice(0, 600) }));
+  const answers = (Array.isArray(ask.answers) ? ask.answers : []).slice(0, 8).map((x) => ({ q: String((x && x.q) || "").slice(0, 300), a: guard.scrub(String((x && x.a) || "").slice(0, 600)).text }));
   return new Promise((resolve, reject) => {
     const child = cp.execFile(venvPython(), ["-I", SCRIPT, "--grill"], { timeout: 180000, windowsHide: true, encoding: "utf8", env: { ...process.env, ...env } }, (e, out, err) => {
       if (e) return reject(new Error((err || e.message).trim().slice(-500)));
@@ -467,6 +472,8 @@ function read(root, id) {
     if (!a.includes("builder") && !a.includes("fixer")) r.draft = a.includes("tester") ? "tests" : a.includes("spec") ? "spec" : a.includes("planner") ? "plan" : a.includes("brainstorm") ? "ideas" : "";
     if (a[0]) r.agentsPicked = a;
   } catch (_) {}
+  // The skills pinned to this task, so a skill can be judged by how the runs that used it went.
+  try { r.skills = JSON.parse(fs.readFileSync(path.join(dir, "card-skill.json"), "utf8")).map((k) => String(k.name)); } catch (_) { r.skills = []; }
   const open = {}, live = {};
   r.usage = {};
   for (const line of raw.split("\n")) {
@@ -605,7 +612,7 @@ function undoFile(root, id, file, opts = {}) {
 
 function decide(root, id, action, note = "", env = {}, pick = null) {
   if (!["approve", "reject", "revise"].includes(action)) throw new Error("Unknown answer: " + action);
-  note = String(note).trim().slice(0, 4000);
+  note = guard.scrub(String(note).trim().slice(0, 4000)).text;
   if (action === "revise" && !note) throw new Error("Write what you want changed first.");
   const r = read(root, id);
   if (r.status !== "waiting" || (r.workflow && !r.parked)) throw new Error("That run is not waiting for an answer.");

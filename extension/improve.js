@@ -84,6 +84,10 @@ function tasksFor(root, name) {
 const show = (r) => "Tests: " + (r.passed ? "passed" : "did not pass") + "\nWhat it said: " + String(r.summary || "").slice(0, 600) + "\nWhat it changed:\n" + String(r.diff || "(nothing)").slice(0, 5000);
 const parseJson = (text) => { const m = /\{[\s\S]*\}/.exec(String(text)); if (!m) throw new Error("no answer in it"); return JSON.parse(m[0]); };
 
+// The one run now in progress in this window, so a stop key anywhere can reach it.
+let live = null;
+function stopNow() { if (live) live.stopped = true; }
+
 async function run(root, name, deps, opts = {}) {
   const agent = myagents.list(root).find((a) => a.name === name);
   if (!agent) throw new Error("There is no agent called " + name + ".");
@@ -93,6 +97,7 @@ async function run(root, name, deps, opts = {}) {
   if (!tasks.length) throw new Error("Give it at least one task to try it on.");
   const oldJob = agent.job;
   const state = { name, phase: "working", say: "Starting", step: 0, of: tasks.length * 2 + 1, oldJob, tasks, started: Date.now() };
+  live = opts.signal || null;
   const stop = () => { if (opts.signal && opts.signal.stopped) throw new Error("You stopped it. Nothing was changed."); };
   const save = (more, check = true) => { if (check) stop(); Object.assign(state, more); beat(root, name); write(stateFile(root, name), state); };
   save({});
@@ -144,7 +149,7 @@ async function run(root, name, deps, opts = {}) {
     save({ phase: "done", say: "Finished", step: state.of, results, verdict: v, finished: Date.now() });
   } catch (e) {
     save({ phase: "error", error: String((e && e.message) || e).slice(0, 500) }, false);
-  } finally { release(root); }
+  } finally { release(root); live = null; }
   return state;
 }
 
@@ -211,4 +216,4 @@ function judgePrompt(x) {
     'Reply with ONLY a JSON object: {"winner": "A" or "B" or "tie", "why": "one short sentence"}';
 }
 
-module.exports = { verdict, pair, run, keep, drop, back, history, status, busy, tasksFor, realDeps };
+module.exports = { stopNow, verdict, pair, run, keep, drop, back, history, status, busy, tasksFor, realDeps };

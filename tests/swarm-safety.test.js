@@ -158,13 +158,18 @@ test("review swarm: each file in .zing/agents is an extra reviewer, and one obje
 
 test("real agents are never given pre-approved file tools, which would let them touch any path on the computer", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "extension", "swarm", "swarm.py"), "utf8");
-  const cmd = src.slice(src.indexOf("cmd = [self.exe"), src.indexOf("model = os.environ"));
+  const cmd = src.slice(src.indexOf("cmd = [self.exe"), src.indexOf("p = subprocess.Popen(cmd"));
   assert.ok(cmd.includes('"--tools"'));
   // The one permitted use: the person's chosen MCP servers, and the list comes only from names built as mcp__<server>.
   const mcpBlock = /if getattr\(ctx, "mcp", None\):[\s\S]*?"--allowedTools", ctx\.mcp\["allow"\]\]\r?\n/;
   assert.ok(mcpBlock.test(src), "the MCP branch is the only place that passes --allowedTools");
-  assert.ok(!/allowedTools|allowed-tools|dangerously|bypassPermissions/.test(src.slice(src.indexOf("cmd = [self.exe"), src.indexOf("model = os.environ")).replace(mcpBlock, "")), cmd);
-  assert.strictEqual((src.match(/"--allowedTools"/g) || []).length, 1, "and it appears once in the whole file (plus the comment)".replace(" (plus the comment)", ""));
+  assert.ok(!/allowedTools|allowed-tools|dangerously|bypassPermissions/.test(src.slice(src.indexOf("cmd = [self.exe"), src.indexOf("p = subprocess.Popen(cmd")).replace(mcpBlock, "")), cmd);
+  // Two uses in the whole file: the MCP branch above, and Helios's web search (the one tool that cannot touch a file). Nothing else, and never a file tool.
+  const uses = src.match(/"--allowedTools",[^\]\n]*/g) || [];
+  assert.strictEqual(uses.length, 2, uses.join(" | "));
+  assert.ok(uses.some((u) => u.startsWith('"--allowedTools", "WebSearch"')), "the Helios use is exactly WebSearch");
+  assert.ok(uses.some((u) => u.startsWith('"--allowedTools", ctx.mcp["allow"')), "the other is the MCP list");
+  assert.ok(!/allowedTools[^\n]*(?:Read|Write|Edit|Bash|Glob|Grep)/.test(src.replace(mcpBlock, "")), "no file or shell tool is ever pre-approved");
   assert.ok(src.includes('"allow": ",".join("mcp__" + k for k in names)'), "only mcp__ names");
 });
 

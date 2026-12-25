@@ -19,7 +19,13 @@ process.env.ZING_SWARM_WORK = tmp();
 const env = { ZING_SWARM_DELAY: "0", ZING_SWARM_RETRY_WAIT: "0" };
 test.afterEach(() => swarm.stopAll());
 
-const make = async () => { const d = path.join(tmp(), "p"); await demo.create(d); return d; };
+// These workflows only build, so there is no test step. That is allowed here on purpose: the tests below are about team building.
+const make = async () => {
+  const d = path.join(tmp(), "p"); await demo.create(d);
+  const f = path.join(d, ".zing", "harness.json"), c = JSON.parse(fs.readFileSync(f, "utf8"));
+  c.allowUntested = true; fs.writeFileSync(f, JSON.stringify(c));
+  return d;
+};
 const get = (d, rel) => fs.readFileSync(path.join(d, rel), "utf8");
 const exited = (child) => new Promise((s) => (child.exitCode !== null || child.signalCode !== null ? s() : child.once("exit", s)));
 async function run(d, steps, e = env, goal = "Add clearDone") {

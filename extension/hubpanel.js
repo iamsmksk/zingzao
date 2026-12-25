@@ -12,6 +12,8 @@ const checks = require("./checks");
 const bulk = require("./bulk");
 const lessons = require("./lessons");
 const improve = require("./improve");
+const guard = require("./guard");
+const skilltune = require("./skilltune");
 const kanban = require("./kanban");
 const cardmeta = require("./cardmeta");
 const diffview = require("./diffview"); const gitbranch = require("./gitbranch");
@@ -1459,7 +1461,15 @@ function draw() {
     : codex
     ? "These are Codex's own skills. Use copies a sentence that names the skill to your clipboard and opens Codex; paste it into the chat and add what you want. Skills you installed for Claude Code are not shown here, because Codex cannot run them."
     : "Press Use and the skill name lands in your Claude Code chat box. Press Enter there to run it, or add what you want after it, for example: /superpowers:brainstorming a login page. Skills from a plugin are written plugin:skill." }));
-  if (tab === "skills") skills.filter((s) => keep(s.name, s.description)).forEach((s) => rows.push(row(s.name, s.description, s.source, "Use", () => send({ type: "send", text: s.slash ? "/" + s.name + " " : (codex || gemini) ? 'Use the "' + s.name + '" skill for this task: ' : "/" + s.name + " " }))));
+  if (tab === "skills") skills.filter((s) => keep(s.name, s.description)).forEach((s) => {
+    const r = row(s.name, s.description, s.source, "Use", () => send({ type: "send", text: s.slash ? "/" + s.name + " " : (codex || gemini) ? 'Use the "' + s.name + '" skill for this task: ' : "/" + s.name + " " }));
+    // Only a skill you made in this project, and only when you press this: it is never done by itself.
+    if (!codex && !gemini && !cline && s.source === "this project" && (data.tunable || []).indexOf(s.name) >= 0) {
+      r.append(el("button", { textContent: "Tune from the trail", title: "Looks at what happened when this skill was used and suggests one small change. Nothing changes until you press Keep.", onclick: () => send({ type: "sk-tune", name: s.name }) }),
+        el("button", { textContent: "Earlier versions", title: "Go back to how this skill was before a tuning", onclick: () => send({ type: "sk-back", name: s.name }) }));
+    }
+    rows.push(r);
+  });
   if (tab === "chats") data.chats.filter((c) => keep(c.title)).forEach((c) => rows.push(row(c.title, when(c.when), c.agent, "Open", () => send({ type: "chat", agent: c.agent, id: c.id }))));
   if (tab === "mcp") {
     rows.push(el("div", { className: "empty", textContent: "MCP servers are extra tools an agent can use, like looking up library documentation or opening a browser. Each one is a program that runs on your computer with your own rights, so ZingZao shows you the exact command and asks before it adds one. Adding a server does not give it to any agent: you choose it per task, in the task's Details." }));
@@ -1553,6 +1563,7 @@ function open(context, deps) {
     try {
       const asked = hub.memory(home, query);
       const snap = await hub.snapshot(home, cwd);
+      snap.tunable = cwd ? skilltune.custom(cwd).map((x) => x.name) : [];   // skills you made in this project: the only ones that can be tuned
       const counts = { skills: (agentId() === "codex" ? snap.codexSkills : agentId() === "gemini" ? snap.geminiSkills : agentId() === "cline" ? [] : snap.skills).length, chats: snap.chats.length, mcp: snap.mcp.length, beads: (snap.beads || []).length };
       const harness = trail.snapshot(cwd, home);
       counts.harness = harness.enabled ? harness.total : 0;
@@ -1656,6 +1667,32 @@ function open(context, deps) {
         if (!(await confirm("Add this rule to CLAUDE.md?", "ZingZao adds one line to CLAUDE.md in this folder, in its own marked block, so Claude Code follows it too. You can delete it there at any time.", "Add it"))) return;
         lessons.toClaudeMd(cwd, m.id);
         return postBoard();
+      }
+      if (m.type === "sk-tune" && cwd && typeof m.name === "string") {
+        if (vscode.workspace.isTrusted === false) return vscode.window.showInformationMessage("ZingZao: trust this folder first.");
+        let ev;
+        try { ev = skilltune.evidence(cwd, m.name); } catch (e) { return vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        const why = skilltune.enough(ev);
+        if (why) return vscode.window.showInformationMessage("ZingZao: " + why);
+        if (!(await confirm("Tune the skill " + m.name + "?", "I will send Claude the text of this skill and a short list of what happened when it was used (" + ev.uses.length + " uses, " + ev.trouble + " problems), with anything that looks like a password or key hidden. It suggests one small change. This uses your Claude plan.\n\nNothing changes until you press Keep, and the old version is saved so you can go back.", "Suggest a change"))) return;
+        let p;
+        try { p = await work("Reading what happened with " + m.name + "…", () => skilltune.propose(cwd, m.name, { ask: (prompt) => swarm.ask(prompt, {}) })); }
+        catch (e) { return vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        vscode.commands.executeCommand("vscode.diff", vscode.Uri.file(path.join(cwd, ".claude", "skills", m.name, "SKILL.md")), vscode.Uri.file(skilltune.proposedFile(cwd, m.name)), m.name + ": now ↔ suggested");
+        const lines = skilltune.changes(p.oldText, p.newText, 6).join("\n");
+        const pick = await vscode.window.showInformationMessage("ZingZao: " + p.hypothesis + "\n" + lines, "Keep the change", "Throw it away");
+        if (pick === "Keep the change") { try { skilltune.keep(cwd, m.name); vscode.window.showInformationMessage("ZingZao: " + m.name + " is tuned. Press Earlier versions to go back."); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); } }
+        else skilltune.drop(cwd, m.name);
+        return;
+      }
+      if (m.type === "sk-back" && cwd && typeof m.name === "string") {
+        if (!skilltune.custom(cwd).some((x) => x.name === m.name)) return;
+        const list = skilltune.history(cwd, m.name);
+        if (!list.length) return vscode.window.showInformationMessage("ZingZao: " + m.name + " has not been tuned yet, so there is no earlier version.");
+        const pick = await vscode.window.showQuickPick(list.slice(0, 10).map((v) => ({ label: new Date(v.at).toLocaleString(), description: v.why || "", stamp: v.stamp })), { title: "Go back to how " + m.name + " was before" });
+        if (!pick) return;
+        try { skilltune.back(cwd, m.name, pick.stamp); vscode.window.showInformationMessage("ZingZao: " + m.name + " is back to that version. The version you just left is saved too."); } catch (e) { vscode.window.showWarningMessage("ZingZao: " + e.message); }
+        return;
       }
       if (m.type === "s-improve-open" && cwd && typeof m.name === "string") return panel.webview.postMessage({ kind: "improve-ideas", name: m.name, tasks: improve.tasksFor(cwd, m.name) });
       if (m.type === "s-improve-stop" && cwd) { if (improveSignal) improveSignal.stopped = true; swarm.stopAll(); return postSwarm(); }
@@ -1962,10 +1999,18 @@ function open(context, deps) {
           : "Scripted practice agents will run. No model is called and nothing is used from your plan.";
         const writes = flow ? flow.steps.some((x) => ["build", "team", "test"].includes(x.type)) : !solo || ["builder", "bugfixer"].includes(solo.role);
         if (!(await confirm(flow ? "Run " + flow.name + "?" : solo ? "Run " + solo.name + "?" : "Deploy the agent swarm?", what + (writes ? (gate && gate.command ? " The tests run in a sandbox, with this command: " + gate.command : " No test command is set up, so nothing will be tested.") + " Your files do not change until you press Approve." : ""), solo || flow ? "Run" : "Deploy"))) return;
-        swarm.start(cwd, m.goal, m.runner, {}, { home, maxParallel: settings().parallel === 2 ? 2 : 1, solo: solo ? solo.name : null, workflow: flow ? flow.name : null });
+        const started = swarm.start(cwd, m.goal, m.runner, {}, { home, maxParallel: settings().parallel === 2 ? 2 : 1, solo: solo ? solo.name : null, workflow: flow ? flow.name : null });
+        if (started.hiddenNote) vscode.window.showInformationMessage("ZingZao: " + started.hiddenNote);
         return postSwarm();
       }
-      if (m.type === "s-decide" && cwd && typeof m.id === "string") { swarm.decide(cwd, m.id, String(m.action), typeof m.note === "string" ? m.note : "", {}, Number.isInteger(m.pick) ? m.pick : null); return postSwarm(); }
+      if (m.type === "s-decide" && cwd && typeof m.id === "string") {
+        // Keeping a version that deletes files asks first, whichever button or card it came from.
+        if (m.action === "approve") {
+          let gone = [];
+          try { const r = swarm.read(cwd, m.id); gone = guard.deletions(r.approval && r.approval.files); } catch (_) {}
+          if (gone.length) { const q = guard.deleteQuestion(gone); if (!(await confirm(q.title, q.detail, q.label))) return postSwarm(); }
+        }
+        swarm.decide(cwd, m.id, String(m.action), typeof m.note === "string" ? m.note : "", {}, Number.isInteger(m.pick) ? m.pick : null); return postSwarm(); }
       if (m.type === "s-merge" && cwd && typeof m.id === "string") {
         try {
           if (vscode.workspace.isTrusted === false) throw new Error("Trust this folder first.");

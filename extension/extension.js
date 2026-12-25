@@ -12,6 +12,7 @@ const suggest = require("./suggest");
 const projects = require("./projects");
 const providers = require("./providers");
 const { recap } = require("./recap");
+let helios = null;
 
 let conn = null, starting = null, current = null, solo = null;
 const hunts = new Map();
@@ -1014,6 +1015,7 @@ function follow(editor) {
 
 function activate(context) {
   require("./terminal").register(vscode, context);
+  helios = require("./heliospanel").register(vscode, context);   // the golden orb assistant, right under the Terminal icon
   require("./notify").start(vscode, context, require("os").homedir(), () => { showHubPanel(context); if (hubPanel && hubPanel.zingGoto) hubPanel.zingGoto("board"); });
   store = context;
   keepClineOnRight();
@@ -1053,6 +1055,13 @@ function activate(context) {
     vscode.commands.registerCommand("zing.openLessons", () => openLessons().catch((err) => vscode.window.showInformationMessage("ZingZao: " + err.message))),
     vscode.window.registerTreeDataProvider("zing.home", { getChildren: () => [], getTreeItem: (item) => item }),
     vscode.commands.registerCommand("zing.agent", chooseAgent),
+    // The stop key: ends every agent started from this window, whatever tab is open.
+    vscode.commands.registerCommand("zing.stopAgents", () => {
+      require("./improve").stopNow();
+      require("./swarm").stopAll();
+      if (helios) helios.stopAll();   // Helios stops talking and stops listening
+      vscode.window.showInformationMessage("ZingZao: every agent is stopped. Your files only change when you press Keep, so nothing new was added.");
+    }),
     vscode.commands.registerCommand("zing.hub", () => showHubPanel(context)),
     vscode.commands.registerCommand("zing.hubMenu", openHub),
     // Claude Code and Codex put their own icons on the right. Gemini (a terminal) and Cline (left icon bar, hidden here) get a button each.
@@ -1141,6 +1150,6 @@ function activate(context) {
   }
 }
 
-function deactivate() { require("./swarm").stopAll(); if (conn && conn.child) conn.child.kill(); }
+function deactivate() { if (helios) helios.dispose(); require("./swarm").stopAll(); if (conn && conn.child) conn.child.kill(); }
 
 module.exports = { activate, deactivate };
