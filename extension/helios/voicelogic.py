@@ -31,6 +31,16 @@ def strip_garbled_wake(text):
     return str(text)[m.end():].strip(" ,.:;!?-") if m else str(text or "").strip()
 
 
+def strip_name_any(text):
+    """Takes the name off the front of a sentence however it was written: Helios, or a sounds-like phrase."""
+    t = str(text or "").strip()
+    for rx in (WAKE, FUZZY):
+        m = rx.match(t)
+        if m:
+            return t[m.end():].strip(" ,.:;!?-")
+    return t
+
+
 def split_wake(text):
     """(woke, command): did the sentence start with the wake word, and what came after it."""
     t = str(text or "").strip()
@@ -149,6 +159,13 @@ def speakable(text):
     t = re.sub(r"([.!?,])\1+", r"\1", t)
     t = re.sub(r"\s+([,.!?;:])", r"\1", t)
     return re.sub(r"\s+", " ", t).strip()
+
+
+def rms(block):
+    """Average loudness of a block of 16-bit sound given as bytes, on the same scale as the samples."""
+    import array
+    a = array.array("h", block)
+    return (sum(x * x for x in a) / len(a)) ** 0.5 if len(a) else 0.0
 
 
 def level(samples):

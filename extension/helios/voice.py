@@ -22,8 +22,12 @@ import voicelogic  # noqa: E402
 HOME = Path(os.environ.get("ZING_HELIOS_HOME") or Path.home() / ".zingzao" / "helios")
 RATE = 16000
 BLOCK = 2000          # 125 ms of sound at a time
-SHIMMER = float(os.environ.get("ZING_HELIOS_SHIMMER", "0.10"))   # 0 turns the faint hologram ring off
+SHIMMER = float(os.environ.get("ZING_HELIOS_SHIMMER", "0.06"))   # 0 turns the faint hologram ring off
+# The designed voice ("crisp and confident"): Joe, played back 3% faster (a slightly higher pitch), asked to speak 10% quicker,
+# with a steadier, more even delivery. PITCH changes the playback rate; the length_scale below cancels the speed that change would add.
+PITCH, PACE, EXPRESSION, RHYTHM = (float(os.environ.get(k, d)) for k, d in (("ZING_HELIOS_PITCH", "1.03"), ("ZING_HELIOS_PACE", "0.90"), ("ZING_HELIOS_EXPRESSION", "0.50"), ("ZING_HELIOS_RHYTHM", "0.60")))
 VOICE = os.environ.get("ZING_HELIOS_VOICE", "en_US-joe-medium.onnx")
+DEBUG = os.environ.get("ZING_HELIOS_DEBUG") == "1"      # prints what each listener heard, for finding out why a sentence was missed
 OUT = sys.stdout
 _lock = threading.Lock()
 
@@ -52,6 +56,7 @@ class Mouth:
         import numpy as np
         from piper_tts import PiperVoice
         self.np = np
+        self.PiperVoice = PiperVoice
         self.voice = PiperVoice.load(str(find(VOICE)))
         self.todo = queue.Queue()
         self.cancel = threading.Event()
@@ -70,11 +75,15 @@ class Mouth:
             except queue.Empty:
                 break
 
-    def shimmer(self, a):
+    def design(self):
+        from piper_tts.voice import SynthesisConfig
+        return SynthesisConfig(length_scale=PACE * PITCH, noise_scale=EXPRESSION, noise_w_scale=RHYTHM)
+
+    def shimmer(self, a, rate=None):
         """A very faint short echo, which is what gives the voice a hologram edge. Off when SHIMMER is 0."""
         if SHIMMER <= 0 or len(a) < 400:
             return a
-        d = int(self.voice.config.sample_rate * 0.012)
+        d = int((rate or self.voice.config.sample_rate) * 0.012)
         out = a.astype(self.np.float32)
         out[d:] += SHIMMER * a[:-d].astype(self.np.float32)
         return self.np.clip(out, -32000, 32000).astype(self.np.int16)
@@ -84,25 +93,27 @@ class Mouth:
         np = self.np
         stream = None
         while True:
-            text = self.todo.get()
-            if text is None:
+            item = self.todo.get()
+            if item is None:
                 return
+            text = item
             try:
                 self.speaking.set()
                 emit(type="speaking", on=True)
                 for sentence in voicelogic.sentences(text):
                     if self.cancel.is_set():
                         break
-                    for chunk in self.voice.synthesize(sentence):
+                    for chunk in self.voice.synthesize(sentence, syn_config=self.design()):
                         if self.cancel.is_set():
                             break
-                        a = self.shimmer(chunk.audio_int16_array)
-                        if stream is None or stream.samplerate != chunk.sample_rate:
+                        rate = int(chunk.sample_rate * PITCH)
+                        a = self.shimmer(chunk.audio_int16_array, rate)
+                        if stream is None or stream.samplerate != rate:
                             if stream is not None:
                                 stream.close()
-                            stream = sd.OutputStream(samplerate=chunk.sample_rate, channels=1, dtype="int16")
+                            stream = sd.OutputStream(samplerate=rate, channels=1, dtype="int16")
                             stream.start()
-                        step = int(chunk.sample_rate * 0.05)
+                        step = int(rate * 0.05)
                         for i in range(0, len(a), step):
                             if self.cancel.is_set():
                                 break
@@ -115,6 +126,39 @@ class Mouth:
                 time.sleep(0.35)        # let the room go quiet so Helios does not hear its own last word
                 self.speaking.clear()
                 emit(type="speaking", on=False)
+
+
+# ---- hearing it properly: a second, more accurate listener that re-reads each sentence once it is over
+PROMPT = "Helios, set an alarm, set a timer, wake me up at seven, what's on my board, add a task, brainstorm, open the agent hub, open the coach, good morning."
+
+
+class Whisper:
+    """Whisper (faster-whisper, small) re-listens to every sentence the quick model flagged as a command. It is slower but more accurate.
+    Loads in the background; until it is ready the quick model's words are used."""
+
+    def __init__(self):
+        self.model = None
+        self.dir = HOME / "whisper-small"
+        if os.environ.get("ZING_HELIOS_WHISPER", "1") != "0" and self.dir.exists():
+            threading.Thread(target=self._load, daemon=True).start()
+
+    def _load(self):
+        try:
+            from faster_whisper import WhisperModel
+            self.model = WhisperModel("small", device="cpu", compute_type="int8", download_root=str(self.dir), local_files_only=True, cpu_threads=4)
+            emit(type="hearing", engine="whisper")
+        except Exception as e:  # noqa: BLE001
+            emit(type="error", text="The better hearing did not load, so the quick one is used: " + str(e)[:160])
+
+    def ready(self):
+        return self.model is not None
+
+    def transcribe(self, pcm):
+        """The words in 16 kHz mono 16-bit sound, in English."""
+        import numpy as np
+        a = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+        segs, _ = self.model.transcribe(a, language="en", beam_size=1, condition_on_previous_text=False, temperature=0.0, initial_prompt=PROMPT)
+        return " ".join(s.text.strip() for s in segs).strip()
 
 
 # ---- listening
@@ -139,6 +183,61 @@ def listen(mouth):
     ears = voicelogic.Ears()
     audio = queue.Queue(maxsize=40)
     muted = threading.Event()
+    whisper = Whisper()
+    jobs = queue.Queue()
+    utt = []                         # the sound of the sentence being spoken, for the second listener
+    floor, voiced, quiet_run = [], 0, 0      # the room's loudness, and how long it has been quiet since speech
+    QUIET_BLOCKS = 10                         # 10 x 125 ms: patient enough for someone who speaks slowly
+
+    def second_opinion(pcm):
+        """Whisper's reading of a sentence the quick listener ignored. It counts only if it starts with the name, or a conversation is open."""
+        try:
+            text = whisper.transcribe(pcm)
+        except Exception as e:  # noqa: BLE001
+            emit(type="error", text="The better hearing stumbled: " + str(e)[:120])
+            return
+        if DEBUG:
+            emit(type="debug", whisper=text)
+        now = time.monotonic()
+        rest = voicelogic.strip_name_any(text)
+        woke = rest != text.strip()
+        if not (woke or ears.following(now) or ears.waiting_since is not None):
+            return                                  # ordinary talk that mentioned nothing for Helios
+        if woke:
+            emit(type="wake")
+        if not rest:                                # just the name: wait for the request
+            ears.waiting_since = now
+            return
+        ears.waiting_since = None
+        if ears.following(now):
+            ears.follow_until = now + ears.follow_for
+        action = "stop" if voicelogic.STOP.match(rest) else "command"
+        if action == "stop":
+            mouth.stop(); emit(type="stop")
+        else:
+            emit(type="heard", text=rest, engine="whisper")
+
+    def reread():
+        while True:
+            job = jobs.get()
+            pcm, said, name = job[:3]
+            if len(job) > 3:
+                second_opinion(pcm)
+                continue
+            text = said
+            try:
+                text = whisper.transcribe(pcm)
+                if DEBUG:
+                    emit(type="debug", whisper=text)
+                text = voicelogic.strip_name_any(text) if name else text.strip()
+                if not text:
+                    text = said
+            except Exception as e:  # noqa: BLE001
+                emit(type="error", text="The better hearing stumbled, so the quick one was used: " + str(e)[:120])
+                text = said
+            emit(type="heard", text=text, engine="whisper")
+
+    threading.Thread(target=reread, daemon=True).start()
 
     def commands():
         for line in sys.stdin:
@@ -193,9 +292,12 @@ def listen(mouth):
                 emit(type="idle")
             continue
         if mouth.speaking.is_set() or muted.is_set():
-            free.Reset(); wake.Reset(); caught = False       # its own voice (or a muted mic) is never listened to
+            free.Reset(); wake.Reset(); caught = False; utt.clear(); voiced = 0; quiet_run = 0       # its own voice (or a muted mic) is never listened to
             was_speaking = was_speaking or mouth.speaking.is_set()
             continue
+        utt.append(block)
+        if len(utt) > 240:
+            del utt[:len(utt) - 240]
         now = time.monotonic()
         if was_speaking:                                     # it just finished talking: the conversation stays open for a moment
             was_speaking = False
@@ -215,15 +317,44 @@ def listen(mouth):
                 caught = True
         elif not caught and "helios" in json.loads(wake.PartialResult()).get("partial", ""):
             caught = True                    # noted, but the orb only reacts once the main model agrees (below): the name-only model alone is too easily fooled
-        if free.AcceptWaveform(block):
-            text = json.loads(free.Result()).get("text", "")
+        # The speech model alone waits for a long silence before it ends a sentence, so a few short sentences ran together. Ending one after
+        # about 0.8 seconds of quiet (quiet being measured against this room's own noise) keeps each thing you say separate.
+        loud = voicelogic.rms(block)
+        floor.append(loud)
+        if len(floor) > 80:
+            del floor[0]
+        quiet_level = max(150.0, 2.5 * sorted(floor)[len(floor) // 5])
+        if loud > quiet_level:
+            voiced += 1; quiet_run = 0
+        elif voiced:
+            quiet_run += 1
+        done = free.AcceptWaveform(block)
+        forced = not done and voiced >= 3 and quiet_run >= QUIET_BLOCKS
+        if done or forced:
+            voiced = 0; quiet_run = 0
+            if forced:
+                if "helios" in json.loads(wake.FinalResult()).get("text", ""):
+                    caught = True
+                text = json.loads(free.FinalResult()).get("text", "")
+            else:
+                text = json.loads(free.Result()).get("text", "")
+            pcm = b"".join(utt); utt.clear()
+            named = bool(voicelogic.WAKE.match(text) or voicelogic.FUZZY.match(text)) or caught
+            second = ears.following(time.monotonic()) or ears.waiting_since is not None
             action, said = ears.hear(text, "helios" if caught else "", time.monotonic())
+            if action == "ignore" and whisper.ready() and (caught or second) and len(pcm) > 16000 and jobs.qsize() < 3:
+                jobs.put((pcm, text, False, "probe"))    # the quick listener could not make it out, but the name was heard (or a conversation is open): Whisper spells better
+            if DEBUG:
+                emit(type="debug", quick=text, name_only_heard_helios=caught, action=action, seconds=round(len(pcm) / 32000, 1))
             caught = False
             if action == "wake":
                 emit(type="wake")
             elif action == "command":
                 emit(type="wake")
-                emit(type="heard", text=said)
+                if whisper.ready():
+                    jobs.put((pcm, said, named))
+                else:
+                    emit(type="heard", text=said, engine="vosk")
             elif action == "stop":
                 mouth.stop()
                 emit(type="stop")
@@ -232,7 +363,7 @@ def listen(mouth):
 def main():
     if "--check" in sys.argv:       # used by setup: are the models and libraries all there?
         try:
-            import numpy, sounddevice, vosk  # noqa: F401
+            import numpy, sounddevice, vosk, faster_whisper  # noqa: F401
             from piper_tts import PiperVoice  # noqa: F401
             find("vosk-model-*"); find(VOICE)
             print(json.dumps({"ok": True}))
@@ -249,6 +380,7 @@ def main():
         print(json.dumps({"ok": True, "seconds": round(len(pcm) / 2 / mouth.voice.config.sample_rate, 1)}))
         return 0
     sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")     # Windows would read the commands in its own code page, and Tamil would arrive garbled
     try:
         mouth = Mouth()
         return listen(mouth)

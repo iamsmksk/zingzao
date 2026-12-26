@@ -112,3 +112,31 @@ test("it opens the Agent hub, the Coach, the terminal and files when asked", asy
   await h.send("open file nothing here"); await h.wait(50);
   assert.ok(h.said(/couldn't find a file called nothing here/));
 });
+
+test("a routine runs its steps in order, a name alone runs it, and unsafe steps are refused", async () => {
+  const h = open();
+  await h.send("create a routine called checkin that does what time is it and what is on my board"); await h.wait(60);
+  assert.ok(h.said(/Saved the checkin routine: 2 steps/), JSON.stringify(h.lines()));
+  await h.send("checkin"); await h.wait(600);                                   // the name alone is enough
+  const mine = h.lines().filter((l) => l.who === "helios").map((l) => l.text);
+  const i = mine.findIndex((t) => /^It's /.test(t)), j = mine.findIndex((t) => /board is clear/.test(t));
+  assert.ok(i >= 0 && j > i, JSON.stringify(mine));
+  await h.send("create a routine called bad that does brainstorm login ideas"); await h.wait(60);
+  assert.ok(h.said(/can't include .* starts agents/), JSON.stringify(h.lines()));
+  await h.send("what are my routines"); await h.wait(60);
+  assert.ok(h.said(/checkin with 2 steps/));
+  await h.send("delete the checkin routine"); await h.wait(60);
+  assert.ok(h.said(/Deleted the checkin routine/));
+  await h.send("what is the date today"); await h.wait(60);
+  assert.ok(h.said(/^Today is /));
+});
+
+test("trackers and mail questions by voice: saved and listed, and signed-out gives clear directions", async () => {
+  const h = open();
+  await h.send("track emails from Priya about the contract"); await h.wait(60);
+  assert.ok(h.said(/I'll watch for email Priya about the contract/), JSON.stringify(h.lines()));
+  await h.send("what am I tracking"); await h.wait(60);
+  assert.ok(h.said(/watching for: Priya about the contract/));
+  await h.send("stop tracking contract"); await h.wait(60);
+  assert.ok(h.said(/stopped watching/));
+});

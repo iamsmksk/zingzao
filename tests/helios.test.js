@@ -12,7 +12,7 @@ const until = async (f, ms = 8000) => { const t = Date.now(); while (Date.now() 
 
 test("status says what is still missing, and ready only when everything is there", () => {
   const home = tmp();
-  assert.deepStrictEqual(helios.status(home), { python: false, model: false, voice: false, ready: false, better: false });
+  assert.deepStrictEqual(helios.status(home), { python: false, model: false, voice: false, ready: false, better: false, whisper: false });
   const d = helios.dirOf(home);
   fs.mkdirSync(path.join(d, helios.VOSK.name), { recursive: true });
   fs.writeFileSync(path.join(d, helios.VOICES[0].id + ".onnx"), "x");
@@ -20,7 +20,12 @@ test("status says what is still missing, and ready only when everything is there
   fs.writeFileSync(path.join(d, helios.VOICES[0].id + ".onnx.json"), "{}");
   fs.mkdirSync(path.dirname(helios.pyOf(home)), { recursive: true });
   fs.writeFileSync(helios.pyOf(home), "");
-  assert.deepStrictEqual(helios.status(home), { python: true, model: true, voice: true, ready: true, better: true });
+  assert.deepStrictEqual(helios.status(home), { python: true, model: true, voice: true, ready: false, better: true, whisper: false });       // not ready until the sharper hearing is in too
+  const snap = path.join(d, helios.WHISPER.dir, "models--Systran--faster-whisper-small", "snapshots", "abc");
+  fs.mkdirSync(snap, { recursive: true });
+  assert.strictEqual(helios.status(home).whisper, false);                                                  // a folder without the weights is a half-finished download
+  fs.writeFileSync(path.join(snap, "model.bin"), "x");
+  assert.deepStrictEqual(helios.status(home), { python: true, model: true, voice: true, ready: true, better: true, whisper: true });
   fs.renameSync(path.join(d, helios.VOSK.name), path.join(d, "vosk-model-small-en-us-0.15"));       // the small model alone still works
   assert.deepStrictEqual([helios.status(home).ready, helios.status(home).better], [true, false]);
 });
@@ -199,3 +204,4 @@ test("a reply asks for web search, and long replies are kept whole for a long ex
   assert.deepStrictEqual(opts, { web: true });
   assert.ok(out.length > 1500 && out.length <= 3000);
 });
+

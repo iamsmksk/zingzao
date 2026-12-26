@@ -167,3 +167,9 @@ class GarbledName(unittest.TestCase):
         # the name-only model alone is not enough: it can be fooled by ordinary talk
         self.assertEqual(v.Ears().hear("we should deploy the new login page on friday", "helios", 1.0), ("ignore", ""))
         self.assertEqual(v.Ears().hear("set a timer for five minutes", "helios", 1.0), ("ignore", ""))
+
+    def test_loudness_of_a_block_of_sound(self):
+        import array
+        self.assertEqual(v.rms(b""), 0.0)
+        self.assertEqual(v.rms(array.array("h", [0] * 100).tobytes()), 0.0)
+        self.assertAlmostEqual(v.rms(array.array("h", [3000, -3000] * 50).tobytes()), 3000.0)

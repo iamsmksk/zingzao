@@ -72,11 +72,13 @@ function fixHeard(t) {
   return String(t)
     .replace(/\b(?:a|al|all|or|the) ?(?:larm|arm)s?\b/gi, (m) => (/^the/i.test(m) ? "the alarm" : /^a ?larm/i.test(m) || /^al/i.test(m) || /^all/i.test(m) ? "alarm" : m))
     .replace(/\b(?:time (?:er|or|her)|tie mer|thymer|dime er|time her)\b/gi, "timer")
-    .replace(/\b(?:wait|week|weak|wake) (?:me|mean|my) (?:up|app|op)\b/gi, "wake me up");
+    .replace(/\b(?:wait|week|weak|wake) (?:me|mean|my) (?:up|app|op)\b/gi, "wake me up")
+    .replace(/\bwaking (?:me )?up (?=at|in|by)/gi, "wake me up ");
 }
 
 function parse(text, now = new Date()) {
   const raw = String(text || "").trim();
+  const r0 = raw.replace(/\s+/g, " ").replace(/[.!?]+$/, "").trim();
   const t = digits(fixHeard(raw)).replace(/\s+/g, " ").trim();
   if (!t) return { kind: "chat" };
 
@@ -87,6 +89,27 @@ function parse(text, now = new Date()) {
   if (snooze) return { kind: "snooze", ms: duration(snooze[1]) || 9 * 60000 };
   if (/^(?:good morning|morning|brief me|give me (?:my |the |a )?(?:morning |daily )?(?:briefing|news|brief|headlines)|(?:what'?s|what is) (?:in )?the news|catch me up|(?:what'?s|what is) happening)\b/.test(t)) return { kind: "briefing" };
   if (/^(?:that'?s all|that is all|thanks(?: helios)?|thank you(?: helios)?|goodbye|bye|good night|we'?re done|that will be all|nothing else|i'?m done)\b/.test(t)) return { kind: "end" };
+
+  // ---- routines: a name you say, and a few things Helios does in order
+  let rm;
+  const splitSteps = (x) => x.split(/\s*(?:,\s*(?:and\s+)?then\s+|,\s*and\s+|\s+and then\s+|\s+then\s+|;\s*|,\s+|\s+and\s+)/i).map((y) => y.replace(/^(?:then|and|also|first|finally)\s+/i, "").trim()).filter(Boolean);
+  if ((rm = /^(?:please )?(?:create|make|save|set up|add|build)(?: me)?(?: a| an| new)? routine (?:called |named |for )?(.+?)\s*(?:\bthat\b|\bwhich\b|\bto\b|:|,)\s*(?:does |do |runs? |will )?(.+)$/i.exec(r0)) || (rm = /^when i say (.+?)(?:,\s*|\s+(?:please )?(?:do|run|then)\s+)(?:please )?(?:(?:do|run|then)\s+)?(.+)$/i.exec(r0))) { const steps = splitSteps(rm[2]); if (steps.length) return { kind: "routine-add", name: clean(rm[1]), steps }; }
+  if ((rm = /^(?:please )?(?:run|start|do|begin|play|trigger)(?: my| the)? (.+?) routine$/i.exec(r0)) || (rm = /^(?:please )?(?:run|start|do) routine (.+)$/i.exec(r0))) return { kind: "routine-run", name: clean(rm[1]) };
+  if (/^(?:what|which|list|show|read)(?: me)?(?: are)?(?: my| the)? routines\b/i.test(r0)) return { kind: "routine-list" };
+  if ((rm = /^(?:please )?(?:delete|remove|forget|clear)(?: my| the)? (.+?) routine$/i.exec(r0))) return { kind: "routine-delete", name: clean(rm[1]) };
+
+  // ---- email and calendar (read-only), and email trackers
+  let ew;
+  if ((ew = /^(?:please )?(?:track|watch|monitor|keep an eye on|keep track of)(?: my)?(?: incoming)?\s+(?:emails?|mail|inbox|messages?)\s*(?:from|about|with|regarding|for|that)?\s*(.*)$/i.exec(r0)) || (ew = /^(?:please )?(?:tell|let) me(?: know)? (?:when|if|as soon as) i (?:get|receive|have|hear)(?: back)? (?:an? |any )?(?:emails?|mail|messages?|replies|reply)\s*(?:from|about|with|regarding|for|that)?\s*(.*)$/i.exec(r0))) { const what = clean(ew[1]); if (what) return { kind: "watch-add", what }; }
+  if (/^(?:what|which|list|show|read)(?: me)?(?: are| am)?(?: i)?(?: my| the)? (?:email )?(?:trackers|watchers|tracking|watching)\b|^what am i (?:tracking|watching)\b/i.test(r0)) return { kind: "watch-list" };
+  if ((ew = /^(?:please )?stop (?:tracking|watching|monitoring)(?: my)?(?: emails?| mail)?\s*(?:from|about|with|for)?\s*(.+)$/i.exec(r0)) && clean(ew[1])) return { kind: "watch-stop", what: clean(ew[1]) };
+  if (/^(?:please )?(?:check|look at|scan|read)(?: my)?(?: new| latest| unread)?(?: emails?| mail| inbox| messages?)(?: now| please)?$|^(?:do i have|have i got|is there|are there)(?: any| a)?(?: new| unread)? (?:emails?|mail|messages?)\b|^any (?:new |unread )?(?:emails?|mail)\b|^(?:what'?s|what is) in my (?:inbox|email)\b/i.test(r0)) return { kind: "mail-check", what: "" };
+  if ((ew = /^(?:please )?(?:check|search|look)(?: my)?(?: emails?| mail| inbox)? (?:for|from) (.+)$/i.exec(r0)) || (ew = /^(?:did|has|have)\s+(.+?)\s+(?:email|emailed|send|sent|write|wrote|reply|replied)(?: me| back)?(?: yet| today| anything)?$/i.exec(r0))) { const q = clean(ew[1]); if (q) return { kind: "mail-check", what: /^(?:did|has|have)/i.test(r0) ? "from " + q : q }; }
+  if (/^(?:what'?s|what is|what do i have|show me|read me|do i have anything)(?: on| in)? my (?:calendar|schedule|agenda|diary)(?: (?:today|tomorrow|this week|for today|for tomorrow|this afternoon|this evening))?$|^what do i have (?:today|tomorrow|this week|on today|on tomorrow)$|^when is my next (?:meeting|event|appointment)$|^(?:what'?s|what is) (?:my schedule|on) (?:today|tomorrow|this week)$|^what'?s (?:happening|on) (?:today|tomorrow)$/i.test(r0)) { const w = /tomorrow/i.test(r0) ? "tomorrow" : /this week|week/i.test(r0) ? "the next 7 days" : /next (?:meeting|event|appointment)/i.test(r0) ? "next" : "today"; return { kind: "calendar", when: w }; }
+
+  // ---- instant answers that need no model
+  if (/^(?:what(?:'s| is) the time|what time is it|tell me the time|do you have the time|current time)\b/.test(t)) return { kind: "time", what: "time" };
+  if (/^(?:what(?:'s| is) (?:the |today'?s )?date|what day is it|what is today|today'?s date|what(?:'s| is) today)\b/.test(t)) return { kind: "time", what: "date" };
 
   // ---- what Helios remembers about you
   let mm;

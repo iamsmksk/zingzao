@@ -136,3 +136,27 @@ test("opening the Agent hub, the Coach, the terminal, the file list, or one file
   assert.deepStrictEqual(w("open file readme"), { kind: "open", what: "file", name: "readme" });
   for (const s of ["open the door", "show me an example of recursion", "go to sleep"]) assert.strictEqual(w(s).kind, "chat", s);
 });
+
+test("Whisper's wording for waking up is understood", () => {
+  const r = c.parse("Helios, waking up at 6.30 tomorrow morning", NOW);
+  assert.deepStrictEqual([r.kind, r.wake, at(r)], ["chat", undefined, undefined].slice(0, 0).concat(["alarm", true, "2026-12-26 6:30"]));
+});
+
+test("routines are created, run, listed and deleted by voice", () => {
+  const w = (s) => c.parse(s, NOW);
+  assert.deepStrictEqual(w("create a routine called morning that does brief me, what is on my board and open the agent hub"), { kind: "routine-add", name: "morning", steps: ["brief me", "what is on my board", "open the agent hub"] });
+  assert.deepStrictEqual(w("make a routine called focus: set a timer for twenty five minutes then open the terminal").steps, ["set a timer for twenty five minutes", "open the terminal"]);
+  assert.deepStrictEqual(w("when I say movie time, open my files"), { kind: "routine-add", name: "movie time", steps: ["open my files"] });
+  assert.deepStrictEqual(w("run my morning routine"), { kind: "routine-run", name: "morning" });
+  assert.strictEqual(w("start the focus routine").name, "focus");
+  assert.strictEqual(w("what are my routines").kind, "routine-list");
+  assert.deepStrictEqual(w("forget the focus routine"), { kind: "routine-delete", name: "focus" });   // not a memory fact
+  assert.strictEqual(w("create a routine called x").kind, "chat");
+});
+
+test("the time and date are answered without a model", () => {
+  assert.deepStrictEqual(c.parse("what time is it", NOW), { kind: "time", what: "time" });
+  assert.deepStrictEqual(c.parse("what's the date today", NOW), { kind: "time", what: "date" });
+  assert.strictEqual(c.parse("what time do the shops close on sundays", NOW).kind, "chat");
+});
+

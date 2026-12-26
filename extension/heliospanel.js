@@ -9,10 +9,11 @@ const swarm = require("./swarm");
 const guard = require("./guard");
 const memory = require("./heliosmemory");
 const work = require("./helioswork");
+const connect = require("./heliosconnect");
 
 const REPEAT_MS = 45000;      // a ringing alarm repeats itself this often
 const SNOOZE_MS = 9 * 60000;
-const QUICK = ["open", "alarm", "timer", "need-time", "cancel", "list", "dismiss", "snooze", "end", "board", "task-add", "task-last", "remember", "call-me", "recall", "forget"];
+const QUICK = ["mail-check", "calendar", "watch-list", "watch-stop", "watch-add", "time", "routine-list", "routine-add", "routine-delete", "open", "alarm", "timer", "need-time", "cancel", "list", "dismiss", "snooze", "end", "board", "task-add", "task-last", "remember", "call-me", "recall", "forget"];
 
 function register(vscode, context) {
   const home = require("os").homedir();
@@ -65,7 +66,8 @@ function register(vscode, context) {
     else if (e.type === "follow") { if (ringing) return; if (e.on) state("listening", { hint: "I'm still listening. Say “that's all” when you're done." }); else if (!busy) state("idle"); }
     else if (e.type === "speaking") { if (e.on) state(ringing ? "alarm" : "speaking"); else if (!busy) state(ringing ? "alarm" : "idle"); }
     else if (e.type === "stop") { busy = false; stopRinging(); state("idle"); }
-    else if (e.type === "heard") handle(e.text, true);
+    else if (e.type === "heard") { handle(e.text, true); }
+    else if (e.type === "hearing") post({ kind: "line", who: "note", text: "Sharper hearing is on." });
     else if (e.type === "error") { post({ kind: "line", who: "note", text: e.text }); if (e.fatal) hush(e.text); }
     else if (e.type === "closed") { if (ears) { ears = null; state("off", { hint: e.text ? "Listening stopped: " + e.text : "Click the orb to start listening" }); } }
   }
@@ -139,6 +141,8 @@ function register(vscode, context) {
     const g = guard.scrub(text);
     try {
       let c = cmd.parse(g.text, new Date());
+      // Saying just the name of a routine runs it.
+      if (c.kind === "chat" && memory.getRoutine(home, g.text)) c = { kind: "routine-run", name: g.text };
       if (pending && (c.kind === "chat" || c.kind === "need-time")) c = cmd.parse("set a " + pending + " for " + g.text, new Date());
       pending = null;
       if (c.kind === "alarm" || c.kind === "timer") {
@@ -170,6 +174,57 @@ function register(vscode, context) {
       }
       confirmAction = null;
       if (c.kind === "yes" || c.kind === "no") c = { kind: "chat" };
+
+      // ---- the time and date: answered here, no model needed
+      if (c.kind === "time") { you(g.text); const d = new Date(); return say(c.what === "time" ? "It's " + d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + "." : "Today is " + d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" }) + "."); }
+
+      // ---- email (read-only) and calendar, through your own Claude connectors
+      if (c.kind === "mail-check") {
+        you(g.text); state("thinking");
+        try {
+          const list = await connect.findMail(c.what || "unread emails in the inbox", "");
+          state("idle");
+          return say(list.length ? connect.speakMail(list) : (c.what ? "Nothing matching that." : "No new email."));
+        } catch (e) { state("idle"); return say(mailError(e, "Gmail")); }
+      }
+      if (c.kind === "calendar") {
+        you(g.text); state("thinking");
+        try {
+          const list = await connect.events(c.when === "next" ? "the next 7 days" : c.when);
+          state("idle");
+          if (c.when === "next") { const n = list.find((e) => !/T\d/.test(e.start) || new Date(e.start) > new Date()); return say(n ? "Your next one is " + n.title + (/T\d/.test(n.start) ? " at " + new Date(n.start).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "") + "." : "Nothing coming up in the next week."); }
+          return say(connect.speakEvents(list, c.when === "today" ? "today" : c.when === "tomorrow" ? "tomorrow" : "in the next seven days"));
+        } catch (e) { state("idle"); return say(mailError(e, "Google Calendar")); }
+      }
+      if (c.kind === "watch-add") {
+        you(g.text);
+        let r; try { r = memory.addWatcher(home, c.what); } catch (e) { return say(e.message); }
+        const st = connect.peek();
+        return say((r.dup ? "I'm already watching for that. " : "Okay, I'll watch for email " + r.watcher.what + " and tell you when it arrives. ") + "I check every twenty minutes while Helios is open." + (st && !st.gmail.connected ? " Gmail isn't connected yet though: in Claude Code, type slash mcp and sign in to Gmail." : ""));
+      }
+      if (c.kind === "watch-list") { you(g.text); const l = memory.load(home).watchers; return say(l.length ? "I'm watching for: " + l.map((x) => x.what).join("; ") + "." : "I'm not tracking any email yet. Say, track emails from someone."); }
+      if (c.kind === "watch-stop") { you(g.text); return say(memory.removeWatcher(home, c.what) ? "Okay, I've stopped watching for that." : "I'm not watching for anything like that."); }
+
+      // ---- routines: a name you say that runs a few things in order
+      if (c.kind === "routine-add") {
+        you(g.text);
+        const bad = routineProblem(c.steps);
+        if (bad) return say(bad);
+        const r = memory.addRoutine(home, c.name, c.steps);
+        return say((r.replaced ? "Updated" : "Saved") + " the " + r.routine.name + " routine: " + r.routine.steps.length + (r.routine.steps.length === 1 ? " step" : " steps") + ". Say run my " + r.routine.name + " routine, or just " + r.routine.name + ".");
+      }
+      if (c.kind === "routine-list") { you(g.text); const l = memory.load(home).routines; return say(l.length ? "You have " + l.map((r) => r.name + " with " + r.steps.length + (r.steps.length === 1 ? " step" : " steps")).join(", and ") + "." : "No routines yet. Say, create a routine called morning that does, and then the things you want."); }
+      if (c.kind === "routine-delete") { you(g.text); return say(memory.deleteRoutine(home, c.name) ? "Deleted the " + c.name + " routine." : "I don't have a routine called " + c.name + "."); }
+      if (c.kind === "routine-run") {
+        you(g.text);
+        const r = memory.getRoutine(home, c.name);
+        if (!r) return say("I don't have a routine called " + c.name + ".");
+        const bad = routineProblem(r.steps);
+        if (bad) return say(bad);
+        say("Running your " + r.name + " routine.");
+        setImmediate(() => runRoutine(r));
+        return;
+      }
 
       // ---- me: name and preferences
       if (c.kind === "call-me") { you(g.text); const n = memory.setName(home, c.name); return say("Nice to meet you, " + n + ". I'll remember that."); }
@@ -215,7 +270,11 @@ function register(vscode, context) {
         return say("Done. I saved it to your trail as " + saved.id + ".");
       }
       state("thinking");
-      const out = await helios.reply(root(), history, c.kind === "briefing" ? "Good morning, Helios." : g.text, { ask: (p, o) => swarm.ask(p, {}, o) }, new Date(), c.kind === "briefing" ? "briefing" : "chat", memory.forPrompt(home));
+      let about = memory.forPrompt(home);
+      if (c.kind === "briefing" && connect.peek() && connect.peek().calendar.connected) {
+        try { about += "\nToday's calendar (mention it briefly): " + connect.speakEvents(await connect.events("today"), "today"); } catch (_) {}
+      }
+      const out = await helios.reply(root(), history, c.kind === "briefing" ? "Good morning, Helios." : g.text, { ask: (p, o) => swarm.ask(p, {}, o) }, new Date(), c.kind === "briefing" ? "briefing" : "chat", about);
       you(g.text);
       state("idle");
       lastFound = out;
@@ -254,6 +313,46 @@ function register(vscode, context) {
     return "I'm not sure what to open.";
   }
 
+  // A routine can only hold things that are safe to repeat unasked. Anything that starts agents, removes things or needs your answer is left out.
+  const NOT_IN_ROUTINES = { brainstorm: "starts agents, which needs your yes", "research-brainstorm": "starts agents, which needs your yes", cancel: "removes alarms", forget: "forgets things", remember: "changes my memory", "call-me": "changes my memory", "need-time": "is missing a time", end: "ends the conversation", dismiss: "needs an alarm to be ringing", snooze: "needs an alarm to be ringing", yes: "needs a question first", no: "needs a question first", "task-last": "needs something to refer to", "routine-add": "is another routine", "routine-run": "is another routine", "routine-delete": "is another routine", "routine-list": "is another routine" };
+  function routineProblem(steps) {
+    for (const s of steps) {
+      const k = cmd.parse(guard.scrub(s).text, new Date()).kind;
+      if (NOT_IN_ROUTINES[k]) return "A routine can't include “" + s + "” because that " + NOT_IN_ROUTINES[k] + ".";
+    }
+    return "";
+  }
+  let routineStop = false, lastWatch = 0, mailPausedUntil = 0;
+  const mailError = (e, what) => (e && e.notConnected ? e.message : "I couldn't reach " + what + " just now. " + String((e && e.message) || "").slice(0, 100));
+
+  // Every twenty minutes while the panel is open: look for new mail each tracker waits for, and say only what is new.
+  async function checkWatchers() {
+    const list = memory.load(home).watchers;
+    if (!list.length || !panel || Date.now() < mailPausedUntil) return;
+    for (const w of list) {
+      try {
+        const found = await connect.findMail(w.what, w.since);
+        const fresh = found.filter((m) => !w.seen.includes(m.id));
+        memory.markWatcher(home, w.id, fresh.map((m) => m.id));
+        if (fresh.length && panel) say(connect.speakMail(fresh, "New email for " + w.what + ". "));
+      } catch (e) {
+        if (e && e.notConnected) mailPausedUntil = Date.now() + 3600000;
+        return;
+      }
+    }
+  }
+  const watchClock = setInterval(() => { if (Date.now() - lastWatch >= 20 * 60000 && !busy) { lastWatch = Date.now(); checkWatchers().catch(() => {}); } }, 60000);
+  context.subscriptions.push({ dispose: () => clearInterval(watchClock) });
+
+  async function runRoutine(r) {
+    routineStop = false;
+    for (const step of r.steps) {
+      if (routineStop || !panel) break;
+      for (let i = 0; busy && i < 600; i++) await new Promise((x) => setTimeout(x, 200));
+      await handle(step, false);
+    }
+  }
+
   const firstSentence = (t) => String(t || "").replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s/)[0].slice(0, 120);
 
   // The brainstorm is started only after a spoken "yes". Helios then watches it and speaks up when it's done.
@@ -279,7 +378,7 @@ function register(vscode, context) {
     if (setting) return;
     const ok = await vscode.window.showWarningMessage("Set up Helios?", {
       modal: true,
-      detail: "This creates a private Python folder at .zingzao/helios-venv in your home folder and installs vosk, sounddevice, numpy and piper-tts into it with pip. It then downloads the speech model (about " + helios.VOSK.mb + " MB, from alphacephei.com) and Helios's voice (about " + helios.VOICES[0].mb + " MB, from huggingface.co).\n\nListening happens on this computer, only while the Helios tab is showing. Nothing else on your computer is changed.",
+      detail: "This creates a private Python folder at .zingzao/helios-venv in your home folder and installs vosk, sounddevice, numpy and piper-tts into it with pip. It then downloads the speech model (about " + helios.VOSK.mb + " MB, from alphacephei.com) and Helios's voice (about " + helios.VOICES[0].mb + " MB, from huggingface.co). It also installs faster-whisper and downloads the Whisper small model (about " + helios.WHISPER.mb + " MB, from huggingface.co): a second listener that re-reads each sentence you say to Helios, so it understands you more accurately. It adds a short wait and uses more memory.\n\nListening happens on this computer, only while the Helios tab is showing. Nothing else on your computer is changed.",
     }, "Set up");
     if (ok !== "Set up") return;
     setting = true;
@@ -307,9 +406,9 @@ function register(vscode, context) {
     panel.webview.onDidReceiveMessage((m) => {
       if (!m || typeof m !== "object") return;
       if (m.type === "ready") { state("off"); listen(); }
-      else if (m.type === "text" && typeof m.text === "string") handle(m.text.slice(0, 1500), false);
+      else if (m.type === "text" && typeof m.text === "string") { handle(m.text.slice(0, 1500), false); }
       else if (m.type === "mute") { muted = m.on === true; if (ears) ears.mute(muted); state(muted ? "idle" : "listening"); }
-      else if (m.type === "quiet") { stopRinging(); if (ears) ears.stopSpeaking(); state("idle"); }
+      else if (m.type === "quiet") { routineStop = true; stopRinging(); if (ears) ears.stopSpeaking(); state("idle"); }
       else if (m.type === "setup") setUp();
       else if (m.type === "listen") { wanted = true; listen(); }
     });
@@ -325,7 +424,7 @@ function register(vscode, context) {
   context.subscriptions.push(vscode.commands.registerCommand("zing.helios", open));
 
   // The stop key and closing the window: the microphone goes off and the voice goes quiet. Alarms stay set.
-  return { stopAll() { wanted = false; stopRinging(); if (ears) ears.stopSpeaking(); hush("Stopped. Click the orb to start listening again."); }, dispose() { clearInterval(clock); if (ears) ears.stop(); } };
+  return { stopAll() { routineStop = true; wanted = false; stopRinging(); if (ears) ears.stopSpeaking(); hush("Stopped. Click the orb to start listening again."); }, dispose() { clearInterval(clock); clearInterval(watchClock); if (ears) ears.stop(); } };
 }
 
 module.exports = { register };
