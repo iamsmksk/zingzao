@@ -17,6 +17,10 @@ Six plugin collections (superpowers, mattpocock-skills, claude-mem, gstack, agen
 
 Anything already installed is skipped, and one failing step never stops the others. gstack needs one more step afterwards: in a Claude Code chat run `/gstack:gstack-setup`.
 
+## MCP servers (listed, not installed)
+
+`skills.json` also lists the MCP servers ZingZao's Agent hub offers: context7, sequential-thinking, fetch, memory, **CodeGraph** (a local map of your code, used to tell an agent what a change would affect) and playwright. They are not installed by `install.js`, because each one runs a program on your computer. Add them from the hub's MCP servers panel, which shows the exact command and asks you first. `install.js` prints the list at the end so you can see what is available.
+
 ## What is not here, and why
 
 - **The skills themselves.** They belong to their authors, and they change. `install.js` fetches each one from its author, so you get the current version. `skills.json` records the version the original computer had, in case you want to match it.

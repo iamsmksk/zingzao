@@ -93,5 +93,11 @@ console.log("");
 for (const r of results) console.log((r.ok ? "ok      " : "FAILED  ") + r.label + (r.note ? "  (" + r.note + ")" : ""));
 console.log("");
 if (list.gstackNeedsSetup) console.log(list.gstackNeedsSetup);
+if (Array.isArray(list.mcpServers) && list.mcpServers.length) {
+  console.log("");
+  console.log("MCP servers you can add from the ZingZao Agent hub (not installed here; each one runs a program, so the hub asks first):");
+  for (const m of list.mcpServers) console.log("  " + String(m.id).replace(/[^A-Za-z0-9_-]/g, "") + " - " + String(m.about).split(". ")[0].replace(/[^\x20-\x7e]/g, "").slice(0, 110));
+  console.log("");
+}
 console.log("The skills from your Claude account arrive by themselves when you sign in. Start a new Claude Code chat to use everything.");
 process.exit(results.some((r) => !r.ok) ? 1 : 0);
