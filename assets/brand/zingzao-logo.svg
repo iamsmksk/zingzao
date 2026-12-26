@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="ZingZao logo">
+  <defs>
+    <linearGradient id="zg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff3c4"/>
+      <stop offset=".45" stop-color="#f0c94e"/>
+      <stop offset="1" stop-color="#b8860b"/>
+    </linearGradient>
+    <mask id="cut">
+      <rect width="100" height="100" fill="#fff"/>
+      <polygon points="63,1 23,57 47,57 37,99 79,40 55,40 69,1" fill="#000" stroke="#000" stroke-width="12" stroke-linejoin="miter"/>
+    </mask>
+  </defs>
+  <g transform="translate(50 50) scale(.86) translate(-50 -50)">
+  <circle cx="50" cy="50" r="37" fill="none" stroke="url(#zg)" stroke-width="13" mask="url(#cut)"/>
+  <polygon points="63,1 23,57 47,57 37,99 79,40 55,40 69,1" fill="url(#zg)"/>
+  </g>
+</svg>
