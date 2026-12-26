@@ -131,6 +131,47 @@ def sentences(text, limit=400):
     return out
 
 
+# ---- how it is said: phrases, the beats between them, and a little variety
+# A phrase is a piece the voice says in one go. The beat after it depends on what ended it, the way a person breathes: a short one at a comma,
+# a longer one at the end of a sentence, longest before a new thought. Long sentences are cut at a natural spot so they do not run on.
+BEATS = {".": 0.40, "?": 0.46, "!": 0.36, "…": 0.55, ":": 0.30, ";": 0.24, ",": 0.14, "—": 0.20, "-": 0.20}
+SOFT_CUT = re.compile(r"(?<=,)\s+|\s+(?=(?:and|but|so|because|which|while|though|then)\s)|\s+—\s+|(?<=;)\s+")
+SHORT_OPENER = 3          # words: an opener like "Good morning." or "Right," gets a lighter beat
+
+
+def phrases(text, soft_limit=60):
+    """[(words, beat_in_seconds, kind)] where kind is 'question', 'exclaim' or 'say'."""
+    out = []
+    for sent in sentences(text):
+        end = sent[-1] if sent and sent[-1] in ".?!…" else "."
+        kind = "question" if end == "?" else "exclaim" if end == "!" else "say"
+        pieces = [sent]
+        if len(sent) > soft_limit:
+            pieces = [x.strip() for x in SOFT_CUT.split(sent) if x and x.strip()]
+            merged = []                                   # never leave a tiny scrap on its own
+            for x in pieces:
+                if merged and (len(x) < 14 or len(merged[-1]) < 14):
+                    merged[-1] = merged[-1] + " " + x
+                else:
+                    merged.append(x)
+            pieces = merged
+        for i, piece in enumerate(pieces):
+            last = i == len(pieces) - 1
+            tail = piece.rstrip()[-1:] if piece.strip() else "."
+            beat = BEATS.get(end if last else (tail if tail in BEATS else ","), 0.14 if not last else 0.4)
+            if last and len(piece.split()) <= SHORT_OPENER and end == ".":
+                beat = 0.30                                # "Good morning." then a breath, not a full stop
+            out.append((piece, beat, kind if last else "say"))
+    return out
+
+
+def vary(rng, noise, length, spread=0.06):
+    """A little variety from one phrase to the next, so no two sound as if they were stamped out by the same machine. Stays in a safe range."""
+    n = min(0.75, max(0.35, noise + rng.uniform(-spread, spread * 1.3)))
+    l = length * (1 + rng.uniform(-0.03, 0.03))
+    return round(n, 3), round(l, 3)
+
+
 ABBREV = [(r"\be\.g\.", "for example"), (r"\bi\.e\.", "that is"), (r"\betc\.", "et cetera"), (r"\bvs\.?(?=\s)", "versus"), (r"\bapprox\.", "approximately"),
           (r"\bw/o\b", "without"), (r"\bw/(?=\s)", "with"), (r"\bCtrl\+", "control "), (r"\bAlt\+", "alt "), (r"\bShift\+", "shift ")]
 

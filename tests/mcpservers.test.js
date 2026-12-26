@@ -170,3 +170,14 @@ test("sources: a GitHub repository you add lists its servers, like a skills mark
   assert.deepStrictEqual(mcp.sources(home), []);
   assert.throws(() => mcp.removeSource(home, "acme/servers"), /not in your list/);
 });
+
+test("the setup's starter list names the same MCP servers as the hub's own list (CodeGraph included)", () => {
+  const list = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "extension", "starter-skills.json"), "utf8"));
+  assert.deepStrictEqual(list.mcpServers.map((s) => s.id), mcp.CATALOG.map((s) => s.id));
+  for (const s of list.mcpServers) {
+    const c = mcp.CATALOG.find((x) => x.id === s.id);
+    assert.strictEqual(s.command, c.cmd.join(" "), s.id);
+  }
+  assert.ok(list.mcpServers.some((s) => s.id === "codegraph" && /--no-telemetry/.test(s.command)));
+  assert.match(list.mcpNote, /approve/);
+});

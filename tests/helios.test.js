@@ -205,3 +205,10 @@ test("a reply asks for web search, and long replies are kept whole for a long ex
   assert.ok(out.length > 1500 && out.length <= 3000);
 });
 
+
+test("the spoken brief asks for words written for the ear", () => {
+  const p = helios.promptFor(null, [], "hi", new Date(), "chat", "");
+  assert.match(p, /Write for the ear/);
+  assert.match(p, /contractions/);
+  assert.ok(p.indexOf("Write for the ear") < p.indexOf("<<<NOTES>>>"), "the instruction sits outside the data markers");
+});

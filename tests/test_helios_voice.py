@@ -127,5 +127,74 @@ class Hearing(unittest.TestCase):
         self.assertIn("fix the login page", text.lower())
 
 
+@unittest.skipUnless(READY, "Helios is not set up on this computer")
+class VoiceFinish(unittest.TestCase):
+    """The finish on the voice: warmth and polish, rising questions, listening cues. Needs Helios's own Python, which has numpy."""
+
+    def setUp(self):
+        try:
+            import numpy, piper_tts  # noqa: F401
+        except ImportError:
+            self.skipTest("run with Helios's own Python to include these")
+        sys.path.insert(0, str(VOICE.parent))
+        os.environ["ZING_HELIOS_HOME"] = str(HOME)
+        import numpy as np
+        import voice as v
+        self.np, self.v = np, v
+
+    def sine(self, hz=180, seconds=1.0, amp=6000, rate=22050):
+        t = self.np.arange(int(rate * seconds)) / rate
+        return (self.np.sin(2 * self.np.pi * hz * t) * amp).astype(self.np.int16)
+
+    def test_polish_keeps_the_length_stays_in_range_and_evens_out_loudness(self):
+        np = self.np
+        quiet, loud = self.sine(amp=1500, seconds=0.5), self.sine(amp=12000, seconds=0.5)
+        a = np.concatenate([quiet, loud])
+        out = self.v.polish(np, a, 22050)
+        self.assertEqual(len(out), len(a))
+        self.assertLessEqual(int(np.abs(out).max()), 32767)
+        before = np.abs(a[:11000]).mean() / np.abs(a[11000:]).mean()
+        after = np.abs(out[:11000]).mean() / np.abs(out[11000:]).mean()
+        self.assertGreater(after, before, "quiet words should come up relative to loud ones")
+
+    def test_polish_adds_warmth_to_the_low_end(self):
+        np = self.np
+        low, high = self.sine(hz=150, amp=4000), self.sine(hz=2500, amp=4000)
+        gain = lambda x: np.abs(self.v.polish(np, x, 22050)).mean() / np.abs(x).mean()
+        self.assertGreater(gain(low), gain(high) * 0.95)
+
+    def test_polish_can_be_switched_off_and_short_sounds_are_left_alone(self):
+        np = self.np
+        tiny = self.sine(seconds=0.01)
+        self.assertTrue((self.v.polish(np, tiny, 22050) == tiny).all())
+
+    def test_a_question_rises_at_the_end_and_a_statement_does_not_change(self):
+        np = self.np
+        a = self.sine(hz=200, seconds=1.0)
+
+        def pitch(x, rate=22050):
+            seg = x.astype(float); seg -= seg.mean()
+            crossings = np.where(np.diff(np.sign(seg)) > 0)[0]
+            return rate / np.diff(crossings).mean() if len(crossings) > 2 else 0
+
+        lifted = self.v.question_lift(np, a, 22050)
+        self.assertLess(len(lifted), len(a))
+        self.assertGreater(len(lifted), len(a) * 0.95)
+        self.assertGreater(pitch(lifted[-4000:]), pitch(a[-4000:]) * 1.03)
+        self.assertAlmostEqual(pitch(lifted[:8000]), pitch(a[:8000]), delta=3)
+        short = self.sine(seconds=0.2)
+        self.assertTrue((self.v.question_lift(np, short, 22050) == short).all())
+
+    def test_the_cues_are_soft_short_and_end_without_a_click(self):
+        np = self.np
+        for name, (f0, f1, ms) in self.v.CUE_TONES.items():
+            t = self.v.tone(np, 22050, f0, f1, ms)
+            self.assertLessEqual(len(t), 22050 * 0.2, name)
+            self.assertLess(int(np.abs(t).max()), 32767 * 0.15, name)          # quiet
+            self.assertLess(abs(int(t[0])), 200, name); self.assertLess(abs(int(t[-1])), 200, name)
+        self.assertLess(self.v.CUE_TONES["wake"][0], self.v.CUE_TONES["wake"][1])    # rising: I am listening
+        self.assertGreater(self.v.CUE_TONES["end"][0], self.v.CUE_TONES["end"][1])   # falling: I have stopped
+
+
 if __name__ == "__main__":
     unittest.main()

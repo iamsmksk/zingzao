@@ -50,6 +50,61 @@ def mic_device():
     return (int(d) if d.isdigit() else d) or None
 
 
+# ---- the finish on the voice
+POLISH = os.environ.get("ZING_HELIOS_POLISH", "1") != "0"
+CUES = os.environ.get("ZING_HELIOS_CUES", "1") != "0"
+
+
+def _smooth(np, x, rate, hz, taps=512):
+    """x passed through a gentle low-pass at about hz (an exponential smoother, which numpy can do in one go)."""
+    alpha = float(np.exp(-2.0 * np.pi * hz / rate))
+    k = (1.0 - alpha) * alpha ** np.arange(taps)
+    return np.convolve(x, k)[: len(x)]
+
+
+def polish(np, a, rate):
+    """Warmth in the low voice, a touch of air on top, and a soft squeeze so quiet words are not lost: the broadcast sound of a film assistant."""
+    if not POLISH or len(a) < 600:
+        return a
+    x = a.astype(np.float32) / 32768.0
+    x = x + 0.30 * _smooth(np, x, rate, 220.0)                  # warmth
+    x = x + 0.14 * (x - _smooth(np, x, rate, 3200.0))           # air
+    g = 1.7
+    x = np.tanh(x * g) / np.tanh(g)                             # soft compression
+    peak = float(np.max(np.abs(x))) or 1.0
+    x = x * (0.86 / peak)
+    return (x * 32767).astype(np.int16)
+
+
+def question_lift(np, a, rate, amount=0.08):
+    """Piper says a question flat. Over the last third the voice is played a little faster, which lifts the pitch the way a real question rises."""
+    n = len(a)
+    if n < rate * 0.5:
+        return a
+    cut = int(n * 0.66)
+    tail = a[cut:].astype(np.float32)
+    m = len(tail)
+    pos = np.cumsum(1.0 + amount * np.linspace(0.0, 1.0, m)) - 1.0
+    pos = pos[pos < m - 1]
+    lifted = np.interp(pos, np.arange(m), tail)
+    fade = np.linspace(1.0, 0.0, min(200, len(lifted)))
+    lifted[-len(fade):] *= fade
+    return np.concatenate([a[:cut].astype(np.float32), lifted]).astype(np.int16)
+
+
+def tone(np, rate, f0, f1, ms, volume=0.10):
+    """A short soft chirp from f0 to f1, for the listening cues."""
+    n = int(rate * ms / 1000)
+    t = np.arange(n) / rate
+    f = f0 + (f1 - f0) * (t / max(t[-1], 1e-6))
+    wave = np.sin(2 * np.pi * np.cumsum(f) / rate)
+    env = np.sin(np.pi * np.arange(n) / n) ** 2                  # fades in and out, so there is no click
+    return (wave * env * volume * 32767).astype(np.int16)
+
+
+CUE_TONES = {"wake": (700.0, 1100.0, 110), "end": (900.0, 560.0, 140)}     # rising: I am listening. falling: I have stopped.
+
+
 # ---- speaking
 class Mouth:
     def __init__(self):
@@ -67,6 +122,11 @@ class Mouth:
         self.cancel.clear()
         self.todo.put(voicelogic.speakable(text))
 
+    def cue(self, name):
+        """A small sound for 'I am listening' or 'I have stopped'. The microphone is muted while it plays, like any other sound Helios makes."""
+        if CUES and name in CUE_TONES:
+            self.todo.put(("cue", name))
+
     def stop(self):
         self.cancel.set()
         while not self.todo.empty():
@@ -75,9 +135,9 @@ class Mouth:
             except queue.Empty:
                 break
 
-    def design(self):
+    def design(self, noise=None, length=None):
         from piper_tts.voice import SynthesisConfig
-        return SynthesisConfig(length_scale=PACE * PITCH, noise_scale=EXPRESSION, noise_w_scale=RHYTHM)
+        return SynthesisConfig(length_scale=length or PACE * PITCH, noise_scale=noise or EXPRESSION, noise_w_scale=RHYTHM)
 
     def shimmer(self, a, rate=None):
         """A very faint short echo, which is what gives the voice a hologram edge. Off when SHIMMER is 0."""
@@ -89,37 +149,63 @@ class Mouth:
         return self.np.clip(out, -32000, 32000).astype(self.np.int16)
 
     def _run(self):
+        import random
         import sounddevice as sd
         np = self.np
+        rng = random.Random()
         stream = None
+
+        def play(a, rate):
+            nonlocal stream
+            if stream is None or stream.samplerate != rate:
+                if stream is not None:
+                    stream.close()
+                stream = sd.OutputStream(samplerate=rate, channels=1, dtype="int16")
+                stream.start()
+            step = int(rate * 0.05)
+            for i in range(0, len(a), step):
+                if self.cancel.is_set():
+                    break
+                part = a[i:i + step]
+                emit(type="level", v=round(voicelogic.level(part), 2), who="helios")
+                stream.write(part.reshape(-1, 1))
+
         while True:
             item = self.todo.get()
             if item is None:
                 return
+            if isinstance(item, tuple):                          # a cue: a soft sound, not speech
+                try:
+                    self.speaking.set()
+                    f0, f1, ms = CUE_TONES[item[1]]
+                    rate = int(self.voice.config.sample_rate * PITCH)
+                    play(tone(np, rate, f0, f1, ms), rate)
+                except Exception:  # noqa: BLE001
+                    pass
+                finally:
+                    time.sleep(0.12)
+                    self.speaking.clear()
+                continue
             text = item
             try:
                 self.speaking.set()
                 emit(type="speaking", on=True)
-                for sentence in voicelogic.sentences(text):
+                for words, beat, kind in voicelogic.phrases(text):
                     if self.cancel.is_set():
                         break
-                    for chunk in self.voice.synthesize(sentence, syn_config=self.design()):
-                        if self.cancel.is_set():
-                            break
-                        rate = int(chunk.sample_rate * PITCH)
-                        a = self.shimmer(chunk.audio_int16_array, rate)
-                        if stream is None or stream.samplerate != rate:
-                            if stream is not None:
-                                stream.close()
-                            stream = sd.OutputStream(samplerate=rate, channels=1, dtype="int16")
-                            stream.start()
-                        step = int(rate * 0.05)
-                        for i in range(0, len(a), step):
-                            if self.cancel.is_set():
-                                break
-                            part = a[i:i + step]
-                            emit(type="level", v=round(voicelogic.level(part), 2), who="helios")
-                            stream.write(part.reshape(-1, 1))
+                    noise, length = voicelogic.vary(rng, EXPRESSION, PACE * PITCH)
+                    cfg = self.design(noise, length)
+                    audio = [c.audio_int16_array for c in self.voice.synthesize(words, syn_config=cfg)]
+                    if not audio or self.cancel.is_set():
+                        continue
+                    a = np.concatenate(audio)
+                    rate = int(self.voice.config.sample_rate * PITCH)
+                    if kind == "question":
+                        a = question_lift(np, a, rate)
+                    a = self.shimmer(polish(np, a, rate), rate)
+                    play(a, rate)
+                    if beat and not self.cancel.is_set():       # the breath before the next thought
+                        play(np.zeros(int(rate * beat), dtype=np.int16), rate)
             except Exception as e:  # noqa: BLE001
                 emit(type="error", text="Could not speak: " + str(e)[:200])
             finally:
@@ -207,6 +293,7 @@ def listen(mouth):
             emit(type="wake")
         if not rest:                                # just the name: wait for the request
             ears.waiting_since = now
+            mouth.cue("wake")
             return
         ears.waiting_since = None
         if ears.following(now):
@@ -290,6 +377,7 @@ def listen(mouth):
         except queue.Empty:
             if ears.expired(time.monotonic()):
                 emit(type="idle")
+                mouth.cue("end")
             continue
         if mouth.speaking.is_set() or muted.is_set():
             free.Reset(); wake.Reset(); caught = False; utt.clear(); voiced = 0; quiet_run = 0       # its own voice (or a muted mic) is never listened to
@@ -305,12 +393,14 @@ def listen(mouth):
             emit(type="follow", on=True)
         if ears.follow_ended(now):
             emit(type="follow", on=False)
+            mouth.cue("end")
         if now - last_level > 0.12:
             import array
             last_level = now
             emit(type="level", v=round(voicelogic.level(array.array("h", block)), 2), who="you")
         if ears.expired(now):
             emit(type="idle")
+            mouth.cue("end")
         # The small word-list model answers fast: the orb lights up as soon as "Helios" is heard, before the sentence ends.
         if wake.AcceptWaveform(block):
             if "helios" in json.loads(wake.Result()).get("text", ""):
@@ -349,6 +439,7 @@ def listen(mouth):
             caught = False
             if action == "wake":
                 emit(type="wake")
+                mouth.cue("wake")
             elif action == "command":
                 emit(type="wake")
                 if whisper.ready():

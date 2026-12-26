@@ -16,6 +16,7 @@ const CATALOG = [
   { id: "sequential-thinking", about: "Lets an agent work through a hard problem in written steps before it answers.", needs: "node", cmd: ["npx", "-y", "@modelcontextprotocol/server-sequential-thinking"] },
   { id: "fetch", about: "Reads a web page and gives the agent its text.", needs: "uv", cmd: ["uvx", "mcp-server-fetch"] },
   { id: "memory", about: "A small notebook the agents can write to and read from (a file on this computer).", needs: "node", cmd: ["npx", "-y", "@modelcontextprotocol/server-memory"] },
+  { id: "codegraph", about: "A map of your code (who calls what, what a change would break), kept on this computer. Index the project first: npx -y @colbymchenry/codegraph init --local-only. Anonymous usage stats are switched off here.", needs: "node", cmd: ["npx", "-y", "@colbymchenry/codegraph", "serve", "--mcp", "--no-telemetry"] },
   { id: "playwright", about: "Opens a real browser to click through a page. Heavier, and it browses the web.", needs: "node", cmd: ["npx", "@playwright/mcp@latest"] },
 ];
 

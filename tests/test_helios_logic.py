@@ -173,3 +173,35 @@ class GarbledName(unittest.TestCase):
         self.assertEqual(v.rms(b""), 0.0)
         self.assertEqual(v.rms(array.array("h", [0] * 100).tobytes()), 0.0)
         self.assertAlmostEqual(v.rms(array.array("h", [3000, -3000] * 50).tobytes()), 3000.0)
+
+    def test_phrases_breathe_like_a_person(self):
+        ph = v.phrases("Good morning. You have two things on your board today, and a timer finishing in five minutes. Shall I read them?")
+        words = [p[0] for p in ph]
+        self.assertEqual(words[0], "Good morning.")
+        self.assertEqual(ph[0][1], 0.30)                              # a short opener gets a lighter beat
+        self.assertTrue(any(p[0].endswith(",") for p in ph))          # the long sentence was cut at its comma
+        comma = [p for p in ph if p[0].endswith(",")][0]
+        self.assertLess(comma[1], 0.2)
+        self.assertEqual(ph[-1][2], "question")
+        self.assertGreater(ph[-1][1], 0.4)
+        self.assertEqual(" ".join(words).replace(" ,", ","), "Good morning. You have two things on your board today, and a timer finishing in five minutes. Shall I read them?")
+
+    def test_a_short_sentence_is_never_cut_and_nothing_is_lost(self):
+        self.assertEqual(v.phrases("Done."), [("Done.", 0.30, "say")])
+        long = "Right, so the first thing is the matchmaker queue, which drops anyone who has waited too long, but only if nobody can match them."
+        ph = v.phrases(long)
+        self.assertGreater(len(ph), 1)
+        self.assertEqual(" ".join(p[0] for p in ph), long)
+        self.assertTrue(all(len(p[0]) >= 14 for p in ph))
+        self.assertEqual(v.phrases(""), [])
+
+    def test_variety_stays_in_a_safe_range(self):
+        import random
+        rng = random.Random(1)
+        seen = set()
+        for _ in range(200):
+            n, l = v.vary(rng, 0.5, 0.9)
+            self.assertTrue(0.35 <= n <= 0.75, n)
+            self.assertTrue(0.87 <= l <= 0.93, l)
+            seen.add(n)
+        self.assertGreater(len(seen), 20)

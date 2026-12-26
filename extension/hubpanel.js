@@ -2238,6 +2238,7 @@ function open(context, deps) {
         else if (how.mode === "agent" && typeof how.agent === "string" && how.agent) opts.solo = how.agent;
         else if (how.mode === "workflow" && typeof how.workflow === "string" && how.workflow) opts.workflow = how.workflow;
         if (typeof how.note === "string") opts.note = how.note;
+        try { const impact = await require("./codegraphimpact").impactText(home, cwd, cardmeta.get(cwd, e.id).mcp, e.title + "\n" + (e.text || "") + "\n" + (how.note || "")); if (impact) opts.cardImpact = impact; } catch (_) {}
         const whom = opts.solo ? "Your agent " + opts.solo + " does it." : opts.workflow ? "Your workflow " + opts.workflow + " does it." : opts.quick ? "The short team does it: builder, your tests, reviewer." : "The full team does it.";
         const pick = await vscode.window.showWarningMessage("Give " + e.id + " to the agents?", { modal: true, detail: e.title + "\n\n" + whom + " They claim it, work on it in a copy of this folder, and ask you before anything changes. If you approve, it is marked done. If you reject, it goes back in the list.\n\nReal agents are Claude Code and use your plan. Practice agents are free and scripted." }, "Real agents", "Practice agents");
         if (pick !== "Real agents" && pick !== "Practice agents") return;

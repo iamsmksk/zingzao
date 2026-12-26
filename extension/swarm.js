@@ -149,8 +149,9 @@ function withNote(goal, opts) {
   const cardNotes = String(opts.cardNotes || "").trim().slice(0, 1500);
   const earlier = String(opts.earlier || "").trim().slice(0, 1500);
   const rebase = String(opts.rebase || "").trim().slice(0, 2200);
+  const impact = String(opts.cardImpact || "").trim().slice(0, 1000);
   const useSkill = (opts.cardSkills || (opts.cardSkill ? [opts.cardSkill] : [])).slice(0, 4).map((k) => "Use the skill " + String(k.name).slice(0, 80) + " for this task. Its instructions are in .claude/skills/" + String(k.name).replace(/[^A-Za-z0-9_-]/g, "-") + "/SKILL.md in your working folder.").join(" ");
-  const tail = (cardSpec ? "\n\n" + cardSpec : "") + (useSkill ? "\n\n" + useSkill : "") + (cardNotes ? "\n\n" + cardNotes : "") + (earlier ? "\n\n" + earlier : "") + (rebase ? "\n\n" + rebase : "") + (note ? "\n\nThe person added this when they gave you the task:\n" + note : "");
+  const tail = (cardSpec ? "\n\n" + cardSpec : "") + (useSkill ? "\n\n" + useSkill : "") + (cardNotes ? "\n\n" + cardNotes : "") + (impact ? "\n\n" + impact : "") + (earlier ? "\n\n" + earlier : "") + (rebase ? "\n\n" + rebase : "") + (note ? "\n\nThe person added this when they gave you the task:\n" + note : "");
   return goal.slice(0, Math.max(600, 4000 - tail.length)) + tail;
 }
 

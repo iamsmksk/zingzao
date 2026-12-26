@@ -119,5 +119,44 @@
       "path": "skills/co-design",
       "about": "Routes design tasks to Claude for better front-end output (type /co-design)"
     }
+  ],
+  "mcpNote": "MCP servers the Agent hub can offer to your agents. Nothing here is installed or switched on automatically: each one runs a program on your computer, so you add it from the hub (MCP servers) and approve the exact command yourself.",
+  "mcpServers": [
+    {
+      "id": "context7",
+      "about": "Looks up the current documentation of a library, so agents stop guessing old APIs.",
+      "needs": "node",
+      "command": "npx -y @upstash/context7-mcp"
+    },
+    {
+      "id": "sequential-thinking",
+      "about": "Lets an agent work through a hard problem in written steps before it answers.",
+      "needs": "node",
+      "command": "npx -y @modelcontextprotocol/server-sequential-thinking"
+    },
+    {
+      "id": "fetch",
+      "about": "Reads a web page and gives the agent its text.",
+      "needs": "uv",
+      "command": "uvx mcp-server-fetch"
+    },
+    {
+      "id": "memory",
+      "about": "A small notebook the agents can write to and read from (a file on this computer).",
+      "needs": "node",
+      "command": "npx -y @modelcontextprotocol/server-memory"
+    },
+    {
+      "id": "codegraph",
+      "about": "A map of your code (who calls what, what a change would break), kept on this computer. Index the project first: npx -y @colbymchenry/codegraph init --local-only. Anonymous usage stats are switched off here.",
+      "needs": "node",
+      "command": "npx -y @colbymchenry/codegraph serve --mcp --no-telemetry"
+    },
+    {
+      "id": "playwright",
+      "about": "Opens a real browser to click through a page. Heavier, and it browses the web.",
+      "needs": "node",
+      "command": "npx @playwright/mcp@latest"
+    }
   ]
 }
