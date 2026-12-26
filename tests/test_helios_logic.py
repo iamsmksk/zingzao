@@ -205,3 +205,27 @@ class GarbledName(unittest.TestCase):
             self.assertTrue(0.87 <= l <= 0.93, l)
             seen.add(n)
         self.assertGreater(len(seen), 20)
+
+
+class Feeling(unittest.TestCase):
+    def test_tags_split_the_text_and_are_never_spoken(self):
+        got = v.moods("[excited] It worked! Nice. [concerned] But the test is red.")
+        self.assertEqual(got, [("excited", "It worked! Nice."), ("concerned", "But the test is red.")])
+        self.assertEqual(v.moods("Plain words."), [("neutral", "Plain words.")])
+        self.assertEqual(v.moods("[WARM]Hi there."), [("warm", "Hi there.")])
+        for _, words in v.moods("[amused] Ha, fair. [calm] Okay."):
+            self.assertNotIn("[", words)
+
+    def test_other_brackets_are_left_alone(self):
+        self.assertEqual(v.moods("See [the docs] now."), [("neutral", "See [the docs] now.")])
+        self.assertEqual(v.strip_moods("[warm] Hello  [calm] there."), "Hello there.")
+
+    def test_every_mood_is_a_gentle_change_in_a_safe_range(self):
+        for name, m in v.MOODS.items():
+            self.assertTrue(0.9 <= m["pace"] <= 1.25, name)
+            self.assertTrue(0.9 <= m["pitch"] <= 1.05, name)
+            self.assertTrue(-0.15 <= m["noise"] <= 0.15, name)
+            self.assertTrue(0.75 <= m["beat"] <= 1.8 and 0.85 <= m["gain"] <= 1.0, name)
+        self.assertEqual(v.MOODS["neutral"]["pace"], 1.0)
+        self.assertGreater(v.MOODS["excited"]["noise"], v.MOODS["calm"]["noise"])
+        self.assertLess(v.MOODS["excited"]["pace"], v.MOODS["concerned"]["pace"])

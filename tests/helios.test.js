@@ -212,3 +212,12 @@ test("the spoken brief asks for words written for the ear", () => {
   assert.match(p, /contractions/);
   assert.ok(p.indexOf("Write for the ear") < p.indexOf("<<<NOTES>>>"), "the instruction sits outside the data markers");
 });
+
+test("the brief teaches the mood tags, and the tags never reach the screen or the chat memory", () => {
+  const p = helios.promptFor(null, [], "hi", new Date(), "chat", "");
+  for (const m of ["warm", "excited", "amused", "concerned", "calm", "serious"]) assert.ok(p.includes("[" + m + "]"), m);
+  assert.ok(p.indexOf("[excited]") < p.indexOf("<<<NOTES>>>"));
+  assert.equal(helios.stripMoods("[excited] It worked! [concerned] But one test is red."), "It worked! But one test is red.");
+  assert.equal(helios.stripMoods("See [the docs]."), "See [the docs].");
+  assert.equal(helios.stripMoods("No tags here."), "No tags here.");
+});

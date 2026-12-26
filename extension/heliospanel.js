@@ -35,8 +35,9 @@ function register(vscode, context) {
   const state = (mode, more = {}) => post({ kind: "state", mode, muted, project: root() ? path.basename(root()) : "no folder open", next: nextText(), ...more });
   // Everything Helios says goes on screen, into the short memory of this chat, and out loud when the voice is running.
   const say = (text, remember = true) => {
-    post({ kind: "line", who: "helios", text });
-    if (remember) { history.push({ who: "helios", text }); history = history.slice(-40); }
+    const shown = helios.stripMoods(text);                       // the voice gets the mood tags, the screen and the chat memory do not
+    post({ kind: "line", who: "helios", text: shown });
+    if (remember) { history.push({ who: "helios", text: shown }); history = history.slice(-40); }
     if (ears && ears.running) ears.say(text);
   };
   const you = (text) => { history.push({ who: "you", text }); history = history.slice(-40); };

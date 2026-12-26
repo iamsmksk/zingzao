@@ -165,6 +165,42 @@ def phrases(text, soft_limit=60):
     return out
 
 
+# ---- feeling: a sentence can start with a one-word tag like [warm]. The tag is never spoken; it only changes how the next words are said.
+# pace > 1 is slower. pitch > 1 is higher. noise is how much the delivery varies, rhythm how uneven the timing is, beat scales the pauses,
+# end is how far a "!" sentence rises at the close, gain is loudness, weight (optional) is extra depth in the low voice.
+MOODS = {
+    "neutral":   dict(pace=1.00, pitch=1.000, noise=0.00,  rhythm=0.00,  beat=1.00, end=0.00, gain=1.00),
+    "warm":      dict(pace=1.05, pitch=0.990, noise=0.04,  rhythm=0.05,  beat=1.15, end=0.00, gain=0.92),
+    "excited":   dict(pace=0.93, pitch=1.040, noise=0.12,  rhythm=0.12,  beat=0.80, end=0.06, gain=1.00),
+    "amused":    dict(pace=0.97, pitch=1.025, noise=0.12,  rhythm=0.10,  beat=1.05, end=0.05, gain=0.97),
+    "concerned": dict(pace=1.10, pitch=0.970, noise=-0.04, rhythm=0.00,  beat=1.30, end=0.00, gain=0.88),
+    "calm":      dict(pace=1.10, pitch=0.980, noise=-0.08, rhythm=-0.10, beat=1.20, end=0.00, gain=0.90),
+    "serious":   dict(pace=1.06, pitch=0.960, noise=-0.10, rhythm=-0.05, beat=1.25, end=0.00, gain=0.95),
+    "menacing":  dict(pace=1.22, pitch=0.920, noise=-0.14, rhythm=-0.22, beat=1.80, end=0.00, gain=1.00, weight=0.55),   # a cold, slow, deep villain: only when asked for
+}
+MOOD_TAG = re.compile(r"\[(" + "|".join(MOODS) + r")\]\s*", re.I)
+
+
+def moods(text, start="neutral"):
+    """[(mood, words)]: the text cut at each [tag], every piece said in the mood of the tag before it."""
+    out, mood, pos = [], start, 0
+    for m in MOOD_TAG.finditer(str(text or "")):
+        chunk = text[pos:m.start()].strip()
+        if chunk:
+            out.append((mood, chunk))
+        mood = m.group(1).lower()
+        pos = m.end()
+    tail = str(text or "")[pos:].strip()
+    if tail:
+        out.append((mood, tail))
+    return out
+
+
+def strip_moods(text):
+    """The words as they should appear on screen: no tags."""
+    return re.sub(r"\s+", " ", MOOD_TAG.sub("", str(text or ""))).strip()
+
+
 def vary(rng, noise, length, spread=0.06):
     """A little variety from one phrase to the next, so no two sound as if they were stamped out by the same machine. Stays in a safe range."""
     n = min(0.75, max(0.35, noise + rng.uniform(-spread, spread * 1.3)))

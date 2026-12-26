@@ -62,12 +62,12 @@ def _smooth(np, x, rate, hz, taps=512):
     return np.convolve(x, k)[: len(x)]
 
 
-def polish(np, a, rate):
+def polish(np, a, rate, weight=0.0):
     """Warmth in the low voice, a touch of air on top, and a soft squeeze so quiet words are not lost: the broadcast sound of a film assistant."""
     if not POLISH or len(a) < 600:
         return a
     x = a.astype(np.float32) / 32768.0
-    x = x + 0.30 * _smooth(np, x, rate, 220.0)                  # warmth
+    x = x + (0.30 + weight) * _smooth(np, x, rate, 220.0)       # warmth (and, for a menacing voice, depth)
     x = x + 0.14 * (x - _smooth(np, x, rate, 3200.0))           # air
     g = 1.7
     x = np.tanh(x * g) / np.tanh(g)                             # soft compression
@@ -120,7 +120,7 @@ class Mouth:
 
     def say(self, text):
         self.cancel.clear()
-        self.todo.put(voicelogic.speakable(text))
+        self.todo.put([(m, voicelogic.speakable(c)) for m, c in voicelogic.moods(text)])     # [(mood, words)]: the feeling decides how each part is said
 
     def cue(self, name):
         """A small sound for 'I am listening' or 'I have stopped'. The microphone is muted while it plays, like any other sound Helios makes."""
@@ -135,9 +135,9 @@ class Mouth:
             except queue.Empty:
                 break
 
-    def design(self, noise=None, length=None):
+    def design(self, noise=None, length=None, rhythm=None):
         from piper_tts.voice import SynthesisConfig
-        return SynthesisConfig(length_scale=length or PACE * PITCH, noise_scale=noise or EXPRESSION, noise_w_scale=RHYTHM)
+        return SynthesisConfig(length_scale=length or PACE * PITCH, noise_scale=noise or EXPRESSION, noise_w_scale=min(0.9, max(0.3, RHYTHM if rhythm is None else rhythm)))
 
     def shimmer(self, a, rate=None):
         """A very faint short echo, which is what gives the voice a hologram edge. Off when SHIMMER is 0."""
@@ -186,26 +186,31 @@ class Mouth:
                     time.sleep(0.12)
                     self.speaking.clear()
                 continue
-            text = item
             try:
                 self.speaking.set()
                 emit(type="speaking", on=True)
-                for words, beat, kind in voicelogic.phrases(text):
-                    if self.cancel.is_set():
-                        break
-                    noise, length = voicelogic.vary(rng, EXPRESSION, PACE * PITCH)
-                    cfg = self.design(noise, length)
-                    audio = [c.audio_int16_array for c in self.voice.synthesize(words, syn_config=cfg)]
-                    if not audio or self.cancel.is_set():
-                        continue
-                    a = np.concatenate(audio)
-                    rate = int(self.voice.config.sample_rate * PITCH)
-                    if kind == "question":
-                        a = question_lift(np, a, rate)
-                    a = self.shimmer(polish(np, a, rate), rate)
-                    play(a, rate)
-                    if beat and not self.cancel.is_set():       # the breath before the next thought
-                        play(np.zeros(int(rate * beat), dtype=np.int16), rate)
+                for mood, text in item:
+                    mo = voicelogic.MOODS.get(mood, voicelogic.MOODS["neutral"])
+                    rate = int(self.voice.config.sample_rate * PITCH * mo["pitch"])
+                    for words, beat, kind in voicelogic.phrases(text):
+                        if self.cancel.is_set():
+                            break
+                        noise, length = voicelogic.vary(rng, EXPRESSION + mo["noise"], PACE * PITCH * mo["pace"] * mo["pitch"])
+                        cfg = self.design(noise, length, RHYTHM + mo["rhythm"])
+                        audio = [c.audio_int16_array for c in self.voice.synthesize(words, syn_config=cfg)]
+                        if not audio or self.cancel.is_set():
+                            continue
+                        a = np.concatenate(audio)
+                        if kind == "question":
+                            a = question_lift(np, a, rate)
+                        elif kind == "exclaim" and mo["end"] > 0:
+                            a = question_lift(np, a, rate, mo["end"])          # a happy sentence ends on a lift
+                        a = self.shimmer(polish(np, a, rate, mo.get("weight", 0.0)), rate)
+                        if mo["gain"] != 1.0:
+                            a = (a.astype(np.float32) * mo["gain"]).astype(np.int16)
+                        play(a, rate)
+                        if beat and not self.cancel.is_set():       # the breath before the next thought
+                            play(np.zeros(int(rate * beat * mo["beat"]), dtype=np.int16), rate)
             except Exception as e:  # noqa: BLE001
                 emit(type="error", text="Could not speak: " + str(e)[:200])
             finally:
